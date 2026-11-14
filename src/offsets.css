@@ -1,0 +1,20 @@
+.offset-summary { display:flex; gap:14px; background:#edf8f3; border:1px solid #b8dccb; border-radius:22px; padding:20px; margin:16px 0; color:#175442; }
+.offset-summary svg { flex-shrink:0; }
+.offset-summary p { margin:6px 0; font-size:14px; }
+.offset-record { border:1px solid var(--line,#e0e4e2); border-radius:18px; padding:18px; margin:16px 0; }
+.offset-record .section-heading { flex-wrap:wrap; gap:8px; }
+.offset-record h3 { display:flex; align-items:center; gap:8px; font-size:16px; margin:0; }
+.offset-record time, .offset-record small { color:#5c6b65; font-size:12px; }
+.offset-record h4 { font-size:14px; margin:16px 0 8px; }
+.offset-record ul { list-style:none; margin:0; padding:0; }
+.offset-record li { display:flex; align-items:baseline; justify-content:space-between; gap:12px; padding:8px 0; }
+.offset-record li button { text-align:left; overflow-wrap:anywhere; }
+.offset-record li strong { white-space:nowrap; }
+.offset-note { background:#edf8f3; padding:12px; border-radius:12px; color:#175442; font-size:13px; }
+.offset-note small { display:block; margin:6px 0; }
+.debt-settlement { width:100%; }
+.debt-settlement dl { margin:12px 0; font-size:13px; }
+.debt-settlement dl div { display:flex; justify-content:space-between; gap:12px; margin:6px 0; }
+.debt-settlement dd { margin:0; font-weight:600; white-space:nowrap; }
+.offset-history .text-button, .offset-note .text-button { min-height:44px; }
+@media(max-width:600px) { .offset-record {padding:14px;} .offset-record .section-heading {align-items:flex-start;} }

@@ -163,3 +163,56 @@ In **Who paid? → Multiple people**, add each payer and enter their actual cont
 **Friends → The payback scoreboard** ranks average repayment duration for completed shared bills visible to the current viewer. One person's whole bill counts once, including all partial payments and creditors. Time starts at server-recorded publication and ends at the latest payment-report timestamp among confirmed payments needed to settle the bill, excluding approval delays. Open and pending bills are displayed separately. No-repayment bills do not count as instant payments. Historical assignment notifications supply the baseline where available; incomplete historical timing is excluded rather than estimated from an editable bill date.
 
 Rejecting a payment restores its payable amount, keeps the original publication/assignment time, sends the existing rejection email, and resumes eligibility for the daily reminder schedule (for verified emails with notifications enabled). Confirmation removes only the amount confirmed; fully cleared or pending-only balances do not receive daily reminders. No new paid services are used.
+
+## Smart Offset
+
+Smart Offset automatically settles opposing debts **between the same two joined people**, across bills and outings. If Hamza owes Zarak Rs 500 and Zarak owes Hamza Rs 200, it settles Rs 200 on each side and leaves only Hamza owing Zarak Rs 300. **No money moves and no per-offset approval is needed.** Original bills, shares and external repayment reports stay unchanged. This is bilateral only: it does not simplify triangular or circular debts.
+
+Only published, positive, safe-integer, payable PKR debts participate (legacy debts default to PKR). Other currency entries are excluded from the current PKR application; amounts are never combined across currencies. Drafts, unavailable/cancelled bills, disputed debts, self-debts and unclaimed users are excluded. Any pending payment anywhere between the pair—including a legacy marked-paid claim or pending repayment document—pauses the entire pair until confirmation or rejection. Disputing a remaining share does not reverse committed offsets.
+
+Offsets run inside the originating transaction after all bill debts are published, external payments are confirmed/rejected, a creditor records a receipt, a disputed debt is accepted, or an invitation is claimed. Reporting a pending payment never triggers offsets. Existing balances are **not automatically backfilled on startup**. Later qualifying activity may settle existing eligible debts for that pair.
+
+The overview displays the remaining payable balances with **View breakdown**. Bill details separate the original share, external confirmed payments, Smart Offset, pending confirmation and remaining payable. The **Settled** tab contains distinct external-payment and Smart Offset histories; each offset identifies both directions and their original bills. There are no payment-confirmation controls on offset records. Only the two participants can access an offset, and both must still have visibility of all referenced bills.
+
+Offset-only bills are counted separately as `offsetSettledBills`, excluded from repayment-speed averages. A mixed offset/payment bill is timed using the final relevant external repayment report, excluding approval delay. Rejected payments retain their original bill clock.
+
+### Ledger and concurrency
+
+All amounts are integer paisa. `paid_amount` remains total confirmed settlement for backward compatibility; missing `offset_amount` is zero. External confirmed payments equal `paid_amount - offset_amount`. Pending amounts reserve the unsettled remainder and do not count as paid. Shared payment helpers drive the UI, reminders and repayment limits.
+
+`mutual_offsets` stores immutable version-1 records: sorted participant pair, currency, trigger, timestamp, equal-sum allocation arrays on both sides (debt ID, bill ID, amount), and remaining-direction snapshots. `paid_amount` and `offset_amount` increase together for each offset allocation. Original debt amounts are never edited. Fully offset debts become confirmed; partial offsets preserve assigned/accepted status. The database wrapper prohibits updates/deletes of these audit records. Future corrections require new compensating ledger activity, not edits to history; there is no offset reversal endpoint.
+
+Allocation is oldest-first using valid assignment time, falling back to bill publication time, then publication time and stable debt ID as tie-breakers. Debt updates, audit, activity and email-outbox inserts commit in one MongoDB snapshot/majority transaction. Sorted participant write locks serialize publishing, claims, disputes and repayments, including concurrent insertion of new debts. Write conflicts retry through MongoDB; checked updates and invariant validation prevent over-settlement. A no-op invocation writes nothing.
+
+`GET /api/offsets` returns at most 20 records newest-first, with a timestamp/ID cursor (`before`), optional `friend`/`debt` filters and authorized bill titles. `GET /api/offsets/:id` uses the same authorization; missing and forbidden IDs return the same 404. MongoDB `_id` is not returned.
+
+Each new offset creates one activity event per participant and queues email only for verified, opted-in recipients. Owed emails are rebuilt from current payable balances immediately before sending; zero-payable messages are cancelled. Reminders also rebuild from current balances and exclude offsets and pending amounts. Already dispatched SMTP mail cannot be recalled; delivery retries retain the existing outbox message ID. Backfill suppresses offset emails and cancels queued historical owed messages for touched debts.
+
+### Preview and backfill existing balances
+
+This is an explicit administrative operation, not part of startup or deployment. Before confirmation:
+
+1. Verify privately that `.env.local` targets the intended `MONGODB_URI` and `MONGODB_DB`; keep credentials out of chat, screenshots, logs and Git.
+2. Take a database backup and verify that it can be restored into a separate database. Use your available Atlas backup/export workflow or MongoDB Database Tools with credentials supplied privately. Include debts, bills, users, repayments, offsets, events and outbox records. If your free cluster has no managed backups, make a local encrypted backup first.
+3. Pause other ledger writes during the backup if a consistent cross-collection snapshot is unavailable. Run the preview, review its aggregate totals, and only then explicitly confirm. Preview totals can change if users transact before confirmation.
+
+From the repository root:
+
+```sh
+# Default: inspect eligible offsets without changing ledger balances or history.
+node --env-file=.env.local scripts/backfill-mutual-offsets.mjs
+
+# Explicitly apply, only after backup and preview review.
+node --env-file=.env.local scripts/backfill-mutual-offsets.mjs --confirm
+```
+
+The script processes stable sorted pairs with the normal service. It prints only pair/offset counts and `offsetPaisa` (counted once per mutual offset, not twice), never private bill content or identities. Connection setup may initialize collections/indexes; preview does not alter debts, users, audits, events or messages. Confirmation commits each pair independently; interrupted runs can safely be rerun. Repeating a completed run produces zero new offsets unless balances have changed. It creates in-app activity but sends no historical emails. Daily reminders continue using only current outstanding balances.
+
+### Automated verification
+
+```sh
+npm test
+npm run build
+```
+
+Tests use isolated local MongoDB replica sets, fictional users and mocked email/AI responses. Smart Offset coverage includes the Rs 500/Rs 200 example through publication and payment, deterministic allocations, generated financial invariants, concurrent publications/payments, rollback, legacy records, exclusions, claims, authorization, pagination, current email/reminder amounts, backfill and interactive UI/history/scoreboard checks. They do not use production credentials or paid AI calls.

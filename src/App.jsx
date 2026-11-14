@@ -58,6 +58,7 @@ import {CreateOuting,MoveBillOuting,AddExistingBill,OutingList,OutingDetails} fr
 import {repeatBill} from './repeat-bill.js';
 import FindFriends, {FriendRequests} from './FriendRequests.jsx';
 import Scoreboard from './Scoreboard.jsx';
+import OffsetHistory from './SmartOffset.jsx';
 
 export default function App() {
   const [outingId,setOutingId]=useState(null),[billSection,setBillSection]=useState('bills');
@@ -147,8 +148,9 @@ export default function App() {
         setEditor(null);
         setDetailId(params.get("bill"));
       }
+      if(params.get("offset"))setModal({type:"offsets",offsetId:params.get("offset")});
       if (params.get("profile")) setModal({ type: "profile" });
-      if (params.get("bill") || params.get("profile"))
+      if (params.get("bill") || params.get("profile") || params.get("offset"))
         history.replaceState(null, "", location.pathname);
     };
     openLink();
@@ -279,6 +281,7 @@ export default function App() {
   const detail = bills.find((b) => b.id === detailId);
   return (
     <div className="app-shell">
+      {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={billId=>{setModal(null);setDetailId(billId);}}/></Modal>}
       {celebration&&<PaymentCelebration key={celebration.id} payment={celebration} audio={celebrationAudio} onClose={closeCelebration}/>}
       <aside className="sidebar">
         <a
@@ -458,6 +461,7 @@ export default function App() {
           ) : detail ? (
             <BillDetails
               bills={bills}
+              onOffsets={fields=>setModal({type:"offsets",...fields})}
               repayments={state.repayments || []}
               bill={detail}
               outing={outings.find(o=>o.id===detail.outingId)}
@@ -480,7 +484,7 @@ export default function App() {
               onCopy={copy}
             />
           ) : outing ? (
-            <OutingDetails key={outing.id} outing={outing} bills={bills} debts={debts} user={user} person={person} onBack={()=>{setOutingId(null);setView('bills');setBillSection('outings');}} onOpen={setDetailId} onCreate={startBill} onRename={()=>setModal({type:'renameOuting',outing})} onAddExisting={()=>setModal({type:'existingOuting',outing})} onPaid={debt=>setModal({type:'payment',debt,action:'paid'})} onReceived={debt=>setModal({type:'payment',debt,action:'received'})}/>
+            <OutingDetails onOffsets={filters=>setModal({type:'offsets',...filters})} key={outing.id} outing={outing} bills={bills} debts={debts} user={user} person={person} onBack={()=>{setOutingId(null);setView('bills');setBillSection('outings');}} onOpen={setDetailId} onCreate={startBill} onRename={()=>setModal({type:'renameOuting',outing})} onAddExisting={()=>setModal({type:'existingOuting',outing})} onPaid={debt=>setModal({type:'payment',debt,action:'paid'})} onReceived={debt=>setModal({type:'payment',debt,action:'received'})}/>
           ) : (
             <>
               {invite && (
@@ -549,7 +553,7 @@ export default function App() {
               {view==='overview'&&<button className="outing-shortcut" onClick={()=>{navigate('bills');setBillSection('outings');}}><MapPin size={24}/><span><strong>Outings & trips</strong><small>All the meals, rides and little extras in one place.</small></span><ChevronRight size={18}/></button>}
               {view==='bills'&&<div className="tabs bill-section-switch" role="group" aria-label="Browse bills or outings"><button className={billSection==='bills'?'active':''} aria-pressed={billSection==='bills'} onClick={()=>setBillSection('bills')}>Individual bills</button><button className={billSection==='outings'?'active':''} aria-pressed={billSection==='outings'} onClick={()=>setBillSection('outings')}>Outings & trips</button></div>}
               {view==='bills'&&billSection==='outings'&&<OutingList outings={outings} bills={bills} debts={debts} onOpen={setOutingId} onCreate={()=>setModal({type:'createOuting'})}/>}
-              {view === "overview" && <HomeOverview debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={setDetailId} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill} onBills={() => {navigate('bills');setBillSection('bills');}}>
+              {view === "overview" && <HomeOverview onOffsets={fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={setDetailId} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill} onBills={() => {navigate('bills');setBillSection('bills');}}>
                 <BillList bills={bills.slice(0, 4)} debts={debts} person={person} onOpen={setDetailId} onCreate={startBill}/>
               </HomeOverview>}
               {view === "bills" && billSection==='bills' && (
@@ -696,7 +700,7 @@ export default function App() {
                       <button
                         key={e.id}
                         className={`activity-row ${!e.is_read ? "unread" : ""}`}
-                        onClick={() => e.friend_request_id ? navigate("friends") : e.bill_id && setDetailId(e.bill_id)}
+                        onClick={() => e.offset_id ? setModal({type:"offsets",offsetId:e.offset_id}) : e.friend_request_id ? navigate("friends") : e.bill_id && setDetailId(e.bill_id)}
                       >
                         <span className="activity-icon">
                           <Bell size={18} />
@@ -913,7 +917,7 @@ function BillList({ bills, debts, person, onOpen, onCreate }) {
             </span>
             <span className="bill-row-right">
               <strong>{money(result.total)}</strong>
-              <Badge status={settled ? "confirmed" : b.status} />
+              <Badge status={settled ? "settled" : b.status} />
             </span>
             <ChevronRight size={16} />
           </button>

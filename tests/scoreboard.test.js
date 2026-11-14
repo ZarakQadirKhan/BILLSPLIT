@@ -30,3 +30,14 @@ test('scoreboard ignores drafts and untracked history rather than inventing time
   assert.equal(rows.find(r=>r.personId==='a').averageMs,null);assert.equal(rows.find(r=>r.personId==='a').untrackedBills,1);
   assert.equal(elapsedLabel(null),'No score yet'); assert.equal(elapsedLabel(0),'Under 1 min');assert.equal(elapsedLabel(25*hour),'1d 1h');
 });
+
+test('offset-only bills never improve speed and mixed settlements use only external report time',()=>{
+ const bills=[{id:'offset-only',status:'published',publishedAt:start},{id:'mixed',status:'published',publishedAt:start}];
+ const debts=[{id:'o',bill_id:'offset-only',debtor_id:'a',amount:200,paid_amount:200,offset_amount:200,status:'confirmed'},
+ {id:'m',bill_id:'mixed',debtor_id:'a',amount:500,paid_amount:500,offset_amount:200,status:'confirmed'},
+ {id:'m2',bill_id:'mixed',debtor_id:'a',amount:100,paid_amount:100,offset_amount:100,status:'confirmed'}];
+ const repayments=[{status:'confirmed',created_at:at(3),reviewed_at:at(10),allocations:[{debtId:'m',amount:300}]}];
+ const row=buildScoreboard({people,bills,debts,repayments,now:Date.parse(at(20))}).find(s=>s.personId==='a');
+ assert.equal(row.completedBills,1);assert.equal(row.offsetSettledBills,1);assert.equal(row.averageMs,3*hour);
+ debts[1].paid_amount=200;assert.equal(buildScoreboard({people,bills,debts,repayments,now:Date.parse(at(20))}).find(s=>s.personId==='a').completedBills,0);
+});

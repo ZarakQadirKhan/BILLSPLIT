@@ -1,0 +1,9 @@
+// All balance-changing paths acquire these locks inside their Mongo transaction.
+// Updating existing user rows also prevents snapshot write-skew when a concurrent
+// publication/report inserts a NEW debt/claim that an earlier snapshot cannot see.
+export async function lockLedgerUsers(db, ids) {
+  for (const id of [...new Set(ids)].sort()) {
+    const result = await db.update('users', { id }, { $inc: { ledger_revision: 1 } });
+    if (result.matchedCount !== 1) throw Object.assign(Error('A profile changed. Refresh and try again.'), { status: 409 });
+  }
+}

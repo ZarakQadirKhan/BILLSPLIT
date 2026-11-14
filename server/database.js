@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { MongoClient } from 'mongodb';
 
-export const collections = ['users', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'debts', 'repayments', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage'];
+export const collections = ['users', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'debts', 'repayments', 'mutual_offsets', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage'];
 
 export async function openDatabase(_directory, options = {}) {
   const uri = options.uri ?? process.env.MONGODB_URI;
@@ -33,6 +33,10 @@ export async function openDatabase(_directory, options = {}) {
     await mongo.collection('repayments').createIndex({ debtor_id: 1, created_at: -1 });
     await mongo.collection('repayments').createIndex({ 'allocations.debtId': 1, status: 1 });
     await mongo.collection('repayments').createIndex({ 'allocations.billId': 1, status: 1 });
+    for (const key of ['user_a_id', 'user_b_id', 'pair_key', 'a_to_b_allocations.debtId', 'b_to_a_allocations.debtId', 'a_to_b_allocations.billId', 'b_to_a_allocations.billId']) {
+      await mongo.collection('mutual_offsets').createIndex({ [key]: 1, created_at: -1, id: -1 });
+    }
+    await mongo.collection('mutual_offsets').createIndex({ created_at: -1, id: -1 });
     await mongo.collection('events').createIndex({ bill_id: 1, created_at: 1 });
     await mongo.collection('events').createIndex({ user_id: 1, created_at: -1 });
     await mongo.collection('rate_limits').createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });
@@ -41,6 +45,7 @@ export async function openDatabase(_directory, options = {}) {
     await mongo.collection('email_outbox').createIndex({ delete_after: 1 }, { expireAfterSeconds: 0 });
     await mongo.collection('mail_control').updateOne({ _id: 'budget' }, { $setOnInsert: { attempts: [] } }, { upsert: true });
 
+    const mutable = name => { if (name === 'mutual_offsets') throw Error('Smart Offset records are immutable. Use compensating ledger activity.'); return mongo.collection(name); };
     const context = new AsyncLocalStorage();
     const settings = extra => ({ ...extra, ...(context.getStore() ? { session: context.getStore() } : {}) });
     return {
@@ -49,9 +54,9 @@ export async function openDatabase(_directory, options = {}) {
       many: (name, filter = {}, extra = {}) => mongo.collection(name).find(filter, settings({ projection: { _id: 0 }, ...extra })).toArray(),
       insert: (name, doc) => mongo.collection(name).insertOne({ ...doc }, settings()),
       insertMany: (name, docs) => mongo.collection(name).insertMany(docs.map(doc => ({ ...doc })), settings()),
-      update: (name, filter, update, extra) => mongo.collection(name).updateOne(filter, update, settings(extra)),
-      updateMany: (name, filter, update) => mongo.collection(name).updateMany(filter, update, settings()),
-      remove: (name, filter) => mongo.collection(name).deleteMany(filter, settings()),
+      update: (name, filter, update, extra) => mutable(name).updateOne(filter, update, settings(extra)),
+      updateMany: (name, filter, update) => mutable(name).updateMany(filter, update, settings()),
+      remove: (name, filter) => mutable(name).deleteMany(filter, settings()),
       async reserveScanBudget(id, reservedNano, limitNano) {
         if (!Number.isSafeInteger(reservedNano) || reservedNano <= 0 || !Number.isSafeInteger(limitNano) || limitNano < reservedNano) return false;
         try {

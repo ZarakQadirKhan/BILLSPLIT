@@ -22,6 +22,7 @@ export const statuses = {
   disputed: "Unpaid · questioned",
   marked_paid: "Pending approval",
   confirmed: "Paid",
+  settled: "Settled",
 };
 export const shortDate = (date) =>
   new Date(`${date}T12:00:00`).toLocaleDateString("en-GB", {

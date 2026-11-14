@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { calculate, money } from "../shared/calculations.js";
 import { Avatar, Badge, Breakdown, shortDate } from "./ui.jsx";
-import { confirmedAmount, remainingAmount, payableAmount, pendingAmount, repaymentCard } from '../shared/payments.js';
+import { confirmedAmount, offsetAmount, externalConfirmedAmount, settlementLabel, payableAmount, pendingAmount, repaymentCard } from '../shared/payments.js';
+import {DebtSettlement} from './SmartOffset.jsx';
 import { BalanceList } from './HomeOverview.jsx';
 
 export default function BillDetails({
@@ -31,6 +32,7 @@ export default function BillDetails({
   outing,
   onOpenOuting,
   onMoveOuting,
+  onOffsets,
 }) {
   const isRide = bill.kind === "ride";
   const result = calculate(bill),
@@ -38,10 +40,10 @@ export default function BillDetails({
     myDebts = debts.filter((d) => d.debtor_id === user.id);
   const received = debts
       .filter((d) => d.creditor_id === user.id)
-      .reduce((s, d) => s + confirmedAmount(d), 0),
+      .reduce((s, d) => s + externalConfirmedAmount(d), 0),
     outstanding = debts
       .filter((d) => d.status !== "confirmed" && d.creditor_id === user.id)
-      .reduce((s, d) => s + remainingAmount(d), 0),
+      .reduce((s, d) => s + payableAmount(d), 0),
     settled =
       bill.status === "published" &&
       debts.every((d) => d.status === "confirmed");
@@ -66,7 +68,7 @@ export default function BillDetails({
         </div>
         <div className="heading-actions">
           {onRepeat&&<button className="button" onClick={onRepeat}><Copy size={16}/> Do this again</button>}
-          <Badge status={settled ? "confirmed" : bill.status} />
+          <Badge status={settled ? "settled" : bill.status} />
           {bill.status === "draft" && bill.creatorId === user.id && (
             <button className="button primary" onClick={onEdit}>
               <Pencil size={16} /> Continue editing
@@ -98,7 +100,7 @@ export default function BillDetails({
                 <strong>{money(result.shares[user.id]?.total || 0)}</strong>
               </div>
               <div>
-                <span>Confirmed received</span>
+                <span>External payments received</span>
                 <strong>{money(received)}</strong>
               </div>
               <div>
@@ -107,24 +109,25 @@ export default function BillDetails({
               </div>
             </section>
           )}
+          {isPayer&&debts.some(d=>d.creditor_id===user.id&&offsetAmount(d)>0)&&<p className="offset-note">Smart Offset settled {money(debts.filter(d=>d.creditor_id===user.id).reduce((s,d)=>s+offsetAmount(d),0))} of repayments to you. No money was transferred.</p>}
           {repayments.some(p=>p.status==='pending'&&p.allocations.some(a=>a.billId===bill.id))&&<section className="card"><h2>Payments awaiting confirmation</h2><BalanceList debts={repayments.filter(p=>p.status==='pending'&&p.allocations.some(a=>a.billId===bill.id)).map(repaymentCard)} user={user} person={person} bills={bills} filter="all" onOpen={()=>{}} onConfirm={d=>onAction(d,'confirm')} onReject={d=>onAction(d,'reject')}/></section>}
           {myDebts.map(myDebt => { const payer = person(myDebt.creditor_id); return (
             <section className="card my-payment" key={myDebt.id}>
               <div className="section-heading">
                 <h2>Your payment</h2>
-                <Badge status={myDebt.status} />
+                {offsetAmount(myDebt)>0&&myDebt.status==='confirmed'?<span className="badge">{settlementLabel(myDebt)}</span>:<Badge status={myDebt.status} />}
               </div>
               <div className="my-share">
                 <Avatar name={payer.name} />
                 <div>
                   <small>
                     {myDebt.status === "confirmed"
-                      ? "You paid"
+                      ? offsetAmount(myDebt)>0 ? "Settled with" : "You paid"
                       : "Still to pay"}{" "}
                     {payer.name}
                   </small>
                   <strong>{money(myDebt.status==='confirmed'?confirmedAmount(myDebt):payableAmount(myDebt))}</strong>
-                  <p className="muted">Original share {money(myDebt.amount)} · Confirmed {money(confirmedAmount(myDebt))} · Awaiting confirmation {money(pendingAmount(myDebt))}</p>
+                  <DebtSettlement debt={myDebt} userId={user.id} onOffsets={onOffsets}/>
                   {myDebt.last_rejected_at && payableAmount(myDebt) > 0 && <p className="notice">Payment not confirmed: {myDebt.last_rejection_note}. This amount is still owed; the clock runs from when this bill was first sent.</p>}
                 </div>
               </div>
@@ -152,12 +155,12 @@ export default function BillDetails({
                 )}
                 {myDebt.status === "marked_paid" && (
                   <p className="muted">
-                    Pending approval from {payer.name}. Don’t pay the pending amount again. Only confirmed payments reduce the outstanding balance.
+                    Pending approval from {payer.name}. Don’t pay the pending amount again. Confirmed payments and Smart Offset reduce the outstanding balance.
                   </p>
                 )}
                 {myDebt.status === "confirmed" && (
                   <span className="settled-message">
-                    <CheckCheck size={18} /> This payment has been confirmed.
+                    <CheckCheck size={18} /> {offsetAmount(myDebt)>0?"This share is settled. No money moved for the offset.":"This payment has been confirmed."}
                   </span>
                 )}
               </div>
@@ -184,9 +187,9 @@ export default function BillDetails({
                         </strong>
                         <small>
                           {(() => {
-                            const incoming = debts.filter(d => d.creditor_id === personId).reduce((sum, d) => sum + remainingAmount(d), 0);
-                            const outgoing = personDebts.reduce((sum, d) => sum + remainingAmount(d), 0);
-                            return bill.status === 'draft' ? 'Draft share' : incoming > 0 ? 'Still receives ' + money(incoming) : outgoing > 0 ? 'Still pays ' + money(outgoing) : 'Settled';
+                            const incoming = debts.filter(d => d.creditor_id === personId).reduce((sum, d) => sum + payableAmount(d), 0);
+                            const outgoing = personDebts.reduce((sum, d) => sum + payableAmount(d), 0);
+                            return bill.status === 'draft' ? 'Draft share' : incoming > 0 ? 'Still receives ' + money(incoming) : outgoing > 0 ? 'Still pays ' + money(outgoing) : debts.some(d=>(d.debtor_id===personId||d.creditor_id===personId)&&pendingAmount(d)>0) ? 'Awaiting confirmation' : 'Settled';
                           })()}
                         </small>
                       </div>
@@ -216,8 +219,8 @@ export default function BillDetails({
                       </p>
                     </details>
                     {personDebts.map(debt => (
-                      <div className="debt-footer" key={debt.id}><span>To {person(debt.creditor_id).name}: {money(payableAmount(debt))} to pay · {money(pendingAmount(debt))} pending · {money(confirmedAmount(debt))} confirmed</span>
-                        <Badge status={debt.status} />
+                      <div className="debt-footer" key={debt.id}><strong>To {person(debt.creditor_id).name}</strong><DebtSettlement debt={debt} userId={user.id} onOffsets={onOffsets}/>
+                        {offsetAmount(debt)>0&&debt.status==='confirmed'?<span className="badge">{settlementLabel(debt)}</span>:<Badge status={debt.status} />}
                         {debt.note && (
                           <span className="debt-note">{debt.note}</span>
                         )}

@@ -1,4 +1,4 @@
-import { remainingAmount, pendingAmount } from './payments.js';
+import { remainingAmount, pendingAmount, offsetAmount } from './payments.js';
 
 const time = value => { const n = value ? Date.parse(value) : NaN; return Number.isFinite(n) ? n : null; };
 
@@ -19,7 +19,7 @@ export function buildScoreboard({ people, bills, debts, repayments, now = Date.n
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(debt);
   }
-  const scores = new Map(people.filter(p => p.claimed).map(p => [p.id, { personId: p.id, completedBills: 0, openBills: 0, pendingBills: 0, untrackedBills: 0, totalMs: 0, oldestOpenAt: null }]));
+  const scores = new Map(people.filter(p => p.claimed).map(p => [p.id, { personId: p.id, completedBills: 0, openBills: 0, pendingBills: 0, untrackedBills: 0, offsetSettledBills: 0, totalMs: 0, oldestOpenAt: null }]));
   for (const rows of groups.values()) {
     const score = scores.get(rows[0].debtor_id);
     if (!score) continue;
@@ -30,9 +30,10 @@ export function buildScoreboard({ people, bills, debts, repayments, now = Date.n
       if (start != null && start <= now && (score.oldestOpenAt == null || start < Date.parse(score.oldestOpenAt))) score.oldestOpenAt = new Date(start).toISOString();
       continue;
     }
-    const finishes = rows.map(d => {
+    if(rows.every(d=>offsetAmount(d)===d.amount)){score.offsetSettledBills++;continue;}
+    const finishes = rows.filter(d=>d.amount>offsetAmount(d)).map(d => {
       const parts = reports.get(d.id) || [];
-      if (parts.length && parts.every(p => p.at != null) && parts.reduce((sum, p) => sum + p.amount, 0) === d.amount) return Math.max(...parts.map(p => p.at));
+      if (parts.length && parts.every(p => p.at != null) && parts.reduce((sum, p) => sum + p.amount, 0) === d.amount - offsetAmount(d)) return Math.max(...parts.map(p => p.at));
       // Legacy single-payment debts can be timed only when their report timestamp exists.
       if (!parts.length && d.paid_amount == null && d.status === 'confirmed') return time(d.marked_paid_at);
       return null;

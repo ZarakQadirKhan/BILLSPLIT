@@ -7,6 +7,9 @@ import { createEmailService } from './email.js';
 import { createReceiptScanner, validReceiptImage } from './receipt-scan.js';
 import { createReceiptPipeline } from './openai-receipt.js';
 import { createRepaymentService } from './repayments.js';
+import { createOffsetService } from './mutual-offsets.js';
+import { lockLedgerUsers } from './ledger-locks.js';
+import { mountOffsetRoutes } from './offset-routes.js';
 import { payableAmount } from '../shared/payments.js';
 import { queueDailyReminders, validCronSecret } from './reminders.js';
 import { mountFriends, pendingFriendRequests } from './friends.js';
@@ -41,7 +44,8 @@ export async function createApi(dataDirectory, options = {}) {
     await mail.queueVerification(user, code, codeHash);
   }
   const event = (user_id, bill_id, message) => db.insert('events', { id: randomUUID(), user_id, bill_id, message, is_read: false, created_at: now() });
-  const payments = createRepaymentService(db,mail,event,{clock:options.clock});
+  const offsets=createOffsetService(db,{mail,clock:options.clock});
+  const payments = createRepaymentService(db,mail,event,{clock:options.clock,offset:offsets.apply});
   async function issueSession(user_id) {
     const token = secret();
     await db.insert('sessions', { id: hash(token), user_id });
@@ -69,6 +73,8 @@ export async function createApi(dataDirectory, options = {}) {
     const placeholder = await getUser(invitation.person_id);
     if (!placeholder || placeholder.claimed) fail('This profile has already been claimed.');
     const targetId = existingId || placeholder.id;
+    const related=await db.many('debts',{$or:[{debtor_id:placeholder.id},{creditor_id:placeholder.id}]});
+    await lockLedgerUsers(db,[targetId,placeholder.id,...related.flatMap(d=>[d.debtor_id,d.creditor_id])]);
     if (existingId && existingId !== placeholder.id) {
       for(const outing of await db.many('outings',{members:placeholder.id})) {
         await db.update('outings',{id:outing.id},{$set:{members:[...new Set(outing.members.map(id=>id===placeholder.id?existingId:id))]}});
@@ -93,6 +99,7 @@ export async function createApi(dataDirectory, options = {}) {
     }
     await db.remove('invitations', { person_id: placeholder.id });
     await link(invitation.owner_id, targetId);
+    if(existingId)await offsets.forUser(targetId,'invitation_claimed');
     return targetId;
   }
 
@@ -143,6 +150,7 @@ export async function createApi(dataDirectory, options = {}) {
       const fields = { name, username, claimed: true, recovery_hash: hash(recoveryCode), ...(req.body.email ? { email: normalizeEmail(req.body.email), email_verified: false, email_notifications: true } : {}) };
       if (req.body.inviteToken) await db.update('users', { id: userId }, { $set: fields });
       else await db.insert('users', { id: userId, ...fields, payment_details: '', created_at: now() });
+      if(req.body.inviteToken)await offsets.forUser(userId,'invitation_claimed');
       const user = await getUser(userId);
       await verification(user);
       return { token: await issueSession(userId), recoveryCode, user: selfUser(user) };
@@ -157,6 +165,7 @@ export async function createApi(dataDirectory, options = {}) {
   });
   api.use(requireUser);
   mountFriends(api, db, link);
+  mountOffsetRoutes(api, db);
   api.post('/scan-receipt', (req, res, next) => {
     if (!['gemini', 'openai-gemini'].includes(req.get('x-receipt-consent'))) return res.status(400).json({ error: 'Choose AI scanning and confirm the privacy notice first.' });
     next();
@@ -167,7 +176,7 @@ export async function createApi(dataDirectory, options = {}) {
     res.json(result);
   });
   api.post('/invite/:token/claim', async (req, res) => {
-    await db.transaction(() => claim(req.params.token, req.user.id)); res.json({ ok: true });
+    await db.transaction(() => claim(req.params.token, req.user.id)); await deliver(); res.json({ ok: true });
   });
   api.get('/state', async (req, res) => {
     await deliver();
@@ -331,9 +340,13 @@ export async function createApi(dataDirectory, options = {}) {
         const payer = await getUser(receiver);
         if (!payer?.claimed) fail('Everyone receiving repayments needs to join the app first. Payment details are optional.');
       }
+      await lockLedgerUsers(db,bill.participants);
       const publishedAt = (options.clock?.() ?? new Date()).toISOString();
-      await db.update('bills', { id: row.id }, { $set: { status: 'published', published_at: publishedAt }, $inc: { version: 1 } });
+      const published=await db.update('bills', { id: row.id, status:'draft', version:row.version }, { $set: { status: 'published', published_at: publishedAt }, $inc: { version: 1 } });
+      if(published.matchedCount!==1)fail('Bill changed. Refresh and try again.',409);
       for (const transfer of result.transfers) await db.insert('debts', { id: randomUUID(), bill_id: row.id, debtor_id: transfer.debtorId, creditor_id: transfer.creditorId, amount: transfer.amount, status: 'assigned', reference: '', note: '', assigned_at: publishedAt, updated_at: publishedAt });
+      const pairs=new Map(result.transfers.map(t=>[JSON.stringify([t.debtorId,t.creditorId].sort()),[t.debtorId,t.creditorId]]));
+      for(const key of [...pairs.keys()].sort())await offsets.apply(...pairs.get(key),'bill_published');
       for (const p of bill.participants) await event(p, row.id, `${bill.title}: review your share and repayments.`);
       for (const debt of await db.many('debts', { bill_id: row.id })) await mail.queueDebt('owed', debt, debt.debtor_id);
       return billResult(await db.one('bills', { id: row.id }));
@@ -359,6 +372,7 @@ export async function createApi(dataDirectory, options = {}) {
         await payments.decideDebt(req.user,debt,req.body.action,req.body.note);
         return debtResult(await db.one('debts',{id:debt.id}));
       }
+      await lockLedgerUsers(db,[debt.debtor_id,debt.creditor_id]);
       const { action } = req.body, isDebtor = debt.debtor_id === req.user.id;
       const transitions = {
         accept: { from: ['assigned','disputed'], to: 'accepted', allowed: isDebtor },
@@ -370,9 +384,11 @@ export async function createApi(dataDirectory, options = {}) {
       const note = clean(req.body.note, 500);
       if (action === 'dispute' && !note) fail('Add a short explanation.');
       const verb = { accept: 'accepted their share', dispute: 'questioned their share' }[action];
-      await db.update('debts', { id: debt.id }, { $set: { status: transition.to, note: note || debt.note, updated_at: now() } });
+      const changed=await db.update('debts', { id: debt.id, status:debt.status }, { $set: { status: transition.to, note: note || debt.note, updated_at: now() } });
+      if(changed.matchedCount!==1)fail('Payment records changed. Refresh and try again.',409);
       await event(isDebtor ? debt.creditor_id : debt.debtor_id, debt.bill_id, `${req.user.name} ${verb}.`);
       await event(req.user.id, debt.bill_id, `You ${verb.replace('their', 'your')}.`);
+      if(action==='accept')await offsets.apply(debt.debtor_id,debt.creditor_id,'debt_accepted');
       const updated = await db.one('debts', { id: debt.id });
       return debtResult(updated);
     }); await deliver(); res.json(result);

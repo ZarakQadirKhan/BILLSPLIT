@@ -1,0 +1,29 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {build} from 'esbuild';
+import {IDBFactory} from 'fake-indexeddb';
+import {createOfflineStore} from '../src/offline/storage.js';
+import {enqueue} from '../src/offline/outbox.js';
+import {billWithTax} from './helpers/bills.js';
+
+test('built worker installs public shell, reopens without network, excludes private requests, and upgrades without touching queue',async()=>{
+ const bundled=await build({entryPoints:['src/offline/worker.js'],bundle:true,write:false,format:'iife',define:{__SHELL_VERSION__:JSON.stringify('v1-test'),__SHELL_ASSETS__:JSON.stringify(['/','/assets/main-hash.js','/manifest.webmanifest'])}});
+ const handlers={},cacheMaps=new Map([['paisay-shell-old',new Map()],['unrelated-cache',new Map()]]),calls=[];let online=true,claimed=false;
+ const caches={async open(name){if(!cacheMaps.has(name))cacheMaps.set(name,new Map());const map=cacheMaps.get(name);return {async put(key,value){map.set(key,value.clone());},async match(key){return map.get(key)?.clone();}};},async keys(){return [...cacheMaps.keys()];},async delete(key){return cacheMaps.delete(key);}};
+ const idb=new IDBFactory(),store=createOfflineStore({indexedDB:idb});const bill={...billWithTax('alice'),title:'Keep me',participants:['alice','bob'],items:[{id:'food',name:'Food',quantity:1,unitPriceCents:50000,allocations:[{personId:'bob',quantity:1}]}]};const row=await enqueue('alice',bill,{store});
+ const context=vm.createContext({self:{location:{origin:'https://app.test'},addEventListener:(name,fn)=>handlers[name]=fn,clients:{claim:async()=>{claimed=true;},matchAll:async()=>[]}},caches,fetch:async(input,opts)=>{calls.push([input,opts]);if(!online)throw Error('No network');return new Response(typeof input==='string'&&input==='/'?'<!doctype html><div id="root">App shell</div>':'public asset');},Response,URL,AbortSignal,AbortController,setTimeout,clearTimeout,crypto,structuredClone,indexedDB:idb});
+ vm.runInContext(bundled.outputFiles[0].text,context);
+ let pending;handlers.install({waitUntil:p=>pending=p});await pending;
+ assert.equal(calls.length,3);assert.ok(calls.every(([,opts])=>opts.credentials==='omit'));
+ handlers.activate({waitUntil:p=>pending=p});await pending;assert.equal(claimed,true);assert.equal(cacheMaps.has('paisay-shell-old'),false);assert.equal(cacheMaps.has('unrelated-cache'),true);assert.deepEqual(await store.get('outbox',row.id),row);
+ online=false;
+ const request=(path,extra={})=>({url:'https://app.test'+path,method:'GET',headers:new Headers(),mode:'cors',...extra});
+ function dispatch(req){let response;handlers.fetch({request:req,respondWith:p=>response=p});return response;}
+ assert.match(await(await dispatch(request('/',{mode:'navigate'}))).text(),/App shell/);
+ assert.equal(await(await dispatch(request('/assets/main-hash.js'))).text(),'public asset');
+ for(const req of [request('/api/state'),request('/api'),request('/assets/main-hash.js?token=secret'),request('/assets/main-hash.js',{headers:new Headers({Authorization:'Bearer secret'})}),request('/api/offline-publications',{method:'POST'}),request('/',{url:'https://other.test/'})])assert.equal(dispatch(req),undefined,'sensitive/non-public request bypasses Cache API');
+ const keys=[...cacheMaps.get('paisay-shell-v1-test').keys()];assert.deepEqual(keys,['/','/assets/main-hash.js','/manifest.webmanifest']);
+ cacheMaps.get('paisay-shell-v1-test').delete('/');assert.match(await(await dispatch(request('/',{mode:'navigate'}))).text(),/Connect once/);
+ await store.close();
+});

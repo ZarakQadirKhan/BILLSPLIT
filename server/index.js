@@ -18,6 +18,7 @@ if (dev) {
   const vite = await createServer({ server: { middlewareMode: true }, appType: 'spa' });
   app.use(vite.middlewares);
 } else {
+  app.use('/sw.js',(req,res,next)=>{res.set('Cache-Control','no-cache, max-age=0, must-revalidate');res.set('Service-Worker-Allowed','/');next();});
   app.use(express.static(path.join(root, 'dist')));
   app.get('/{*path}', (req, res) => res.sendFile(path.join(root, 'dist/index.html')));
 }

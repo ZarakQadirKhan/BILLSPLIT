@@ -51,7 +51,11 @@ import BillDetails from "./BillDetails.jsx";
 import RideEditor from "./RideEditor.jsx";
 import HomeOverview from "./HomeOverview.jsx";
 import { payableAmount, remainingAmount } from "../shared/payments.js";
-import { readDrafts, removeDraft } from './drafts.js';
+import { deviceDrafts, deleteDeviceDraft } from './drafts.js';
+import OfflinePanel from './offline/OfflinePanel.jsx';
+import {offlineStore} from './offline/storage.js';
+import {loadState,setOffline,synchronize,scheduleSync,signal,registerWorker} from './offline/client.js';
+import {enqueue,editQueued} from './offline/outbox.js';
 import PaymentCelebration from './PaymentCelebration.jsx';
 import {createCelebrationAudio} from './celebration-audio.js';
 import {CreateOuting,MoveBillOuting,AddExistingBill,OutingList,OutingDetails} from './Outings.jsx';
@@ -72,8 +76,11 @@ export default function App() {
   const [view, setView] = useState("overview"),
     [editor, setEditor] = useState(null),
     [detailId, setDetailId] = useState(null),
-    [modal, setModal] = useState(null),
+    [modal, setModalRaw] = useState(null),
     [toast, setToast] = useState("");
+  const [connection,setConnection]=useState({offline:false,lastSync:null});
+  const setModal=value=>{if(connection.offline&&['profile','addFriend','payment','createOuting','renameOuting','moveOuting','existingOuting','invite'].includes(value?.type)){setToast('Connect to update payments, friends or your profile.');return;}setModalRaw(value);};
+  useEffect(()=>{registerWorker();},[]);
   useEffect(()=>{window.scrollTo(0,0);},[view,detailId,outingId,!!editor]);
   const [inviteToken] = useState(() =>
     new URLSearchParams(location.hash.slice(1)).get("join"),
@@ -81,19 +88,21 @@ export default function App() {
   const [invite, setInvite] = useState(null),
     [filter, setFilter] = useState("all"),
     [search, setSearch] = useState("");
-  const refresh = useCallback(async () => {
-    if (!token()) {
-      setLoading(false);
-      return;
-    }
+  const refresh = useCallback(async ({sync=true}={}) => {
+    const session=token();
+    if (!session) {setState(null);setLoading(false);return;}
     try {
-      setState(await request("/state"));
-      setError("");
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
+      const loaded=await loadState({request,token:session,currentToken:token});
+      if(token()!==session)return;
+      setOffline(loaded.offline);setConnection(loaded);setState(loaded.state);setError('');
+      if(loaded.authRequired){setEditor(null);setModalRaw(null);setError('Recover your profile to continue. Unsent bills stay on this device.');return;}
+      if(!loaded.offline&&sync){
+        await synchronize();
+        if(token()!==session)return;
+        const fresh=await loadState({request,token:session,currentToken:token});if(token()!==session)return;setState(fresh.state);setOffline(fresh.offline);setConnection(fresh);
+      }
+    } catch (e) { if(!e.stale)setError(e.message); }
+    finally { setLoading(false); }
   }, []);
   useEffect(() => {
     refresh();
@@ -108,8 +117,15 @@ export default function App() {
       if (document.visibilityState === "visible") refresh();
     };
     document.addEventListener("visibilitychange", visible);
+    const online=()=>refresh(),lost=()=>setConnection(c=>({...c,offline:true}));
+    const invalid=()=>{setState(null);setEditor(null);setModalRaw(null);setError('Recover your profile to continue. Unsent bills have been preserved.');};
+    const changed=e=>{if(e.key==='tab-together-session'){setState(null);setEditor(null);setModalRaw(null);refresh();}};
+    window.addEventListener('online',online);window.addEventListener('paisay-network-lost',lost);window.addEventListener('paisay-auth-invalid',invalid);window.addEventListener('storage',changed);
+    const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('paisay-offline-v1'):null;
+    if(channel)channel.onmessage=()=>refresh({sync:false});
+    const workerMessage=()=>refresh({sync:false});navigator.serviceWorker?.addEventListener('message',workerMessage);
     return () => {
-      clearInterval(timer);
+      clearInterval(timer);channel?.close();window.removeEventListener('online',online);window.removeEventListener('paisay-network-lost',lost);window.removeEventListener('paisay-auth-invalid',invalid);window.removeEventListener('storage',changed);navigator.serviceWorker?.removeEventListener('message',workerMessage);
       document.removeEventListener("visibilitychange", visible);
     };
   }, [refresh, inviteToken]);
@@ -136,9 +152,9 @@ export default function App() {
   const [localDrafts,setLocalDrafts]=useState([]);
   useEffect(()=>{
     if(!user)return;
-    const update=()=>setLocalDrafts(readDrafts(user.id));update();
-    window.addEventListener('tab-drafts-changed',update);window.addEventListener('storage',update);
-    return()=>{window.removeEventListener('tab-drafts-changed',update);window.removeEventListener('storage',update);};
+    let active=true;const update=()=>deviceDrafts(user.id).then(rows=>{if(active)setLocalDrafts(rows);});update();
+    window.addEventListener('tab-drafts-changed',update);window.addEventListener('paisay-offline-changed',update);window.addEventListener('storage',update);
+    return()=>{active=false;window.removeEventListener('paisay-offline-changed',update);window.removeEventListener('tab-drafts-changed',update);window.removeEventListener('storage',update);};
   },[user?.id]);
   useEffect(() => {
     if (!user) return;
@@ -169,6 +185,7 @@ export default function App() {
   const unread = state?.events.filter((e) => !e.is_read).length || 0;
   const startBill = () => setModal({ type: "billType",outingId:outing?.id });
   const startSelectedBill = (kind) => {
+    if(connection.offline&&kind==='food')kind='manual';
     const group=outings.find(o=>o.id===modal?.outingId);
     const fresh=kind === "ride" ? {...newRideBill(user.id),title:""} : { ...newBill(user.id), entryMode: kind === "manual" ? "manual" : "scan" };
     setEditor({...fresh,...(group?{outingId:group.id,participants:[...group.members]}:{})});
@@ -235,7 +252,7 @@ export default function App() {
         ? { code: recovery }
         : { name, username, email, inviteToken },
     });
-    saveSession(data.token);
+    await saveSession(data.token);
     await refresh();
     if (data.recoveryCode)
       setModal({ type: "recovery", code: data.recoveryCode });
@@ -263,6 +280,7 @@ export default function App() {
     });
   };
   const action = async (debt, type, fields = {}) => {
+    if(connection.offline){notify('Connect to update payments. Nothing has been submitted.');return;}
     if(type==='paid')celebrationAudio.prime();
     let result;
     try {result=await request(type==='received'?'/repayments/received':type==='paid'?'/repayments':debt.repaymentId?`/repayments/${encodeURIComponent(debt.repaymentId)}/action`:`/debts/${debt.id}/action`, {
@@ -324,7 +342,7 @@ export default function App() {
             <br />
             <span>A lot more settled.</span>
           </div>
-          <button onClick={() => user && setModal({ type: "profile" })}>
+          <button disabled={connection.offline} title={connection.offline?"Connect to edit your profile":undefined} onClick={() => user && setModal({ type: "profile" })}>
             <Settings size={18} /> Your profile
           </button>
           {user && (
@@ -368,7 +386,7 @@ export default function App() {
             </button>
             <button
               className="profile-button"
-              aria-label="Edit your profile"
+              disabled={connection.offline} title={connection.offline?"Connect to edit your profile":undefined} aria-label="Edit your profile"
               onClick={() => user && setModal({ type: "profile" })}
             >
               <Avatar name={user?.name || "You"} small />
@@ -376,6 +394,8 @@ export default function App() {
           </div>
         </header>
         <main>
+          {!user&&!loading&&<p className="notice">Connect and sign in once on this device before using Paisay Dou offline.</p>}
+          {user&&<OfflinePanel user={user} people={people} connection={connection} onSync={()=>refresh()} onOpen={id=>{setDetailId(id);refresh({sync:false});}} onClear={all=>{if(all)setLocalDrafts([]);setConnection(c=>({...c,lastSync:null}));if(all){setEditor(null);setState(null);setError('Offline data cleared. Connect to load this profile again.');}}} onEdit={(row,copy=false)=>{const b={...row.payload.bill,...row.payload.base?{id:row.payload.base.id,version:row.payload.base.version}:{}};if(copy){delete b.id;delete b.version;}setEditor({...b,entryMode:'manual',...copy?{}:{_queueId:row.operationId},_localDraftId:id()});setDetailId(null);}}/>}
           {error && (
             <div className="notice error" role="alert">
               <AlertCircle size={18} />
@@ -385,7 +405,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {user && (!user.emailVerified || !user.emailConfigured) && (
+          {user && !connection.offline && (!user.emailVerified || !user.emailConfigured) && (
             <div className="notice">
               <Bell size={18} />
               <span>
@@ -416,7 +436,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {user&&!editor&&!detail&&!outing&&localDrafts.length>0&&<section className="card resume-drafts"><h2>Pick up where you left off</h2><p className="muted">Unfinished bills saved on this device. Photos aren’t saved.</p>{localDrafts.map(d=><div className="draft-row" key={d.id}><button className="button" onClick={()=>{const remote=bills.find(b=>b.id===d.bill.id);if(remote?.status==='published'){removeDraft(user.id,d.id);setDetailId(remote.id);return;}setEditor(d.bill);setDetailId(null);}}>Continue {d.bill.title||'untitled bill'}</button><button className="text-button" onClick={()=>{if(window.confirm('Discard this device’s unfinished draft? This cannot be undone.')){removeDraft(user.id,d.id);notify('Device draft discarded.');}}}>Discard</button></div>)}</section>}
+          {user&&!editor&&!detail&&!outing&&localDrafts.length>0&&<section className="card resume-drafts"><h2>Pick up where you left off</h2><p className="muted">Unfinished bills saved on this device. Photos aren’t saved.</p>{localDrafts.map(d=><div className="draft-row" key={d.id}><button className="button" onClick={()=>{const remote=bills.find(b=>b.id===d.bill.id);if(remote?.status==='published'){deleteDeviceDraft(user.id,d.id);setDetailId(remote.id);return;}setEditor(d.bill);setDetailId(null);}}>Continue {d.bill.title||'untitled bill'}</button><button className="text-button" onClick={()=>{if(window.confirm('Discard this device’s unfinished draft? This cannot be undone.')){deleteDeviceDraft(user.id,d.id);notify('Device draft discarded.');}}}>Discard</button></div>)}</section>}
           {loading ? (
             <div className="loading">
               <Loader2 className="spin" /> Opening your tab…
@@ -432,13 +452,21 @@ export default function App() {
                   <p>All your shared moments, without the mental math.</p>
                 </div>
               </div>
+              {connection.offline&&<p className="notice" role="status">Connect once and sign in on this device before using Paisay Dou offline.</p>}
               <Onboarding invite={invite} onSubmit={onBoard} />
             </>
           ) : editor ? (
             <Editor
+              key={editor._localDraftId||editor.id||'new'}
+              offline={connection.offline}
+              onPersist={async(bill,publish)=>{
+                if(publish){const row=bill._queueId?await editQueued(user.id,bill._queueId,bill):await enqueue(user.id,bill);signal();await scheduleSync();return {_queued:true,id:row.operationId};}
+                if(connection.offline)return {_local:true};
+                return request(bill.id?`/bills/${bill.id}`:'/bills',{method:bill.id?'PUT':'POST',body:{bill,version:bill.version}});
+              }}
               initial={editor}
               outings={outings}
-              people={people}
+              people={connection.offline?people.filter(p=>p.claimed):people}
               user={user}
               onAddFriend={() => setModal({ type: "addFriend" })}
               onProfile={() => setModal({ type: "profile" })}
@@ -448,6 +476,8 @@ export default function App() {
               }}
               onSaved={async (bill) => {
                 setEditor(null);
+                if(bill._queued){setDetailId(null);notify('Bill queued. Saved safely on this device. Your friends will receive it when Paisay Dou reconnects.');if(!connection.offline)await refresh();return;}
+                if(bill._local){setDetailId(null);notify('Draft saved on this device.');return;}
                 await refresh();
                 setDetailId(bill.id);
                 notify(
@@ -459,9 +489,9 @@ export default function App() {
               notify={notify}
             />
           ) : detail ? (
-            <BillDetails
+            <BillDetails offline={connection.offline}
               bills={bills}
-              onOffsets={fields=>setModal({type:"offsets",...fields})}
+              onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})}
               repayments={state.repayments || []}
               bill={detail}
               outing={outings.find(o=>o.id===detail.outingId)}
@@ -484,7 +514,7 @@ export default function App() {
               onCopy={copy}
             />
           ) : outing ? (
-            <OutingDetails onOffsets={filters=>setModal({type:'offsets',...filters})} key={outing.id} outing={outing} bills={bills} debts={debts} user={user} person={person} onBack={()=>{setOutingId(null);setView('bills');setBillSection('outings');}} onOpen={setDetailId} onCreate={startBill} onRename={()=>setModal({type:'renameOuting',outing})} onAddExisting={()=>setModal({type:'existingOuting',outing})} onPaid={debt=>setModal({type:'payment',debt,action:'paid'})} onReceived={debt=>setModal({type:'payment',debt,action:'received'})}/>
+            <OutingDetails offline={connection.offline} onOffsets={filters=>setModal({type:'offsets',...filters})} key={outing.id} outing={outing} bills={bills} debts={debts} user={user} person={person} onBack={()=>{setOutingId(null);setView('bills');setBillSection('outings');}} onOpen={setDetailId} onCreate={startBill} onRename={()=>setModal({type:'renameOuting',outing})} onAddExisting={()=>setModal({type:'existingOuting',outing})} onPaid={debt=>setModal({type:'payment',debt,action:'paid'})} onReceived={debt=>setModal({type:'payment',debt,action:'received'})}/>
           ) : (
             <>
               {invite && (
@@ -552,8 +582,8 @@ export default function App() {
               </div>
               {view==='overview'&&<button className="outing-shortcut" onClick={()=>{navigate('bills');setBillSection('outings');}}><MapPin size={24}/><span><strong>Outings & trips</strong><small>All the meals, rides and little extras in one place.</small></span><ChevronRight size={18}/></button>}
               {view==='bills'&&<div className="tabs bill-section-switch" role="group" aria-label="Browse bills or outings"><button className={billSection==='bills'?'active':''} aria-pressed={billSection==='bills'} onClick={()=>setBillSection('bills')}>Individual bills</button><button className={billSection==='outings'?'active':''} aria-pressed={billSection==='outings'} onClick={()=>setBillSection('outings')}>Outings & trips</button></div>}
-              {view==='bills'&&billSection==='outings'&&<OutingList outings={outings} bills={bills} debts={debts} onOpen={setOutingId} onCreate={()=>setModal({type:'createOuting'})}/>}
-              {view === "overview" && <HomeOverview onOffsets={fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={setDetailId} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill} onBills={() => {navigate('bills');setBillSection('bills');}}>
+              {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={setOutingId} onCreate={()=>setModal({type:'createOuting'})}/>}
+              {view === "overview" && <HomeOverview offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={setDetailId} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill} onBills={() => {navigate('bills');setBillSection('bills');}}>
                 <BillList bills={bills.slice(0, 4)} debts={debts} person={person} onOpen={setDetailId} onCreate={startBill}/>
               </HomeOverview>}
               {view === "bills" && billSection==='bills' && (
@@ -611,7 +641,7 @@ export default function App() {
               )}
               {view === "friends" && (
                 <>
-                <FriendRequests requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
+                <FriendRequests offline={connection.offline} requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
                 <Scoreboard rows={state.scoreboard} people={people} userId={user.id}/>
                 <div className="friends-grid">
                   {people
@@ -667,7 +697,7 @@ export default function App() {
                     })}
                   <button
                     className="add-friend-card"
-                    onClick={() => setModal({ type: "addFriend" })}
+                    disabled={connection.offline} title={connection.offline?"Connect to add friends":undefined} onClick={() => setModal({ type: "addFriend" })}
                   >
                     <span>
                       <Plus size={25} />
@@ -694,7 +724,7 @@ export default function App() {
                       <CheckCheck size={17} /> Mark all read
                     </button>
                   </div>
-                  <FriendRequests requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
+                  <FriendRequests offline={connection.offline} requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
                   {state.events.length ? (
                     state.events.map((e) => (
                       <button

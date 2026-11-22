@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { MongoClient } from 'mongodb';
 
-export const collections = ['users', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'debts', 'repayments', 'mutual_offsets', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage'];
+export const collections = ['users', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage'];
 
 export async function openDatabase(_directory, options = {}) {
   const uri = options.uri ?? process.env.MONGODB_URI;
@@ -37,6 +37,7 @@ export async function openDatabase(_directory, options = {}) {
       await mongo.collection('mutual_offsets').createIndex({ [key]: 1, created_at: -1, id: -1 });
     }
     await mongo.collection('mutual_offsets').createIndex({ created_at: -1, id: -1 });
+    await mongo.collection('offline_publications').createIndex({creator_id:1,request_id:1},{unique:true});
     await mongo.collection('events').createIndex({ bill_id: 1, created_at: 1 });
     await mongo.collection('events').createIndex({ user_id: 1, created_at: -1 });
     await mongo.collection('rate_limits').createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });

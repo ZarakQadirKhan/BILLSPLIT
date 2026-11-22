@@ -32,7 +32,7 @@ export default function BillDetails({
   outing,
   onOpenOuting,
   onMoveOuting,
-  onOffsets,
+  onOffsets, offline=false,
 }) {
   const isRide = bill.kind === "ride";
   const result = calculate(bill),
@@ -76,7 +76,7 @@ export default function BillDetails({
           )}
         </div>
       </div>
-      <div className="outing-actions">{outing&&<button className="button" onClick={onOpenOuting}>In {outing.title}</button>}{bill.creatorId===user.id&&onMoveOuting&&<button className="text-button" onClick={onMoveOuting}>{outing?'Change outing':'Add to an outing'}</button>}</div>
+      <div className="outing-actions">{outing&&<button className="button" onClick={onOpenOuting}>In {outing.title}</button>}{bill.creatorId===user.id&&onMoveOuting&&<button className="text-button" disabled={offline} title={offline?"Connect to change outings":undefined} onClick={onMoveOuting}>{outing?'Change outing':'Add to an outing'}</button>}</div>
       {bill.status === "draft" && (
         <div className="notice">
           <AlertCircle size={18} />
@@ -110,7 +110,7 @@ export default function BillDetails({
             </section>
           )}
           {isPayer&&debts.some(d=>d.creditor_id===user.id&&offsetAmount(d)>0)&&<p className="offset-note">Smart Offset settled {money(debts.filter(d=>d.creditor_id===user.id).reduce((s,d)=>s+offsetAmount(d),0))} of repayments to you. No money was transferred.</p>}
-          {repayments.some(p=>p.status==='pending'&&p.allocations.some(a=>a.billId===bill.id))&&<section className="card"><h2>Payments awaiting confirmation</h2><BalanceList debts={repayments.filter(p=>p.status==='pending'&&p.allocations.some(a=>a.billId===bill.id)).map(repaymentCard)} user={user} person={person} bills={bills} filter="all" onOpen={()=>{}} onConfirm={d=>onAction(d,'confirm')} onReject={d=>onAction(d,'reject')}/></section>}
+          {repayments.some(p=>p.status==='pending'&&p.allocations.some(a=>a.billId===bill.id))&&<section className="card"><h2>Payments awaiting confirmation</h2><BalanceList offline={offline} debts={repayments.filter(p=>p.status==='pending'&&p.allocations.some(a=>a.billId===bill.id)).map(repaymentCard)} user={user} person={person} bills={bills} filter="all" onOpen={()=>{}} onConfirm={d=>onAction(d,'confirm')} onReject={d=>onAction(d,'reject')}/></section>}
           {myDebts.map(myDebt => { const payer = person(myDebt.creditor_id); return (
             <section className="card my-payment" key={myDebt.id}>
               <div className="section-heading">
@@ -127,7 +127,7 @@ export default function BillDetails({
                     {payer.name}
                   </small>
                   <strong>{money(myDebt.status==='confirmed'?confirmedAmount(myDebt):payableAmount(myDebt))}</strong>
-                  <DebtSettlement debt={myDebt} userId={user.id} onOffsets={onOffsets}/>
+                  <DebtSettlement debt={myDebt} userId={user.id} onOffsets={offline?undefined:onOffsets}/>
                   {myDebt.last_rejected_at && payableAmount(myDebt) > 0 && <p className="notice">Payment not confirmed: {myDebt.last_rejection_note}. This amount is still owed; the clock runs from when this bill was first sent.</p>}
                 </div>
               </div>
@@ -140,7 +140,7 @@ export default function BillDetails({
                 {payableAmount(myDebt)>0 && (
                   <button
                     className="button primary"
-                    onClick={() => onAction(myDebt, "paid")}
+                    disabled={offline} title={offline?"Connect to update payments":undefined} onClick={() => onAction(myDebt, "paid")}
                   >
                     <CheckCheck size={17} /> I’ve paid
                   </button>
@@ -148,7 +148,7 @@ export default function BillDetails({
                 {["assigned", "accepted"].includes(myDebt.status) && (
                   <button
                     className="button"
-                    onClick={() => onAction(myDebt, "dispute")}
+                    disabled={offline} title={offline?"Connect to update payments":undefined} onClick={() => onAction(myDebt, "dispute")}
                   >
                     Question this share
                   </button>
@@ -219,24 +219,24 @@ export default function BillDetails({
                       </p>
                     </details>
                     {personDebts.map(debt => (
-                      <div className="debt-footer" key={debt.id}><strong>To {person(debt.creditor_id).name}</strong><DebtSettlement debt={debt} userId={user.id} onOffsets={onOffsets}/>
+                      <div className="debt-footer" key={debt.id}><strong>To {person(debt.creditor_id).name}</strong><DebtSettlement debt={debt} userId={user.id} onOffsets={offline?undefined:onOffsets}/>
                         {offsetAmount(debt)>0&&debt.status==='confirmed'?<span className="badge">{settlementLabel(debt)}</span>:<Badge status={debt.status} />}
                         {debt.note && (
                           <span className="debt-note">{debt.note}</span>
                         )}
                         {debt.reference && <small>Ref: {debt.reference}</small>}
-                        {debt.creditor_id === user.id && payableAmount(debt) > 0 && <button className="button primary" onClick={()=>onAction(debt,"received")}><Check size={16}/> Mark as paid</button>}
+                        {debt.creditor_id === user.id && payableAmount(debt) > 0 && <button className="button primary" disabled={offline} title={offline?"Connect to update payments":undefined} onClick={()=>onAction(debt,"received")}><Check size={16}/> Mark as paid</button>}
                         {debt.creditor_id === user.id && debt.status === "marked_paid" && debt.pending_amount==null && (
                           <div className="action-row">
                             <button
                               className="button primary"
-                              onClick={() => onAction(debt, "confirm")}
+                              disabled={offline} title={offline?"Connect to update payments":undefined} onClick={() => onAction(debt, "confirm")}
                             >
                               <Check size={16} /> Confirm received
                             </button>
                             <button
                               className="button"
-                              onClick={() => onAction(debt, "reject")}
+                              disabled={offline} title={offline?"Connect to update payments":undefined} onClick={() => onAction(debt, "reject")}
                             >
                               Not received
                             </button>

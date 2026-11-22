@@ -7,6 +7,7 @@ import { createEmailService } from './email.js';
 import { createReceiptScanner, validReceiptImage } from './receipt-scan.js';
 import { createReceiptPipeline } from './openai-receipt.js';
 import { createRepaymentService } from './repayments.js';
+import {publicationPayload,canonical,PUBLICATION_VERSION} from '../shared/publication.js';
 import { createOffsetService } from './mutual-offsets.js';
 import { lockLedgerUsers } from './ledger-locks.js';
 import { mountOffsetRoutes } from './offset-routes.js';
@@ -326,14 +327,14 @@ export async function createApi(dataDirectory, options = {}) {
   }
   api.post('/bills', async (req, res) => res.status(201).json(await saveBill(req)));
   api.put('/bills/:id', async (req, res) => res.json(await saveBill(req, req.params.id)));
-  api.post('/bills/:id/publish', async (req, res) => {
-    const result = await db.transaction(async () => {
-      const row = await db.one('bills', { id: req.params.id });
-      if (!row || row.creator_id !== req.user.id) fail('Bill not found.', 404);
+  async function publishSavedBill(userId,billId,version) {
+    return db.transaction(async () => {
+      const row = await db.one('bills', { id: billId });
+      if (!row || row.creator_id !== userId) fail('Bill not found.', 404);
       if (row.status !== 'draft') fail('This bill has already been sent.', 409);
-      if (req.body.version !== row.version) fail('This bill changed. Reopen it before sending.', 409);
+      if (version !== row.version) fail('This bill changed. Reopen it before sending.', 409);
       const bill = validateBill(row.data), result = calculate(bill);
-      await checkOuting(bill.outingId,req.user.id,bill.participants);
+      await checkOuting(bill.outingId,userId,bill.participants);
       if (result.taxMissing) fail('Enter tax before sending. Enter 0 if there was no tax.');
       if (!result.complete) fail('Assign every item, make payer contributions match the total, and resolve calculation differences before sending.');
       for (const receiver of new Set(result.transfers.map(t => t.creditorId))) {
@@ -350,7 +351,69 @@ export async function createApi(dataDirectory, options = {}) {
       for (const p of bill.participants) await event(p, row.id, `${bill.title}: review your share and repayments.`);
       for (const debt of await db.many('debts', { bill_id: row.id })) await mail.queueDebt('owed', debt, debt.debtor_id);
       return billResult(await db.one('bills', { id: row.id }));
-    }); await deliver(); res.json(result);
+    });
+  }
+  api.post('/bills/:id/publish',async(req,res)=>{const result=await publishSavedBill(req.user.id,req.params.id,req.body.version);await deliver();res.json(result);});
+  const operationId=(userId,requestId)=>JSON.stringify([userId,requestId]);
+  const validRequestId=id=>typeof id==='string'&&/^[a-zA-Z0-9-]{16,100}$/.test(id);
+  const publicationResult=async row=>row.rejection?{requestId:row.request_id,status:'rejected',code:row.rejection,statusCode:row.status_code}:({requestId:row.request_id,bill:billResult(await db.one('bills',{id:row.bill_id})),debts:await db.many('debts',{bill_id:row.bill_id})});
+  api.get('/offline-publications/:requestId',async(req,res)=>{
+    if(!validRequestId(req.params.requestId))return res.status(404).json({code:'not_found'});
+    const result=await db.transaction(async()=>{const row=await db.one('offline_publications',{id:operationId(req.user.id,req.params.requestId)});return row?publicationResult(row):null;});
+    if(!result)return res.status(404).json({code:'not_found'});res.json(result);
+  });
+  api.post('/offline-publications',async(req,res)=>{
+    if(!validRequestId(req.body?.requestId))return res.status(400).json({code:'invalid_request'});
+    // Even malformed/old payloads receive a durable terminal decision, so a
+    // later corrected copy cannot race a delayed first request with this key.
+    const rejectBeforeStart=async(code,statusCode)=>{
+      const result=await db.transaction(async()=>{
+        await lockLedgerUsers(db,[req.user.id]);
+        const key=operationId(req.user.id,req.body.requestId),prior=await db.one('offline_publications',{id:key});
+        if(prior)return {code:'payload_conflict',statusCode:409};
+        const row={id:key,creator_id:req.user.id,request_id:req.body.requestId,fingerprint:hash(canonical({bill:req.body.bill,base:req.body.base,schemaVersion:req.body.schemaVersion})),rejection:code,status_code:statusCode,created_at:now()};
+        await db.insert('offline_publications',row);return publicationResult(row);
+      });return res.status(result.statusCode).json(result);
+    };
+    if(req.body.schemaVersion!==PUBLICATION_VERSION)return rejectBeforeStart('schema_version',422);
+    let payload;try{payload=publicationPayload(req.body.bill,req.body.base??null);}catch{return rejectBeforeStart('bill_validation',422);}
+    const digest=hash(canonical(payload));
+    if(req.body.fingerprint&&req.body.fingerprint!==digest)return rejectBeforeStart('payload_conflict',409);
+    try{
+      const result=await db.transaction(async()=>{
+        const completed=await db.one('offline_publications',{id:operationId(req.user.id,req.body.requestId)});
+        if(completed){if(completed.fingerprint!==digest)throw Object.assign(Error('Conflict'),{status:409,category:'payload_conflict'});return publicationResult(completed);}
+        // Lock the creator even for disjoint participant lists: one request key
+        // can only ever commit one publication, including concurrent first use.
+        await lockLedgerUsers(db,[req.user.id,...payload.bill.participants]);
+        const key=operationId(req.user.id,req.body.requestId),prior=await db.one('offline_publications',{id:key});
+        if(prior){if(prior.fingerprint!==digest)throw Object.assign(Error('Conflict'),{status:409,category:'payload_conflict'});return publicationResult(prior);}
+        const known=await knownPeople(req.user.id);
+        if(payload.bill.participants.some(id=>!known.has(id)))throw Object.assign(Error('Friend changed'),{status:422,category:'friend_changed'});
+        try{await checkOuting(payload.bill.outingId,req.user.id,payload.bill.participants);}catch{throw Object.assign(Error('Outing changed'),{status:422,category:'outing_changed'});}
+        if(payload.base){const base=await db.one('bills',{id:payload.base.id,creator_id:req.user.id});if(!base||base.status!=='draft'||base.version!==payload.base.version)throw Object.assign(Error('Draft changed'),{status:409,category:'draft_conflict'});}
+        const receivers=calculate(payload.bill).transfers.map(t=>t.creditorId);
+        const joined=await db.many('users',{id:{$in:[...new Set(receivers)]},claimed:true});
+        if(joined.length!==new Set(receivers).size)throw Object.assign(Error('Recipient not joined'),{status:422,category:'recipient_unjoined'});
+        const saved=await saveBill({user:req.user,body:{bill:payload.bill,version:payload.base?.version}},payload.base?.id);
+        await publishSavedBill(req.user.id,saved.id,saved.version);
+        const row={id:key,creator_id:req.user.id,request_id:req.body.requestId,schema_version:PUBLICATION_VERSION,fingerprint:digest,bill_id:saved.id,created_at:now()};
+        await db.insert('offline_publications',row);return publicationResult(row);
+      });
+      await deliver();res.status(result.statusCode||200).json(result);
+    }catch(error){
+      if(error.name?.startsWith('Mongo')||error.code)throw error;
+      if(!error.status)throw Object.assign(Error('Publication is temporarily unavailable. Your queued bill is safe.'),{status:503});
+      // Persist a terminal rejection after rollback. A corrected operation is
+      // safe only after this creator lock proves no old attempt can commit later.
+      const rejected=await db.transaction(async()=>{
+        await lockLedgerUsers(db,[req.user.id]);
+        const key=operationId(req.user.id,req.body.requestId),prior=await db.one('offline_publications',{id:key});
+        if(prior)return prior.fingerprint===digest?publicationResult(prior):{status:'conflict',code:'payload_conflict',statusCode:409};
+        const row={id:key,creator_id:req.user.id,request_id:req.body.requestId,fingerprint:digest,rejection:error.category||'bill_validation',status_code:error.status||422,created_at:now()};
+        await db.insert('offline_publications',row);return publicationResult(row);
+      });res.status(rejected.statusCode||200).json(rejected);
+    }
   });
   api.post('/repayments', async (req,res) => { const result=await payments.report(req.user,req.body); await deliver(); res.status(201).json(result); });
   api.post('/repayments/received', async (req,res) => { const result=await payments.receive(req.user,req.body); await deliver(); res.status(201).json(result); });

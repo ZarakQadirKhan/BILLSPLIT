@@ -40,6 +40,7 @@ export default function BillEditor({
   onSaved,
   notify,
   outings = [],
+  onPersist, offline=false,
 }) {
   const [bill, setBill] = useState(() => structuredClone(initial)),
     [step, setStep] = useState("review"),
@@ -142,6 +143,7 @@ export default function BillEditor({
     setScanSource("Ready to review");
   };
   const upload = async (file) => {
+    if(offline){setError('Connect to scan a receipt. Manual bills work offline.');return;}
     if (!file || progress) return;
     if (
       bill.items.length &&
@@ -212,6 +214,12 @@ export default function BillEditor({
     setBusy(true);
     setError("");
     try {
+      if(onPersist){
+        if(publish)validateBill(bill);else await autosave.flush();
+        const saved=await onPersist({...bill,_localDraftId:autosave.draftId},publish);
+        if(publish||!saved._local)await autosave.clear();
+        await onSaved(saved);return;
+      }
       validateBill(bill);
       let saved = await request(bill.id ? `/bills/${bill.id}` : "/bills", {
         method: bill.id ? "PUT" : "POST",
@@ -223,7 +231,7 @@ export default function BillEditor({
           method: "POST",
           body: { version: saved.version },
         });
-      autosave.clear();
+      await autosave.clear();
       await onSaved(saved);
     } catch (e) {
       setError(e.message);
@@ -284,6 +292,7 @@ export default function BillEditor({
         </button>
       </div>
       <p className="draft-save-status" role="status">{autosave.message}. Photos are not saved.</p>
+      {offline&&<p className="notice">Estimated shares. Final balances and Smart Offset will be calculated after synchronization.</p>}
       {bill._repeatTitle&&<p className="notice repeat-notice">New draft based on “{bill._repeatTitle}”. Review today’s prices, people and who paid before sending.</p>}
       <OutingPicker value={bill.outingId} outings={outings} participants={bill.participants} onChange={outingId=>change({outingId})}/>
       <div className="editor-steps">
@@ -324,7 +333,7 @@ export default function BillEditor({
                   </span>
                 </div>
                 <div className="tabs" role="group" aria-label="Bill entry method">
-                  <button className={entryMode === "scan" ? "active" : ""} onClick={() => setEntryMode("scan")}>Scan a receipt</button>
+                  <button className={entryMode === "scan" ? "active" : ""} disabled={offline} title={offline?"Connect to scan receipts":undefined} onClick={() => setEntryMode("scan")}>Scan a receipt</button>
                   <button className={entryMode === "manual" ? "active" : ""} onClick={() => setEntryMode("manual")}>Enter manually</button>
                 </div>
                 {entryMode === "manual" ? <p className="muted">Give the bill a name, add each item and price below, then choose who had what. No photo needed.</p> : <>
@@ -840,7 +849,7 @@ export default function BillEditor({
               <section className="card">
                 <div className="section-heading">
                   <h2>Who was there?</h2>
-                  <button className="text-button" onClick={onAddFriend}>
+                  <button className="text-button" disabled={offline} title={offline?"Connect to add friends":undefined} onClick={onAddFriend}>
                     <Plus size={16} /> Add a friend
                   </button>
                 </div>

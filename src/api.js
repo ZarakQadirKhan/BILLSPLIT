@@ -1,11 +1,17 @@
+import {offlineStore} from './offline/storage.js';
+import {isOffline,setOffline} from './offline/client.js';
 export function token() { return localStorage.getItem('tab-together-session'); }
 export async function request(path, options = {}) {
-  const headers = { ...(options.body && !(options.body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}), ...(token() ? { Authorization: `Bearer ${token()}` } : {}), ...options.headers };
-  const response = await fetch(`/api${path}`, { ...options, headers, body: options.body && !(options.body instanceof Blob) ? JSON.stringify(options.body) : options.body });
+  const session=token();
+  const headers = { ...(options.body && !(options.body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}), ...(session ? { Authorization: `Bearer ${session}` } : {}), ...options.headers };
+  if(isOffline()&&options.method&&options.method!=='GET'&&!['/recover','/register'].includes(path))throw Error('Connect to the internet to update payments, friends or your profile.');
+  let response;try { response = await fetch(`/api${path}`, { ...options, headers, body: options.body && !(options.body instanceof Blob) ? JSON.stringify(options.body) : options.body, cache:'no-store', signal:options.signal||AbortSignal.timeout(12000) }); }catch{setOffline(true);if(typeof window!=='undefined')window.dispatchEvent(new window.Event('paisay-network-lost'));throw Object.assign(Error('You are offline. Your local bills are safe.'),{network:true});}
+  if(response.ok)setOffline(false);
+  if(response.status===401||response.status===403&&path==='/state'){await offlineStore.invalidate(session).catch(()=>{});if(token()===session){localStorage.removeItem('tab-together-session');if(typeof window!=='undefined')window.dispatchEvent(new window.Event('paisay-auth-invalid'));}}
   if (!response.ok) { const data = await response.json().catch(() => ({})); const error = Error(data.error || 'Could not connect. Your unsaved changes are still here.'); error.status = response.status; throw error; }
   return response.json();
 }
-export function saveSession(value) { localStorage.setItem('tab-together-session', value); }
+export async function saveSession(value) { await offlineStore.invalidate().catch(()=>{});localStorage.setItem('tab-together-session', value); }
 export async function prepareImage(file) {
   if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw Error('Choose a JPG, PNG, or WebP receipt.');
   if (file.size > 20 * 1024 * 1024) throw Error('Choose a receipt image smaller than 20 MB.');

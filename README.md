@@ -25,7 +25,7 @@ Keep this computer awake and the server running. On the **same trusted Wi-Fi**, 
 
 This is a working shared backend, not a browser-only mockup: every connected device uses the same MongoDB database. Friends cannot connect once this computer sleeps or the server stops. The repository now includes Vercel deployment configuration and MongoDB persistence. These files do not provision hosting or a database by themselves. For a future public deployment, choose and verify a no-cost host first, add HTTPS, and review its storage and usage limits. Do not expose this development server directly to the internet.
 
-Local HTTP is for trusted Wi-Fi testing. HTTPS is needed for confidential traffic on an untrusted network, secure clipboard APIs, and a full installable/offline PWA. Clipboard fallback text is provided. There is a web app manifest, but no offline service worker or background push subscription.
+Local HTTP is for trusted Wi-Fi testing. HTTPS is needed for confidential traffic on an untrusted network, secure clipboard APIs, and a full installable/offline PWA. Clipboard fallback text is provided. Production builds include a root-scoped offline service worker; development mode does not register it. There is no background push subscription.
 
 ## Workflow
 
@@ -216,3 +216,43 @@ npm run build
 ```
 
 Tests use isolated local MongoDB replica sets, fictional users and mocked email/AI responses. Smart Offset coverage includes the Rs 500/Rs 200 example through publication and payment, deterministic allocations, generated financial invariants, concurrent publications/payments, rollback, legacy records, exclusions, claims, authorization, pagination, current email/reminder amounts, backfill and interactive UI/history/scoreboard checks. They do not use production credentials or paid AI calls.
+
+## Offline bills and device queue
+
+Open the production app online and sign in **once on each device** before relying on offline use. For iPhone, Safari → Share → **Add to Home Screen** is recommended; open the installed app online once too, since its storage may be separate from a browser tab. Use HTTPS (localhost is also suitable for testing). Wait for the page and offline shell to finish loading before leaving connectivity.
+
+Offline you can view last-synced balances, cached friends/outings and up to 100 recent bills; create or repeat manual food/ride bills; edit quantities, fractional assignments, tax, discounts, fees and multiple payers; save/reopen local drafts; and queue complete bills. Balances remain last-synced estimates. Queued bills do **not** affect friends, debts, emails, reminders, scoreboard or Smart Offset until the server publishes them.
+
+Scanning, friend/profile changes, invitation claims, payment reports, received-payment actions, approvals/rejections and disputes require a connection. No photos, image blobs, OCR text or AI transcripts are stored offline. Cached friends exclude private emails and bank details. Account recovery still requires connectivity.
+
+The device queue shows queued, sending, retrying, needs-attention and sent states. Edit/cancel is available only before the first transmission attempt. Once a request may have reached the server, its content and ID are frozen. Reconciliation checks the original ID before retrying; a confirmed permanent rejection can be copied into a corrected draft. A changed server draft or outing never silently overwrites server changes. Similar bills deliberately created on separate devices remain distinct bills; deduplication applies to the same publication request, not coincidentally identical meals.
+
+Synchronization runs after online startup, when the app becomes visible, on an online event, every 30 seconds while visible, and through **Sync now**. Temporary failures back off, honoring reasonable Retry-After values. Authentication failures preserve the queue and require recovery into the same account. Background Sync is an additional best-effort trigger where supported. **iPhone/Safari may require opening the app online**; sending while closed is not guaranteed. Friends receive a queued bill only after successful synchronization.
+
+**Offline storage** shows last sync, unsent count and approximate origin storage use. Clearing read-only cache preserves drafts/queue. Clearing all offline data requires confirmation and warns about unsent bills; it cannot undo work that already reached the server. Browser storage eviction, private browsing, uninstalling, or clearing site data can remove unsent bills. Local storage is not a cloud backup. Read-only data is cached again on the next successful online refresh.
+
+### Storage and publication design
+
+- IndexedDB `paisay-dou-offline`, database version **1**; cached-state and draft schema **1**; publication payload schema **1**. Stores: `meta`, `cached_state`, `drafts`, `outbox`, `auth`.
+- Records are user-scoped. Only the current opaque session token is kept for sync, separately from sanitized snapshots. An online 401/403 never opens cached private data. Legacy allowlisted drafts migrate transactionally; the emergency localStorage backup is removed only after commit. Draft-to-queue linkage prevents resurrection after a crash between enqueue and editor cleanup.
+- Shared page/worker synchronization uses Web Locks plus an expiring IndexedDB lease. Every transmission transition is durable. Sent/cancelled lightweight metadata expires after 30 days; unsent payloads do not expire automatically.
+- `POST /api/offline-publications` and creator-only `GET /api/offline-publications/:requestId` use a unique `(creator_id, request_id)` MongoDB index and canonical SHA-256 normalized-payload fingerprint. Published bill, debts, Smart Offset, events, email-outbox records and completion record commit in one transaction, reusing online publication accounting. Changed content under an accepted ID returns 409. Permanent rejection is recorded durably before a corrected request is offered. Server records are retained for long-term duplicate protection.
+- `scripts/build-pwa.mjs` generates the hashed asset list and `dist/sw.js`; shell version is `v1-<content hash>` (recorded in `dist/pwa-build.json`). Cache API contains only the public shell and static assets, never API responses. New workers wait for old tabs to close, delete obsolete shell caches on activation, and preserve IndexedDB. Unsupported queue payload versions require review; never clear the queue to upgrade.
+
+### Safe offline verification (no paid API calls)
+
+```sh
+npm test
+npm run build
+node tests/pwa-smoke-server.mjs
+```
+
+The smoke server uses a disposable local MongoDB replica set and mocked email transport. It does not read `.env.local`, use production accounts or call AI/email providers. MongoDB's test binary must be available (the test dependency can download it once).
+
+1. Open the printed local URL, restore test Alice using the printed **test-only** code, and allow the service worker to install. Check a never-initialized browser first: it explains the online setup requirement.
+2. In the smoke-server terminal enter `offline` to stop the origin server. Close and reopen the tab at the same URL. The cached app must open; payment controls must be disabled. Test at 390px width.
+3. Create a manual bill: name **Offline browser dinner**, item **Dinner**, quantity 1, unit price Rs 500, explicit tax 0, participants Alice/Bob, payer Alice, assign the item to Bob. Send it; it must appear in the device queue without changing balances. Close/reopen again while offline.
+4. Enter `online` in the terminal, then foreground the app. Automatic sync (or Sync now) publishes it. Enter `verify` in the terminal: it asserts one new bill/debt, Rs 200 Smart Offset against the seeded reverse debt, Rs 300 remaining, one offset event, two bill events, and mocked notifications.
+5. Reload: the queue must remain Sent. Run `verify` again, then `quit` to clean up the disposable database. A genuine airplane-mode check on a physical iPhone is recommended before a release.
+
+Automated tests cover account isolation, auth rejection, sanitization/migration, crash-safe draft/queue handling, concurrent tabs/lease recovery, retry/backoff, source-draft deduplication, immutable attempted requests, permanent conflicts, transaction rollback, lost-response reconciliation, worker cache exclusions/upgrades, offline editor arithmetic and clear-data confirmation. They do not spend AI tokens.

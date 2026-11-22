@@ -3,7 +3,7 @@ import { request } from './api.js';
 import { Avatar, Modal } from './ui.jsx';
 import './friend-requests.css';
 
-export function FriendRequests({ requests = [], userId, onChanged }) {
+export function FriendRequests({ requests = [], userId, onChanged, offline=false }) {
   const [busy, setBusy] = useState(''), [error, setError] = useState('');
   async function decide(row, action) {
     setBusy(row.id); setError('');
@@ -22,9 +22,9 @@ export function FriendRequests({ requests = [], userId, onChanged }) {
         <Avatar name={person?.name || 'Friend'} small/>
         <div className="friend-request-person"><strong>{person?.name || 'Friend'}</strong><small>{person?.username && `@${person.username} · `}{incoming ? 'Wants to be friends' : 'Request sent'}</small></div>
         <div className="friend-request-actions">{incoming ? <>
-          <button className="button primary" disabled={!!busy} onClick={() => decide(row, 'accept')} aria-label={`Accept ${person?.name}`}>{busy === row.id ? 'Saving…' : 'Accept'}</button>
-          <button className="button" disabled={!!busy} onClick={() => decide(row, 'decline')} aria-label={`Decline ${person?.name}`}>Decline</button>
-        </> : <button className="button" disabled={!!busy} onClick={() => decide(row, 'cancel')} aria-label={`Cancel request to ${person?.name}`}>Cancel</button>}</div>
+          <button className="button primary" disabled={offline||!!busy} title={offline?"Connect to update friend requests":undefined} onClick={() => decide(row, 'accept')} aria-label={`Accept ${person?.name}`}>{busy === row.id ? 'Saving…' : 'Accept'}</button>
+          <button className="button" disabled={offline||!!busy} title={offline?"Connect to update friend requests":undefined} onClick={() => decide(row, 'decline')} aria-label={`Decline ${person?.name}`}>Decline</button>
+        </> : <button className="button" disabled={offline||!!busy} title={offline?"Connect to update friend requests":undefined} onClick={() => decide(row, 'cancel')} aria-label={`Cancel request to ${person?.name}`}>Cancel</button>}</div>
       </div>;
     })}
   </section>;

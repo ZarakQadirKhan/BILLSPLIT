@@ -28,15 +28,16 @@ test('Smart Offset home, both bill breakdowns, history navigation and scoreboard
   globalThis.fetch=async url=>{calls.push(String(url));return {ok:true,json:async()=>({items:[row],nextCursor:null})};};
   const common={debts,bills,person,onOpen:id=>opened=id,onOffsets:f=>selected=f,onAction:(d,a)=>action={d,a},onCreate(){},onBills(){}};
   render(React.createElement(Home,{...common,user:person('a')}));
-  assert.equal(screen.getByRole('button',{name:/You owe\s*Rs\s*300.00\s*Still to pay · excludes pending/}).getAttribute('aria-pressed'),'true');
+  assert.ok(screen.getByRole('button',{name:/You owe\s*Rs\s*300.00\s*Still to pay · excludes pending/}));
   assert.ok(screen.getByRole('button',{name:/Owed to you\s*Rs\s*0.00\s*Not yet reported paid/}));
+  cleanup();render(React.createElement(Home,{...common,paymentsPage:true,user:person('a')}));
   fireEvent.click(screen.getByRole('button',{name:'I’ve paid'}));assert.equal(action.d.amount,30000);assert.equal(action.d.offset_amount,0,'combined payment is not itself an offset record');
   fireEvent.click(screen.getAllByRole('button',{name:'View breakdown'})[1]);assert.deepEqual(selected,{friend:'b'});
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Settled',exact:true})));
   assert.ok(screen.getByRole('heading',{name:'Smart Offset with Zarak'}));
   assert.equal(screen.queryByRole('button',{name:'I’ve paid'}),null);assert.equal(screen.queryByRole('button',{name:'Confirm received'}),null);
   fireEvent.click(screen.getByRole('button',{name:'Cafe',exact:true}));assert.equal(opened,'ride');cleanup();
-  render(React.createElement(Home,{...common,user:person('b')}));
+  render(React.createElement(Home,{...common,paymentsPage:true,user:person('b')}));
   fireEvent.click(screen.getByRole('button',{name:'Owed to you',exact:true}));
   assert.ok(screen.getAllByText('Rs 300.00').length);assert.ok(screen.getByText(/automatically cleared against what you owed Hamza/));assert.equal(screen.queryByRole('button',{name:'I’ve paid'}),null);cleanup();
   for(let i=0;i<2;i++){

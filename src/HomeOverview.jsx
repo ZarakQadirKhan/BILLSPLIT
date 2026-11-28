@@ -5,8 +5,8 @@ import { payableAmount, pendingAmount, externalConfirmedAmount, offsetAmount, re
 import OffsetHistory, {OffsetSummary} from './SmartOffset.jsx';
 import { Avatar, Badge, Empty } from './ui.jsx';
 
-export default function HomeOverview({ debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onBills, onOffsets, children, offline=false }) {
-  const [filter,setFilter]=useState('owe');
+export default function HomeOverview({ debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
+  const [filter,setFilter]=useState(initialFilter);
   const mine=debts.filter(d=>d.debtor_id===user.id||d.creditor_id===user.id);
   const legacy=mine.filter(d=>d.status==='marked_paid'&&d.pending_amount==null);
   const pending=[...repayments.filter(p=>p.status==='pending').map(repaymentCard),...legacy];
@@ -15,24 +15,24 @@ export default function HomeOverview({ debts, repayments=[], user, person, bills
   const history=[...repayments.filter(p=>p.status==='confirmed').map(repaymentCard),...mine.filter(d=>d.status==='confirmed'&&d.paid_amount==null)];
   const total=key=>mine.filter(d=>d[key]===user.id).reduce((sum,d)=>sum+payableAmount(d),0);
   return <div className="simple-home">{offline&&<p className="offline-only-note">Last-synced balances. Connect to report or approve payments, view offset history, or change friends and profile details.</p>}
-    <div className="quick-create" aria-label="Create a shared expense">
-      <button disabled={offline} title={offline?'Connect to scan receipts':undefined} onClick={()=>onCreate('food')}><Receipt size={22}/><span><strong>Split a bill</strong><small>Scan a receipt</small></span><ArrowRight size={18}/></button>
-      <button onClick={()=>onCreate('manual')}><Receipt size={22}/><span><strong>Manual bill</strong><small>Enter items without a photo</small></span><ArrowRight size={18}/></button>
-      <button onClick={()=>onCreate('ride')}><Car size={22}/><span><strong>Split a ride</strong><small>One fare, shared equally</small></span><ArrowRight size={18}/></button>
+    {!paymentsPage && <><div className="quick-create" aria-label="Create a shared expense">
+      <button onClick={()=>onCreate('food')}><Receipt size={22}/><span><strong>Split a bill</strong><small>Scan or enter items</small></span><ArrowRight size={18}/></button>
+      <button onClick={()=>onCreate('ride')}><Car size={22}/><span><strong>inDrive ride</strong><small>One fare, shared equally</small></span><ArrowRight size={18}/></button>
     </div>
     <div className="simple-totals">
-      <button onClick={()=>setFilter('owe')} aria-pressed={filter==='owe'}><span><ArrowUpRight size={18}/> You owe</span><strong>{money(total('debtor_id'))}</strong><small>Still to pay · excludes pending</small></button>
-      <button onClick={()=>setFilter('owed')} aria-pressed={filter==='owed'}><span><ArrowDownLeft size={18}/> Owed to you</span><strong>{money(total('creditor_id'))}</strong><small>Not yet reported paid</small></button>
+      <button onClick={()=>onPayments('owe')}><span><ArrowUpRight size={18}/> You owe</span><strong>{money(total('debtor_id'))}</strong><small>Still to pay · excludes pending</small></button>
+      <button onClick={()=>onPayments('owed')}><span><ArrowDownLeft size={18}/> Owed to you</span><strong>{money(total('creditor_id'))}</strong><small>Not yet reported paid</small></button>
     </div>
-    {approvals.length>0&&<section className="card approval-card"><div className="section-heading"><h2>Did these payments arrive?</h2><span className="count-pill">{approvals.length}</span></div><p className="muted">Confirm the amount received, not the original bill total.</p><BalanceList offline={offline} debts={approvals} user={user} person={person} bills={bills} filter="all" onOpen={onOpen} onConfirm={d=>onAction(d,'confirm')} onReject={d=>onAction(d,'reject')}/></section>}
+    </>}
+    {paymentsPage && <>{approvals.length>0&&<section className="card approval-card"><div className="section-heading"><h2>Did these payments arrive?</h2><span className="count-pill">{approvals.length}</span></div><p className="muted">Confirm the amount received, not the original bill total.</p><BalanceList offline={offline} debts={approvals} user={user} person={person} bills={bills} filter="all" onOpen={onOpen} onConfirm={d=>onAction(d,'confirm')} onReject={d=>onAction(d,'reject')}/></section>}
     {waiting.length>0&&<button className="pending-summary" onClick={()=>setFilter('pending')}><span>Awaiting confirmation — don’t pay again</span><strong>{money(waiting.reduce((s,p)=>s+p.amount,0))}</strong></button>}
     {onOffsets&&<OffsetSummary debts={mine} user={user} onOpen={onOffsets}/>}
-    <section className="card payment-list-card"><div className="section-heading"><h2>Your payments</h2></div>
+    <section className="card payment-list-card">
       <div className="tabs payment-tabs" role="group" aria-label="Filter balances">{[['owe','You owe'],['owed','Owed to you'],['pending','Pending'],['paid','Settled']].map(([key,label])=><button key={key} aria-pressed={filter===key} className={filter===key?'active':''} onClick={()=>setFilter(key)}>{label}</button>)}</div>
       {['owe','owed'].includes(filter)?<GroupedBalances offline={offline} debts={mine} user={user} person={person} bills={bills} filter={filter} onOpen={onOpen} onPaid={d=>onAction(d,'paid')} onReceived={d=>onAction(d,'received')} onOffsets={onOffsets}/>:<BalanceList offline={offline} debts={filter==='pending'?waiting:history} user={user} person={person} bills={bills} filter="all" paidHistory={filter==='paid'} pendingHistory={filter==='pending'} onOpen={onOpen}/>}
       {filter==='paid'&&!offline&&<><h3>Smart Offset history</h3><OffsetHistory user={user} person={person} onBill={onOpen}/></>}
     </section>
-    {bills.length>0&&<section className="card"><div className="section-heading"><h2>Recent bills</h2><button className="text-button" onClick={onBills}>All bills <ArrowRight size={16}/></button></div>{children}</section>}
+    </>}
   </div>;
 }
 

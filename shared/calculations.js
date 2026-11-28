@@ -25,7 +25,7 @@ export function distribute(amount, weights) {
   return Object.fromEntries(rows.map(row => [row.key, row.value * sign]));
 }
 export function newBill(personId) {
-  return { title: '', date: new Date().toLocaleDateString('en-CA'), paidBy: personId, participants: [personId], items: [], discount: { type: 'none', rate: 0, amountCents: 0, eligibleCapCents: null, maxDiscountCents: null }, tax: { type: 'fixed', rate: 0, amountCents: 0, basis: 'after', confirmed: false }, deliveryCents: 0, serviceCents: 0, tipCents: 0, adjustmentCents: 0, adjustmentReason: '', chargeSplit: 'proportional', receiptTotalCents: null, receiptId: null };
+  return { calculationVersion: 2, title: '', date: new Date().toLocaleDateString('en-CA'), paidBy: personId, participants: [personId], items: [], discount: { type: 'none', rate: 0, amountCents: 0, eligibleCapCents: null, maxDiscountCents: null }, tax: { type: 'fixed', rate: 0, amountCents: 0, basis: 'after', confirmed: false }, deliveryCents: 0, serviceCents: 0, tipCents: 0, adjustmentCents: 0, adjustmentReason: '', chargeSplit: 'proportional', receiptTotalCents: null, receiptId: null };
 }
 export function newRideBill(personId) {
   return normalizeBill({ ...newBill(personId), kind: 'ride', title: 'inDrive ride', fareCents: 0 });
@@ -45,12 +45,16 @@ export function normalizeBill(bill) {
 export function billPayments(bill, total) {
   return Array.isArray(bill.payments) ? bill.payments : [{ personId: bill.paidBy, amountCents: total }];
 }
+// The database audience includes funding participants even when they ordered nothing.
+export function billAudience(bill) {
+  return [...new Set([...bill.participants, ...billPayments(bill, 0).map(p => p.personId)])];
+}
 export function settlement(bill, total, shares) {
   const payments = billPayments(bill, total);
   const paid = Object.fromEntries((bill.participants || []).map(p => [p, 0]));
   for (const p of payments) paid[p.personId] = (paid[p.personId] || 0) + p.amountCents;
   const paymentDifference = total - payments.reduce((sum, p) => sum + p.amountCents, 0);
-  const balances = Object.fromEntries((bill.participants || []).map(p => [p, paid[p] - (shares[p]?.total || 0)]));
+  const balances = Object.fromEntries(Object.keys(paid).map(p => [p, paid[p] - (shares[p]?.total || 0)]));
   const credits = Object.fromEntries(Object.entries(balances).filter(([, amount]) => amount > 0));
   const transfers = [];
   // Match net balances, avoiding self-payments and circular repayments. Each debtor
@@ -93,22 +97,40 @@ export function calculate(bill) {
     }
   }
   const d = bill.discount || {};
+  const modern = bill.calculationVersion === 2;
+  const equalWeights = Object.fromEntries((bill.participants || []).map(p => [p, 1]));
+  const equalDiscount = modern && d.type === 'fixed';
   const eligibleBase = Math.min(eligibleSubtotal, d.eligibleCapCents ?? eligibleSubtotal);
   let discount = d.type === 'percent' ? Math.round(eligibleBase * d.rate / 100) : d.type === 'fixed' ? d.amountCents : 0;
-  discount = Math.max(0, Math.min(discount || 0, eligibleBase, d.maxDiscountCents ?? Infinity));
-  for (const [person, value] of Object.entries(distribute(discount, eligibleShares))) ensure(person).discount = value;
+  if (!equalDiscount) discount = Math.max(0, Math.min(discount || 0, eligibleBase, modern ? Infinity : d.maxDiscountCents ?? Infinity));
+  for (const [person, value] of Object.entries(distribute(discount, equalDiscount ? equalWeights : eligibleShares))) {
+    ensure(person).discount = value;
+    if (equalDiscount && value > (eligibleShares[person] || 0)) errors.push('The equal discount exceeds someone’s eligible items. Reduce the discount or change the split.');
+  }
   const t = bill.tax || {}, taxable = t.basis === 'before' ? subtotal : subtotal - discount;
   const taxMissing = taxNeedsEntry(bill);
   const tax = taxMissing ? 0 : t.type === 'percent' ? Math.round(taxable * (t.rate || 0) / 100) : t.amountCents || 0;
   const fees = (bill.deliveryCents || 0) + (bill.serviceCents || 0) + (bill.tipCents || 0) + (bill.adjustmentCents || 0);
   const discountedWeights = Object.fromEntries(Object.entries(shares).map(([p, s]) => [p, s.items - s.discount]));
   const beforeWeights = Object.fromEntries(Object.entries(shares).map(([p, s]) => [p, s.items]));
-  const equalWeights = Object.fromEntries((bill.participants || []).map(p => [p, 1]));
+
   // Fully discounted bills still have a meaningful pre-discount basis for fixed charges.
   const proportionalWeights = Object.values(discountedWeights).some(v => v > 0) ? discountedWeights : beforeWeights;
-  const taxWeights = t.basis === 'before' ? beforeWeights : proportionalWeights;
+  const taxWeights = t.basis === 'before' ? beforeWeights : modern ? discountedWeights : proportionalWeights;
   for (const [p, value] of Object.entries(distribute(tax, taxWeights))) ensure(p).tax = value;
-  for (const [p, value] of Object.entries(distribute(fees, bill.chargeSplit === 'equal' ? equalWeights : proportionalWeights))) ensure(p).fees = value;
+  if (modern) {
+    const allocateFee = (amount, weights) => {
+      for (const [person, value] of Object.entries(distribute(amount || 0, weights))) ensure(person).fees += value;
+    };
+    const hasBase = weights => Object.values(weights).some(value => value > 0);
+    if ((tax > 0 && !hasBase(taxWeights)) || ((bill.deliveryCents || bill.tipCents) && !hasBase(beforeWeights))) {
+      errors.push('A proportional charge needs a positive item subtotal. Review the items, discount or charges.');
+    }
+    allocateFee(bill.deliveryCents, beforeWeights);
+    allocateFee(bill.tipCents, beforeWeights);
+    allocateFee(bill.serviceCents, equalWeights);
+    allocateFee(bill.adjustmentCents, proportionalWeights);
+  } else for (const [p, value] of Object.entries(distribute(fees, bill.chargeSplit === 'equal' ? equalWeights : proportionalWeights))) ensure(p).fees = value;
   for (const [person, share] of Object.entries(shares)) {
     share.total = share.items - share.discount + share.tax + share.fees;
     if (share.total < 0) errors.push(`${person === UNASSIGNED ? 'Unassigned' : 'A participant’s'} share is negative. Reduce the adjustment.`);
@@ -131,10 +153,11 @@ export function validateBill(bill) {
   if (!str(bill.date, 10) || !/^\d{4}-\d{2}-\d{2}$/.test(bill.date)) throw Error('Enter a valid date.');
   if (!Array.isArray(bill.participants) || !bill.participants.length || bill.participants.length > 50 || new Set(bill.participants).size !== bill.participants.length) throw Error('Choose 1–50 unique participants.');
   if (bill.participants.some(person => !str(person, 100) || !person) || !str(bill.paidBy, 100)) throw Error('Choose valid participants.');
-  if (!bill.participants.includes(bill.paidBy)) throw Error('The payer must be a participant.');
+  if (bill.calculationVersion != null && ![1,2].includes(bill.calculationVersion)) throw Error('Unknown bill calculation version.');
+  if (!bill.paidBy || (bill.calculationVersion !== 2 && !bill.participants.includes(bill.paidBy))) throw Error('The payer must be a participant.');
   if (bill.payments != null) {
     if (!Array.isArray(bill.payments) || !bill.payments.length || bill.payments.length > 50 || new Set(bill.payments.map(p => p?.personId)).size !== bill.payments.length) throw Error('Choose unique payers.');
-    for (const p of bill.payments) if (!p || !bill.participants.includes(p.personId) || !cents(p.amountCents)) throw Error('Enter a valid amount for each payer.');
+    for (const p of bill.payments) if (!p || !str(p.personId,100) || !p.personId || (bill.calculationVersion !== 2 && !bill.participants.includes(p.personId)) || !cents(p.amountCents)) throw Error('Enter a valid amount for each payer.');
   }
   if (!Array.isArray(bill.items) || bill.items.length > 200) throw Error('A bill can contain up to 200 items.');
   if(bill.receiptReview!=null) validateReceiptReview(bill.receiptReview);
@@ -160,6 +183,7 @@ export function validateBill(bill) {
   if (!Number.isSafeInteger(result.total) || result.total > 10000000000 || result.subtotal > 10000000000) throw Error('Bill total is too large.');
   // Only persist the reviewed bill fields, never client metadata or image blobs.
   const stored = Object.fromEntries(Object.keys(newBill(bill.paidBy)).map(key => [key, bill[key]]));
+  if (bill.calculationVersion === 2 && bill.payments) stored.paidBy = bill.payments[0].personId;
   stored.kind = bill.kind || 'food';
   stored.outingId = bill.outingId ?? null;
   if(bill.receiptReview) stored.receiptReview=validateReceiptReview(bill.receiptReview);

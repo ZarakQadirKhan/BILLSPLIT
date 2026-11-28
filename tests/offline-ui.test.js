@@ -19,6 +19,10 @@ test('offline editors persist food and ride drafts, retain tax/multiple payers, 
   const {default:Ride}=await vite.ssrLoadModule('/src/RideEditor.jsx'),{default:Food}=await vite.ssrLoadModule('/src/BillEditor.jsx'),{default:Panel}=await vite.ssrLoadModule('/src/offline/OfflinePanel.jsx');
   const people=[{id:'a',name:'Ali',claimed:true},{id:'b',name:'Bob',claimed:true}],user=people[0];let saved;
   const props={people,user,offline:true,onAddFriend(){assert.fail('Offline friend action');},onProfile(){},onClose(){},onSaved(value){saved=value;},onPersist:async(bill,publish)=>{if(publish){await enqueue('a',bill);return {_queued:true};}return {_local:true};}};
+  render(React.createElement(Panel,{user,people,connection:{offline:true}}));
+  await act(async()=>{await store.list('outbox','a');});
+  assert.equal(screen.queryAllByRole('button',{name:'Sync now'}).length,0);
+  cleanup();
   const ride={...newRideBill('a'),title:'Offline ride',fareCents:100000,participants:['a','b'],payments:[{personId:'a',amountCents:70000},{personId:'b',amountCents:30000}]};
   render(React.createElement(Ride,{...props,initial:ride}));assert.equal(screen.getByRole('button',{name:'Add a friend'}).disabled,true);
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save as draft'})));await waitFor(()=>assert.equal(saved?._local,true));cleanup();
@@ -29,9 +33,45 @@ test('offline editors persist food and ride drafts, retain tax/multiple payers, 
   drafts=await store.list('drafts','a');assert.equal(drafts.length,1);assert.equal(calculate(drafts[0].bill).total,110000);assert.equal(drafts[0].bill.items[0].allocations[1].quantity,1.5);
   let cleared=false,warning='';dom.window.confirm=text=>{warning=text;return false;};
   render(React.createElement(Panel,{user,people,connection:{offline:true,lastSync:1},onSync(){},onEdit(){},onOpen(){},onClear(){cleared=true;}}));await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+  const queued=(await store.list('outbox','a'))[0];
+  const showQueueRow=async patch=>{
+    await act(async()=>{
+      await store.put('outbox',{...queued,...patch});
+      window.dispatchEvent(new window.Event('paisay-offline-changed'));
+    });
+  };
+  await showQueueRow({status:'needs_attention',lastError:'friend_changed'});
+  await waitFor(()=>assert.ok(screen.getByText('Needs attention',{exact:true})));
+  await showQueueRow({status:'sent'});
+  await waitFor(()=>assert.equal(screen.queryAllByRole('button',{name:'Sync now'}).length,0));
+  await showQueueRow({status:'queued'});
+  await waitFor(()=>assert.equal(screen.getByRole('button',{name:'Sync now'}).disabled,true));
   assert.ok(screen.getByText('Queued — friends have not received it'));assert.ok(screen.getByRole('button',{name:'Edit queued bill'}));
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Clear cached read-only data'})));assert.equal((await store.list('outbox','a')).length,1);cleared=false;
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Clear offline data from this device'})));assert.match(warning,/1 unsent bills/);assert.equal(cleared,false);assert.equal((await store.list('outbox','a')).length,1);
   dom.window.confirm=()=>true;await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Clear offline data from this device'})));await waitFor(()=>assert.equal(cleared,true));assert.equal((await store.list('outbox','a')).length,0);assert.equal((await store.list('drafts','a')).length,0);
+  await waitFor(()=>assert.equal(screen.queryAllByRole('button',{name:'Sync now'}).length,0));
+  cleanup();
+
+  // Both device stores must fail before leaving becomes unsafe.
+  let closed=false;
+  const saveDraft=store.saveDraft, setItem=dom.window.Storage.prototype.setItem;
+  try {
+    store.saveDraft=async()=>{throw Error('Quota exceeded');};
+    dom.window.Storage.prototype.setItem=()=>{throw Error('Storage unavailable');};
+    render(React.createElement(Food,{...props,initial:food,onClose(){closed=true;}}));
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Back to your space'})));
+    assert.equal(closed,false);
+    assert.ok(screen.getByText(/Could not save this draft/));
+    assert.ok(screen.getByLabelText('Bill name'));
+    store.saveDraft=saveDraft;
+    dom.window.Storage.prototype.setItem=setItem;
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Back to your space'})));
+    await waitFor(()=>assert.equal(closed,true));
+    assert.equal((await store.list('drafts','a')).length,1);
+  } finally {
+    store.saveDraft=saveDraft;
+    dom.window.Storage.prototype.setItem=setItem;
+  }
  }finally{cleanup();await store?.close();await vite.close();dom.window.close();}
 });

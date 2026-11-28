@@ -730,3 +730,22 @@ h1 {
   .quick-create { grid-template-columns: 1fr !important; }
 }
 .receipt-transcription { max-width: 100%; overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
+
+.app-shell {background:linear-gradient(145deg,#f3f0ff,#fffaf4 58%,#eaf8f3);min-height:100dvh}
+.app-shell .main-shell {margin-left:0;width:100%;padding-bottom:env(safe-area-inset-bottom)}
+.app-shell .topbar {display:flex;gap:12px;padding-top:env(safe-area-inset-top)}
+.topbar .top-actions {margin-left:auto}
+.app-menu {display:grid;gap:6px}
+.app-menu button,.entry-options button {display:flex;align-items:center;gap:12px;min-height:48px;padding:12px 16px;border:1px solid #ccc9de;border-radius:12px;background:white;color:#242340;font-weight:700}
+.app-menu .mobile-activity {display:none}
+.entry-options {display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
+.entry-options button:first-child {background:#eae3ff;color:#423279}
+.entry-options button:last-child {background:#d3f4e6;color:#14503b}
+.entry-options button[aria-pressed=true] {outline:2px solid currentColor}
+.resume-drafts {padding:8px 14px;border-radius:12px;background:#fff0f0;color:#703535;margin-bottom:12px}
+.resume-drafts .draft-row {padding:2px 0}
+@media(max-width:720px){
+.app-menu .mobile-activity {display:flex}
+.app-shell .mobile-editor-action,.app-shell .toast {bottom:calc(8px + env(safe-area-inset-bottom))}
+.app-shell main {padding-bottom:env(safe-area-inset-bottom)}
+}

@@ -294,19 +294,16 @@ export default function BillDetails({
               <p className="footnote">
                 {bill.discount.rate}% off {money(result.eligibleBase)} of
                 eligible items
-                {bill.discount.maxDiscountCents != null
+                {bill.calculationVersion !== 2 && bill.discount.maxDiscountCents != null
                   ? `, saving at most ${money(bill.discount.maxDiscountCents)}`
                   : ""}
                 .
               </p>
             )}
             <p className="footnote" hidden={isRide}>
-              Tax uses item shares {bill.tax.basis} discount. Extra fees are
-              split{" "}
-              {bill.chargeSplit === "equal"
-                ? "equally"
-                : "in proportion to food shares"}
-              .
+              Tax uses item shares {bill.tax.basis} discount. {bill.calculationVersion === 2
+                ? "Delivery and tip follow item subtotals. Service and packaging are shared equally."
+                : `Extra fees are split ${bill.chargeSplit === "equal" ? "equally" : "in proportion to food shares"}.` }
             </p>
             {bill.adjustmentCents !== 0 && (
               <p className="footnote">

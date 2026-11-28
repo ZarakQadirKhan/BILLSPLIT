@@ -1,13 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Car, Users, Plus, Save, Send, Check, AlertCircle, Loader2 } from 'lucide-react';
-import { calculate, normalizeBill, validateBill, money } from '../shared/calculations.js';
+import { billAudience, calculate, normalizeBill, validateBill, money } from '../shared/calculations.js';
 import { request } from './api.js';
 import { Avatar, MoneyInput } from './ui.jsx';
 import { PayerPicker, TransferSummary, receiversReady } from './Payers.jsx';
 import { useDraftAutosave } from './drafts.js';
 import {OutingPicker} from './Outings.jsx';
 
-export default function RideEditor({ initial, people, user, onAddFriend, onProfile, onClose, onSaved, outings=[], onPersist, offline=false }) {
+export default function RideEditor({ initial, people, user, onAddFriend, onProfile, onClose, onSaved, outings=[], onPersist, flushRef, offline=false }) {
   const [bill, setBill] = useState(() => normalizeBill(structuredClone(initial)));
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const change = patch => setBill(current => normalizeBill({ ...current, ...patch }));
@@ -15,9 +15,11 @@ export default function RideEditor({ initial, people, user, onAddFriend, onProfi
   let validationError = "";
   try { validateBill(bill); } catch (e) { validationError = e.message; }
   const autosave=useDraftAutosave(user.id,bill);
+  useEffect(()=>{if(flushRef){flushRef.current=autosave.flush;return ()=>{flushRef.current=null;};}});
+  const leave=async()=>{try{await autosave.flush();onClose();}catch{setError('Could not save this draft. Free device storage and try again.');}};
   const passengers = bill.participants.map(personId => people.find(p => p.id === personId)).filter(Boolean);
   const toggle = personId => {
-    if (result.payments.some(p => p.personId === personId)) return;
+    if (bill.calculationVersion !== 2 && result.payments.some(p => p.personId === personId)) return;
     change({ participants: bill.participants.includes(personId) ? bill.participants.filter(p => p !== personId) : [...bill.participants, personId] });
   };
   async function save(publish) {
@@ -38,12 +40,12 @@ export default function RideEditor({ initial, people, user, onAddFriend, onProfi
     } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
   return <>
-    <button className="text-button back-button" onClick={() => window.confirm('Leave this ride? Your draft is kept on this device when autosave succeeds.') && onClose()}><ArrowLeft size={16}/> Back to your space</button>
+    <button className="text-button back-button" onClick={leave}><ArrowLeft size={16}/> Back to your space</button>
     <div className="page-heading"><div><div className="eyebrow">ONE RIDE. AN EQUAL SHARE.</div><h1>Split your inDrive<span>.</span></h1><p>Choose everyone in the car. We’ll divide the fare equally.</p></div><span className="ride-type-badge"><Car size={19}/> inDrive</span></div>
     <p className="draft-save-status" role="status">{autosave.message}.</p>
     {offline&&<p className="notice">Estimated shares. Final balances and Smart Offset will be calculated after synchronization.</p>}
     {bill._repeatTitle&&<p className="notice repeat-notice">New draft based on “{bill._repeatTitle}”. Review today’s fare, passengers and who paid before sending.</p>}
-    <OutingPicker value={bill.outingId} outings={outings} participants={bill.participants} onChange={outingId=>change({outingId})}/>
+    <OutingPicker value={bill.outingId} outings={outings} participants={billAudience(bill)} onChange={outingId=>change({outingId})}/>
     {error && <div className="notice error" role="alert"><AlertCircle size={18}/>{error}</div>}
     <div className="editor-layout"><div className="editor-main">
       <section className="card"><h2>The ride</h2><div className="form-grid"><label>Ride name<input value={bill.title} onChange={e => change({ title: e.target.value })} maxLength={120} placeholder="e.g. inDrive · dinner to home"/></label><label>Date<input type="date" value={bill.date} onChange={e => change({ date: e.target.value })}/></label><label>Total fare paid<MoneyInput aria-label="Total ride fare" value={bill.fareCents} onChange={fareCents => change({ fareCents })}/></label></div><p className="muted">Enter the complete amount paid, including any tolls or tip.</p></section>

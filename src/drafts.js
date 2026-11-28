@@ -23,14 +23,16 @@ export async function deviceDrafts(userId) {
   catch{return readDrafts(userId);}
 }
 export async function deleteDeviceDraft(userId,draftId){
-  await offlineStore.deleteDraft(userId,draftId).catch(()=>{});removeDraft(userId,draftId);signal();
+  if (typeof indexedDB !== 'undefined') await offlineStore.deleteDraft(userId,draftId);
+  if (readDrafts(userId).some(row=>row.id===draftId)) removeDraft(userId,draftId);
+  signal();
 }
 export function useDraftAutosave(userId,bill) {
- const draftId=useRef(bill._localDraftId||bill.id||id()),latest=useRef(bill),cleared=useRef(false),chain=useRef(Promise.resolve());latest.current=bill;
+ const draftId=useRef(bill._localDraftId||bill.id||id()),latest=useRef(bill),cleared=useRef(false),chain=useRef(Promise.resolve()),savedValue=useRef(null);latest.current=bill;
  const [message,setMessage]=useState('Saving on this device…');
  function flush(update=true){
-  if(cleared.current)return chain.current;
-  const value=structuredClone(latest.current);
+  if(cleared.current || savedValue.current===latest.current)return chain.current;
+  const source=latest.current,value=structuredClone(source);
   // Synchronous sanitized emergency copy survives abrupt iOS suspension. The
   // IndexedDB write is authoritative; remove the copy only after it commits.
   let backup=false;try{writeDraft(userId,draftId.current,value);backup=true;}catch{}
@@ -38,6 +40,7 @@ export function useDraftAutosave(userId,bill) {
    if(cleared.current)return;
    try{await offlineStore.saveDraft(userId,draftId.current,value);await offlineStore.migrateDrafts(userId,localStorage);if(update)setMessage('Draft saved on this device');signal();}
    catch{if(update)setMessage(backup?'Draft saved on this device':'Could not save. Keep this page open and free device storage.');if(!backup)throw Error('Could not save this draft.');}
+   savedValue.current=source;
   });return chain.current;
  }
  useEffect(()=>{const timer=setTimeout(()=>{flush().catch(()=>{});},300);return()=>clearTimeout(timer);},[bill]);

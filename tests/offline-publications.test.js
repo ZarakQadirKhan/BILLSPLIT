@@ -56,3 +56,30 @@ test('transaction failure rolls back publication, debts, offsets, events and ema
  const req=await body(s.bill('alice','bob'));const failed=await s.call('/offline-publications','alice',req);assert.equal(failed.status,503);assert.deepEqual(await snapshot(),before);
  s.db.insert=insert;assert.equal((await s.call('/offline-publications','alice',req)).status,200);assert.equal((await s.db.many('mutual_offsets')).length,1);
 });
+
+test('a creator paying for a friend has access and receives repayment without a share',async t=>{
+  const s=await fixture(t);
+  await s.db.update('users',{id:'alice'},{$set:{payment_details:'Local test transfer instructions'}});
+  const bill={...s.bill('alice','bob'),participants:['bob'],serviceCents:11,tipCents:5};
+  const response=await s.call('/offline-publications','alice',await body(bill));
+  assert.equal(response.status,200);
+  const billId=response.data.bill.id;
+  const state=async who=>(await s.call('/state',who)).data;
+  const bob=await state('bob');
+  assert.deepEqual(bob.bills.find(b=>b.id===billId).participants,['bob']);
+  assert.deepEqual(bob.debts.map(d=>[d.creditor_id,d.debtor_id,d.amount]),[['alice','bob',50016]]);
+  assert.equal(bob.people.find(p=>p.id==='alice').paymentDetails,'Local test transfer instructions');
+  assert.ok((await state('alice')).bills.some(b=>b.id===billId));
+  assert.equal((await state('stranger')).bills.length,0);
+  const rejected=await s.call('/offline-publications','alice',await body({...bill,paidBy:'stranger'}));
+  assert.equal(rejected.data.code,'friend_changed');
+
+  await s.user('carol');
+  await s.link('alice','carol');
+  const otherPayer=await s.call('/offline-publications','alice',await body({...bill,paidBy:'carol'}));
+  assert.equal(otherPayer.status,200);
+  const carol=await state('carol');
+  assert.deepEqual(carol.bills.find(b=>b.id===otherPayer.data.bill.id).participants,['bob']);
+  assert.equal(carol.debts.find(d=>d.bill_id===otherPayer.data.bill.id).creditor_id,'carol');
+  assert.equal((await state('stranger')).bills.length,0);
+});

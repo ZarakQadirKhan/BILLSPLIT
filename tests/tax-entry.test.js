@@ -26,7 +26,7 @@ test('blank tax differs from explicit zero, survives drafts and cannot finalize'
 });
 
 test('tax follows each person’s order value even when additional fees are split equally', () => {
-  const bill=fixture();bill.tax={...bill.tax,confirmed:true,amountCents:20000};bill.chargeSplit='equal';bill.deliveryCents=3000;
+  const bill=fixture();delete bill.calculationVersion;bill.tax={...bill.tax,confirmed:true,amountCents:20000};bill.chargeSplit='equal';bill.deliveryCents=3000;
   let result=calculate(validateBill(bill));
   assert.deepEqual(['a','b','c'].map(p=>result.shares[p].tax),[5000,15000,0]);
   assert.deepEqual(['a','b','c'].map(p=>result.shares[p].fees),[1000,1000,1000]);

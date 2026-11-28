@@ -1,16 +1,11 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
   Receipt,
   Users,
   Bell,
-  ArrowUpRight,
-  ArrowDownLeft,
-  ArrowRight,
   LayoutDashboard,
-  Settings,
-  ScanLine,
-  Upload,
+  Menu,
   Check,
   CheckCheck,
   X,
@@ -23,7 +18,6 @@ import {
   ShieldCheck,
   Utensils,
   Car,
-  Pencil,
   MapPin,
 } from "lucide-react";
 import {
@@ -43,7 +37,6 @@ import {
   NameModal,
   Profile,
   PaymentModal,
-  statuses,
   shortDate,
 } from "./ui.jsx";
 import BillEditor from "./BillEditor.jsx";
@@ -53,7 +46,6 @@ import HomeOverview from "./HomeOverview.jsx";
 import { payableAmount, remainingAmount } from "../shared/payments.js";
 import { deviceDrafts, deleteDeviceDraft } from './drafts.js';
 import OfflinePanel from './offline/OfflinePanel.jsx';
-import {offlineStore} from './offline/storage.js';
 import {loadState,setOffline,synchronize,scheduleSync,signal,registerWorker} from './offline/client.js';
 import {enqueue,editQueued} from './offline/outbox.js';
 import PaymentCelebration from './PaymentCelebration.jsx';
@@ -66,6 +58,8 @@ import OffsetHistory from './SmartOffset.jsx';
 
 export default function App() {
   const [outingId,setOutingId]=useState(null),[billSection,setBillSection]=useState('bills');
+  const [paymentTab,setPaymentTab]=useState('owe');
+  const flushEditor=useRef(null);
   const [celebration,setCelebration]=useState(null);
   const [celebrationAudio]=useState(()=>createCelebrationAudio());
   const closeCelebration=useCallback(()=>setCelebration(null),[]);
@@ -86,7 +80,7 @@ export default function App() {
     new URLSearchParams(location.hash.slice(1)).get("join"),
   );
   const [invite, setInvite] = useState(null),
-    [filter, setFilter] = useState("all"),
+    [filter, setFilter] = useState("recent"),
     [search, setSearch] = useState("");
   const refresh = useCallback(async ({sync=true}={}) => {
     const session=token();
@@ -156,11 +150,22 @@ export default function App() {
     window.addEventListener('tab-drafts-changed',update);window.addEventListener('paisay-offline-changed',update);window.addEventListener('storage',update);
     return()=>{active=false;window.removeEventListener('paisay-offline-changed',update);window.removeEventListener('tab-drafts-changed',update);window.removeEventListener('storage',update);};
   },[user?.id]);
+  const saveBeforeLeaving = useCallback(async () => {
+    try {
+      await flushEditor.current?.();
+      return true;
+    } catch {
+      setModalRaw(null);
+      setError('Could not save this draft. Free device storage and try again.');
+      return false;
+    }
+  }, []);
   useEffect(() => {
     if (!user) return;
-    const openLink = () => {
+    const openLink = async () => {
       const params = new URLSearchParams(location.hash.slice(1));
       if (params.get("bill")) {
+        if (!await saveBeforeLeaving()) return;
         setEditor(null);
         setDetailId(params.get("bill"));
       }
@@ -172,7 +177,7 @@ export default function App() {
     openLink();
     window.addEventListener("hashchange", openLink);
     return () => window.removeEventListener("hashchange", openLink);
-  }, [user?.id]);
+  }, [user?.id, saveBeforeLeaving]);
   const person = (personId) =>
     people.find((p) => p.id === personId) || { name: "Friend", id: personId };
   const outstanding = debts.filter((d) => d.status !== "confirmed");
@@ -185,27 +190,26 @@ export default function App() {
   const unread = state?.events.filter((e) => !e.is_read).length || 0;
   const startBill = () => setModal({ type: "billType",outingId:outing?.id });
   const startSelectedBill = (kind) => {
-    if(connection.offline&&kind==='food')kind='manual';
+
     const group=outings.find(o=>o.id===modal?.outingId);
-    const fresh=kind === "ride" ? {...newRideBill(user.id),title:""} : { ...newBill(user.id), entryMode: kind === "manual" ? "manual" : "scan" };
-    setEditor({...fresh,...(group?{outingId:group.id,participants:[...group.members]}:{})});
+    const fresh=kind === "ride" ? {...newRideBill(user.id),title:""} : { ...newBill(user.id), entryMode: kind === "manual" ? "manual" : "choose" };
+    const eligible = people.filter(p => p.claimed && (!group || group.members.includes(p.id)));
+    setEditor({...fresh, participants:eligible.map(p=>p.id), outingId:group?.id || null});
     setDetailId(null);
     setModal(null);
   };
   const Editor = editor?.kind === "ride" ? RideEditor : BillEditor;
-  const navigate = (target) => {
-    if (
-      editor &&
-      !window.confirm(
-        "Leave this editor? Your draft is kept on this device when autosave succeeds.",
-      )
-    )
-      return;
+  const navigate = async (target) => {
+    if (flushEditor.current && !await saveBeforeLeaving()) return;
+    setModal(null);
+    setBillSection(target==='outings'?'outings':'bills');
+    if(target==='outings')target='bills';
     setEditor(null);
     setDetailId(null);
     setView(target);
     setOutingId(null);
-    setFilter("all");
+    setFilter("recent");
+    setSearch("");
   };
   useEffect(() => {
     const context = document.modelContext;
@@ -301,63 +305,16 @@ export default function App() {
     <div className="app-shell">
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={billId=>{setModal(null);setDetailId(billId);}}/></Modal>}
       {celebration&&<PaymentCelebration key={celebration.id} payment={celebration} audio={celebrationAudio} onClose={closeCelebration}/>}
-      <aside className="sidebar">
-        <a
-          className="brand"
-          href="/"
-          onClick={(e) => {
-            e.preventDefault();
-            navigate("overview");
-          }}
-        >
-          <span className="brand-icon">
-            $
-          </span>
-          Paisay dou<span className="brand-dot">$</span>
-        </a>
-        <span className="nav-label">YOUR SPACE</span>
-        <nav>
-          {[
-            { key: "overview", name: "Home", icon: LayoutDashboard },
-            { key: "bills", name: "Your bills", icon: Receipt },
-            { key: "friends", name: "Friends", icon: Users },
-            { key: "activity", name: "Activity", icon: Bell },
-          ].map(({ key, name, icon: Icon }) => (
-            <button
-              key={key}
-              className={view === key && !editor ? "active" : ""}
-              onClick={() => navigate(key)}
-            >
-              <Icon size={20} />
-              {name}
-              {key === "activity" && unread > 0 && (
-                <span className="nav-count">{unread}</span>
-              )}
-            </button>
+      {modal?.type==='navigation' && <Modal title="Menu" onClose={()=>setModal(null)}>
+        <nav className="app-menu" aria-label="Destinations">
+          {[[ 'overview','Home',LayoutDashboard ],['bills','Your bills',Receipt],['payments','Your payments',Wallet],['friends','Friends',Users],['outings','Outings & trips',MapPin],['activity','Activity',Bell]].map(([key,label,Icon])=>(
+            <button className={key==='activity'?'mobile-activity':''} key={key} onClick={()=>navigate(key)}><Icon size={19}/>{label}</button>
           ))}
         </nav>
-        <div className="sidebar-bottom">
-          <div className="free-note">
-            <span className="status-dot" /> A little less awkward.
-            <br />
-            <span>A lot more settled.</span>
-          </div>
-          <button disabled={connection.offline} title={connection.offline?"Connect to edit your profile":undefined} onClick={() => user && setModal({ type: "profile" })}>
-            <Settings size={18} /> Your profile
-          </button>
-          {user && (
-            <div className="sidebar-profile">
-              <Avatar name={user.name} />
-              <div>
-                <strong>{user.name}</strong>
-                <small>@{user.username}</small>
-              </div>
-            </div>
-          )}
-        </div>
-      </aside>
+      </Modal>}
       <div className="main-shell">
         <header className="topbar">
+          <button className="icon-button" aria-label="Open menu" aria-haspopup="dialog" aria-expanded={modal?.type==='navigation'} onClick={()=>setModal({type:'navigation'})}><Menu/></button>
           <span className="breadcrumb">
             Your space <ChevronRight size={14} />{" "}
             {editor
@@ -367,7 +324,8 @@ export default function App() {
                 : outing ? "Outing details"
                 : {
                     overview: "Home",
-                    bills: "Your bills",
+                    bills: billSection==="outings"?"Outings & trips":"Your bills",
+                    payments: "Your payments",
                     friends: "Friends",
                     activity: "Activity",
                   }[view]}
@@ -395,7 +353,7 @@ export default function App() {
         </header>
         <main>
           {!user&&!loading&&<p className="notice">Connect and sign in once on this device before using Paisay Dou offline.</p>}
-          {user&&<OfflinePanel user={user} people={people} connection={connection} onSync={()=>refresh()} onOpen={id=>{setDetailId(id);refresh({sync:false});}} onClear={all=>{if(all)setLocalDrafts([]);setConnection(c=>({...c,lastSync:null}));if(all){setEditor(null);setState(null);setError('Offline data cleared. Connect to load this profile again.');}}} onEdit={(row,copy=false)=>{const b={...row.payload.bill,...row.payload.base?{id:row.payload.base.id,version:row.payload.base.version}:{}};if(copy){delete b.id;delete b.version;}setEditor({...b,entryMode:'manual',...copy?{}:{_queueId:row.operationId},_localDraftId:id()});setDetailId(null);}}/>}
+          {user&&<OfflinePanel user={user} people={people} connection={connection} onSync={()=>refresh()} onOpen={async id=>{if (!await saveBeforeLeaving()) return;setEditor(null);setDetailId(id);refresh({sync:false});}} onClear={all=>{if(all)setLocalDrafts([]);setConnection(c=>({...c,lastSync:null}));if(all){setEditor(null);setState(null);setError('Offline data cleared. Connect to load this profile again.');}}} onEdit={async (row,copy=false)=>{if (!await saveBeforeLeaving()) return;const b={...row.payload.bill,...row.payload.base?{id:row.payload.base.id,version:row.payload.base.version}:{}};if(copy){delete b.id;delete b.version;}setEditor({...b,entryMode:'manual',...copy?{}:{_queueId:row.operationId},_localDraftId:id()});setDetailId(null);}}/>}
           {error && (
             <div className="notice error" role="alert">
               <AlertCircle size={18} />
@@ -436,7 +394,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {user&&!editor&&!detail&&!outing&&localDrafts.length>0&&<section className="card resume-drafts"><h2>Pick up where you left off</h2><p className="muted">Unfinished bills saved on this device. Photos aren’t saved.</p>{localDrafts.map(d=><div className="draft-row" key={d.id}><button className="button" onClick={()=>{const remote=bills.find(b=>b.id===d.bill.id);if(remote?.status==='published'){deleteDeviceDraft(user.id,d.id);setDetailId(remote.id);return;}setEditor(d.bill);setDetailId(null);}}>Continue {d.bill.title||'untitled bill'}</button><button className="text-button" onClick={()=>{if(window.confirm('Discard this device’s unfinished draft? This cannot be undone.')){deleteDeviceDraft(user.id,d.id);notify('Device draft discarded.');}}}>Discard</button></div>)}</section>}
+          {user&&!editor&&!detail&&!outing&&localDrafts.length>0&&<section className="resume-drafts"><strong>Saved drafts</strong>{localDrafts.map(d=><div className="draft-row" key={d.id}><button className="button" onClick={()=>{const remote=bills.find(b=>b.id===d.bill.id);if(remote?.status==='published'){deleteDeviceDraft(user.id,d.id);setDetailId(remote.id);return;}setEditor(d.bill);setDetailId(null);}}>Continue {d.bill.title||'untitled bill'}</button><button className="text-button" onClick={()=>{run(async()=>{await deleteDeviceDraft(user.id,d.id);notify('Device draft discarded.');});}}>Discard</button></div>)}</section>}
           {loading ? (
             <div className="loading">
               <Loader2 className="spin" /> Opening your tab…
@@ -460,13 +418,14 @@ export default function App() {
               key={editor._localDraftId||editor.id||'new'}
               offline={connection.offline}
               onPersist={async(bill,publish)=>{
-                if(publish){const row=bill._queueId?await editQueued(user.id,bill._queueId,bill):await enqueue(user.id,bill);signal();await scheduleSync();return {_queued:true,id:row.operationId};}
+                if(publish){const row=bill._queueId?await editQueued(user.id,bill._queueId,bill):await enqueue(user.id,bill,{queuedOffline:connection.offline});signal();await scheduleSync();return {_queued:true,id:row.operationId};}
                 if(connection.offline)return {_local:true};
                 return request(bill.id?`/bills/${bill.id}`:'/bills',{method:bill.id?'PUT':'POST',body:{bill,version:bill.version}});
               }}
+              flushRef={flushEditor}
               initial={editor}
               outings={outings}
-              people={connection.offline?people.filter(p=>p.claimed):people}
+              people={people.filter(p=>(!editor.outingId||outings.find(o=>o.id===editor.outingId)?.members.includes(p.id))&& (p.claimed||editor.participants.includes(p.id)))}
               user={user}
               onAddFriend={() => setModal({ type: "addFriend" })}
               onProfile={() => setModal({ type: "profile" })}
@@ -541,56 +500,18 @@ export default function App() {
                   </button>
                 </div>
               )}
-              <div className={`page-heading ${view === 'overview' ? 'home-heading' : ''}`}>
-                <div>
-                  <div className="eyebrow">
-                    {view === "overview"
-                      ? "LESS MATH. MORE MEMORIES."
-                      : "YOUR SHARED MOMENTS"}
-                  </div>
-                  <h1>
-                    {view === "overview"
-                      ? `Hey, ${user.name.split(" ")[0]}`
-                      : view === "bills"
-                        ? "Your bills"
-                        : view === "friends"
-                          ? "Better, together"
-                          : "You’re in the loop"}
-                    <span>.</span>
-                  </h1>
-                  <p>
-                    {view === "overview"
-                      ? "Here’s where you stand with your friends."
-                      : view === "bills"
-                        ? "Every meal, every share, every settlement."
-                        : view === "friends"
-                          ? "Your people. Send a request, then split together."
-                          : "New shares, payment updates, and confirmations."}
-                  </p>
-                </div>
-                {view !== 'overview' && <button
-                  className="button primary"
-                  onClick={
-                    view === "friends"
-                      ? () => setModal({ type: "addFriend" })
-                      : startBill
-                  }
-                >
-                  <Plus size={18} />
-                  {view === "friends" ? "Add a friend" : "New split"}
-                </button>}
-              </div>
-              {view==='overview'&&<button className="outing-shortcut" onClick={()=>{navigate('bills');setBillSection('outings');}}><MapPin size={24}/><span><strong>Outings & trips</strong><small>All the meals, rides and little extras in one place.</small></span><ChevronRight size={18}/></button>}
-              {view==='bills'&&<div className="tabs bill-section-switch" role="group" aria-label="Browse bills or outings"><button className={billSection==='bills'?'active':''} aria-pressed={billSection==='bills'} onClick={()=>setBillSection('bills')}>Individual bills</button><button className={billSection==='outings'?'active':''} aria-pressed={billSection==='outings'} onClick={()=>setBillSection('outings')}>Outings & trips</button></div>}
+              {view!=='overview' && <div className="page-heading"><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
+                {view==='friends' && <button className="button" onClick={()=>setModal({type:'addFriend'})}>Add a friend</button>}
+                {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
+              </div>}
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={setOutingId} onCreate={()=>setModal({type:'createOuting'})}/>}
-              {view === "overview" && <HomeOverview offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={setDetailId} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill} onBills={() => {navigate('bills');setBillSection('bills');}}>
-                <BillList bills={bills.slice(0, 4)} debts={debts} person={person} onOpen={setDetailId} onCreate={startBill}/>
-              </HomeOverview>}
+              {["overview","payments"].includes(view) && <HomeOverview key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>{setPaymentTab(tab);navigate("payments");}} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={setDetailId} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
               {view === "bills" && billSection==='bills' && (
                 <section className="card">
                   <div className="list-toolbar">
                     <div className="tabs">
                       {[
+                        ["recent", "Recent bills"],
                         ["all", "All bills"],
                         ["draft", "Drafts"],
                         ["open", "Unsettled"],
@@ -598,6 +519,7 @@ export default function App() {
                       ].map(([key, name]) => (
                         <button
                           key={key}
+                          aria-pressed={filter === key}
                           className={filter === key ? "active" : ""}
                           onClick={() => setFilter(key)}
                         >
@@ -616,7 +538,7 @@ export default function App() {
                     </div>
                   </div>
                   <BillList
-                    bills={bills.filter((b) => {
+                    bills={(filter === "recent" ? bills.slice(0,4) : bills).filter((b) => {
                       const settled =
                         b.status === "published" &&
                         debts
@@ -624,7 +546,7 @@ export default function App() {
                           .every((d) => d.status === "confirmed");
                       return (
                         b.title.toLowerCase().includes(search.toLowerCase()) &&
-                        (filter === "all" ||
+                        (filter === "recent" || filter === "all" ||
                           (filter === "draft" && b.status === "draft") ||
                           (filter === "open" &&
                             b.status !== "draft" &&
@@ -787,7 +709,6 @@ export default function App() {
               </span>
               <ChevronRight size={18} />
             </button>
-            <button onClick={() => startSelectedBill("manual")}><span className="scan-icon"><Pencil size={25}/></span><span><strong>Manual bill</strong><small>Enter items and prices without a photo.</small></span><ChevronRight size={18}/></button>
             <button onClick={() => startSelectedBill("ride")}>
               <span className="scan-icon">
                 <Car size={25} />

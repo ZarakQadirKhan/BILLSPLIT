@@ -4,6 +4,8 @@ import {id,newBill,normalizeBill,validateBill} from '../shared/calculations.js';
 // repayment state, photos or the previous outing into the new occasion.
 export function repeatBill(source) {
   const bill=structuredClone(validateBill(source));
+  bill.calculationVersion=2;
+  bill.discount.maxDiscountCents=null;
   bill.date=newBill(bill.paidBy).date;
   bill.outingId=null;
   bill.receiptId=null;

@@ -11,7 +11,6 @@ import {
   Loader2,
   Save,
   Send,
-  Users,
   Equal,
   X,
   ImageIcon,
@@ -26,7 +25,7 @@ import { PayerPicker, TransferSummary, receiversReady } from "./Payers.jsx";
 import { assignedQuantity, equalAllocations } from "../shared/allocations.js";
 import { useDraftAutosave } from './drafts.js';
 import ReceiptQuestions from './ReceiptQuestions.jsx';
-import {OutingPicker} from './Outings.jsx';
+
 import {separateServings} from '../shared/servings.js';
 import './tax-entry.css';
 
@@ -40,11 +39,12 @@ export default function BillEditor({
   onSaved,
   notify,
   outings = [],
-  onPersist, offline=false,
+  onPersist, flushRef, offline=false,
 }) {
   const [bill, setBill] = useState(() => structuredClone(initial)),
     [step, setStep] = useState("review"),
     [entryMode, setEntryMode] = useState(initial.entryMode || "scan"),
+    [waitingForScan,setWaitingForScan] = useState(initial.entryMode === "scan" && initial.waitingForScan === true),
     [image, setImage] = useState(""),
     [raw, setRaw] = useState(""),
     [scanMode, setScanMode] = useState("ai"),
@@ -64,8 +64,13 @@ export default function BillEditor({
     taxSection.current?.querySelector('input')?.focus({preventScroll:true});
   },[focusTax,step]);
 
-  const draft=useMemo(()=>({...bill,entryMode}),[bill,entryMode]);
+  const draft=useMemo(()=>({...bill,entryMode,waitingForScan}),[bill,entryMode,waitingForScan]);
   const autosave=useDraftAutosave(user.id,draft);
+  useEffect(()=>{if(flushRef){flushRef.current=autosave.flush;return ()=>{flushRef.current=null;};}});
+  const leave = async () => {
+    try { await autosave.flush(); onClose(); }
+    catch { setError('Could not save this draft. Free device storage and try again.'); }
+  };
   const fileRef = useRef(),
     consentResolver = useRef(),
     result = calculate(bill),
@@ -109,6 +114,12 @@ export default function BillEditor({
     [image],
   );
   const applyParsed = (parsed) => {
+    if (!parsed.items?.length) {
+      setError('No items were found. Try another receipt or choose manual entry.');
+      return false;
+    }
+    setWaitingForScan(false);
+    setError('');
     const { charges } = parsed;
     setWarnings(parsed.warnings);
     setBill((current) => ({
@@ -137,10 +148,10 @@ export default function BillEditor({
       adjustmentCents: 0,
       adjustmentReason: "",
     }));
+    return true;
   };
   const applyText = (text) => {
-    applyParsed(parseReceipt(text));
-    setScanSource("Ready to review");
+    if (applyParsed(parseReceipt(text))) setScanSource("Ready to review");
   };
   const upload = async (file) => {
     if(offline){setError('Connect to scan a receipt. Manual bills work offline.');return;}
@@ -166,11 +177,12 @@ export default function BillEditor({
             })
           : false;
       if (useAI === null) {
+        setEntryMode("choose");
         return;
       }
       const extraction = await extractReceipt(blob, update=>setProgress({status:'Scanning receipt',progress:update.progress}), { useAI });
       setRaw(extraction.text);
-      applyParsed(extraction.parsed);
+      if (!applyParsed(extraction.parsed)) return;
       setScanSource("Ready to review");
       notify("Receipt read. Please check every item and the final total.");
     } catch (e) {
@@ -199,7 +211,7 @@ export default function BillEditor({
     });
   const toggleParticipant = (personId) => {
     if (bill.participants.includes(personId)) {
-      if (result.payments.some(p => p.personId === personId)) return;
+      if (bill.calculationVersion !== 2 && result.payments.some(p => p.personId === personId)) return;
       change({
         participants: bill.participants.filter((p) => p !== personId),
         items: bill.items.map((item) => ({
@@ -239,104 +251,7 @@ export default function BillEditor({
       setBusy(false);
     }
   };
-  return (
-    <>
-      {awaitingConsent && (
-        <Modal title="Scan this receipt?" onClose={() => finishConsent(null)}>
-          <p className="muted">
-            Your photo will be sent to our scanning service. Cover any personal
-            or payment details first. Our app doesn’t save photos.
-          </p>
-          <img
-            src={image}
-            alt="Receipt to review before scanning"
-            style={{ width: "100%", maxHeight: 200, objectFit: "contain" }}
-          />
-          <details className="optional-fields"><summary>Photo privacy</summary><p className="muted">Scans use OpenAI and, if needed, Google. Google’s free service may use photos for improvement and human review. Choose “Keep on my device” if you don’t want to share the photo.</p></details>
-          <button
-            className="button primary full"
-            onClick={() => finishConsent(true)}
-          >
-            Scan receipt
-          </button>
-          <button className="button full" onClick={() => finishConsent(false)}>
-            Keep on my device
-          </button>
-        </Modal>
-      )}
-      <button
-        className="text-button back-button"
-        onClick={() =>
-          window.confirm(
-            "Leave this editor? Your draft is kept on this device when autosave succeeds.",
-          ) && onClose()
-        }
-      >
-        <ArrowLeft size={16} /> Back to your space
-      </button>
-      <div className="page-heading">
-        <div>
-          <div className="eyebrow">ONE RECEIPT. EVERYONE’S SHARE.</div>
-          <h1>
-            {initial.id ? "Edit your bill" : "Split a bill"}
-            <span>.</span>
-          </h1>
-          <p>Review the numbers, then choose who had what.</p>
-        </div>
-        <button
-          className="button"
-          onClick={() => save(false)}
-          disabled={busy || !!progress}
-        >
-          <Save size={17} /> Save draft
-        </button>
-      </div>
-      <p className="draft-save-status" role="status">{autosave.message}. Photos are not saved.</p>
-      {offline&&<p className="notice">Estimated shares. Final balances and Smart Offset will be calculated after synchronization.</p>}
-      {bill._repeatTitle&&<p className="notice repeat-notice">New draft based on “{bill._repeatTitle}”. Review today’s prices, people and who paid before sending.</p>}
-      <OutingPicker value={bill.outingId} outings={outings} participants={bill.participants} onChange={outingId=>change({outingId})}/>
-      <div className="editor-steps">
-        <button
-          className={step === "review" ? "active" : ""}
-          onClick={() => setStep("review")}
-        >
-          <span>1</span> Review the bill
-        </button>
-        <ArrowRight size={17} />
-        <button
-          className={step === "split" ? "active" : ""}
-          onClick={nextStep}
-        >
-          <span>2</span> Split & send
-        </button>
-      </div>
-      {error && (
-        <div className="notice error" role="alert">
-          <AlertCircle size={18} />
-          <span>{error}</span>
-          <button onClick={() => setError("")} aria-label="Dismiss">
-            <X size={17} />
-          </button>
-        </div>
-      )}
-      <div className="editor-layout">
-        <div className="editor-main">
-          {step === "review" ? (
-            <>
-              <section className="card">
-                <div className="section-heading">
-                  <h2>
-                    <ReceiptMark /> The receipt
-                  </h2>
-                  <span className="badge">
-                    {entryMode === "manual" ? "Manual entry" : scanSource || "Scan"}
-                  </span>
-                </div>
-                <div className="tabs" role="group" aria-label="Bill entry method">
-                  <button className={entryMode === "scan" ? "active" : ""} disabled={offline} title={offline?"Connect to scan receipts":undefined} onClick={() => setEntryMode("scan")}>Scan a receipt</button>
-                  <button className={entryMode === "manual" ? "active" : ""} onClick={() => setEntryMode("manual")}>Enter manually</button>
-                </div>
-                {entryMode === "manual" ? <p className="muted">Give the bill a name, add each item and price below, then choose who had what. No photo needed.</p> : <>
+  const scanControls = <>
                 <details className="optional-fields"><summary>Scan privacy</summary><label className="checkbox-label"><input type="checkbox" checked={scanMode==='private'} disabled={!!progress} onChange={e=>setScanMode(e.target.checked?'private':'ai')}/> Keep photo on this device</label><p className="footnote">Device-only scanning does not send your photo to a server.</p></details>
                 <input
                   ref={fileRef}
@@ -381,11 +296,11 @@ export default function BillEditor({
                       />
                     ) : (
                       <button
-                        className="button"
+                        className="button primary"
                         onClick={() => fileRef.current.click()}
                       >
                         <Upload size={16} />
-                        {image ? "Scan another receipt" : "Scan"}
+                        Scan the bill
                       </button>
                     )}
                   </div>
@@ -421,6 +336,113 @@ export default function BillEditor({
                     Extract items from text
                   </button>
                 </details>
+  </>;
+  const chooseMethod = mode => { setEntryMode(mode);setWaitingForScan(mode==='scan');setError(''); };
+  const methodButtons = <div className="entry-options" role="group" aria-label="Bill entry method">
+    <button disabled={offline || !!progress} aria-pressed={entryMode==='scan'} onClick={()=>chooseMethod('scan')}>Scan a receipt</button>
+    <button disabled={!!progress} aria-pressed={entryMode==='manual'} onClick={()=>chooseMethod('manual')}>Enter manually</button>
+  </div>;
+  const choosing = entryMode==='choose' || (entryMode==='scan' && (waitingForScan || !bill.items.length));
+  return (
+    <>
+      {awaitingConsent && (
+        <Modal title="Scan this receipt?" onClose={() => finishConsent(null)}>
+          <p className="muted">
+            Your photo will be sent to our scanning service. Cover any personal
+            or payment details first. Our app doesn’t save photos.
+          </p>
+          <img
+            src={image}
+            alt="Receipt to review before scanning"
+            style={{ width: "100%", maxHeight: 200, objectFit: "contain" }}
+          />
+          <details className="optional-fields"><summary>Photo privacy</summary><p className="muted">Scans use OpenAI and, if needed, Google. Google’s free service may use photos for improvement and human review. Choose “Keep on my device” if you don’t want to share the photo.</p></details>
+          <button
+            className="button primary full"
+            onClick={() => finishConsent(true)}
+          >
+            Scan receipt
+          </button>
+          <button className="button full" onClick={() => finishConsent(false)}>
+            Keep on my device
+          </button>
+        </Modal>
+      )}
+      <button
+        className="text-button back-button"
+        onClick={leave}
+      >
+        <ArrowLeft size={16} /> Back to your space
+      </button>
+      {choosing ? <section className="card entry-start">
+        <h1>Split a bill</h1>
+        {entryMode==='choose' ? methodButtons : <>
+          <button className="text-button" disabled={!!progress} onClick={()=>chooseMethod('choose')}>Change entry method</button>
+          {!offline && scanControls}
+        </>}
+        {offline && <p>Connect to scan a receipt, or enter your items manually.</p>}
+        {error && <p role="alert">{error}</p>}
+      </section> : <><div className="page-heading">
+        <div>
+          <div className="eyebrow">ONE RECEIPT. EVERYONE’S SHARE.</div>
+          <h1>
+            {initial.id ? "Edit your bill" : "Split a bill"}
+            <span>.</span>
+          </h1>
+          <p>Review the numbers, then choose who had what.</p>
+        </div>
+        <button
+          className="button"
+          onClick={() => save(false)}
+          disabled={busy || !!progress}
+        >
+          <Save size={17} /> Save draft
+        </button>
+      </div>
+      <p className="draft-save-status" role="status">{autosave.message}. Photos are not saved.</p>
+      {offline&&<p className="notice">Estimated shares. Final balances and Smart Offset will be calculated after synchronization.</p>}
+      {bill._repeatTitle&&<p className="notice repeat-notice">New draft based on “{bill._repeatTitle}”. Review today’s prices, people and who paid before sending.</p>}
+      {bill.outingId && <p>Outing: {outings.find(o=>o.id===bill.outingId)?.title || "Assigned outing"}</p>}
+      <div className="editor-steps">
+        <button
+          className={step === "review" ? "active" : ""}
+          onClick={() => setStep("review")}
+        >
+          <span>1</span> Review the bill
+        </button>
+        <ArrowRight size={17} />
+        <button
+          className={step === "split" ? "active" : ""}
+          onClick={nextStep}
+        >
+          <span>2</span> Split & send
+        </button>
+      </div>
+      {error && (
+        <div className="notice error" role="alert">
+          <AlertCircle size={18} />
+          <span>{error}</span>
+          <button onClick={() => setError("")} aria-label="Dismiss">
+            <X size={17} />
+          </button>
+        </div>
+      )}
+      <div className="editor-layout">
+        <div className="editor-main">
+          {step === "review" ? (
+            <>
+              <section className="card">
+                <div className="section-heading">
+                  <h2>
+                    <ReceiptMark /> The receipt
+                  </h2>
+                  <span className="badge">
+                    {entryMode === "manual" ? "Manual entry" : scanSource || "Scan"}
+                  </span>
+                </div>
+                {methodButtons}
+                {entryMode === "manual" ? <p className="muted">Give the bill a name, add each item and price below, then choose who had what. No photo needed.</p> : <>
+                {scanControls}
                 </>}
                 {warnings.length > 0 && (
                   <div className="scan-warnings">
@@ -656,10 +678,10 @@ export default function BillEditor({
                       />
                     </label>
                   )}
-                  {bill.discount.type !== "none" && (
+                  {(bill.discount.type === "percent" || (bill.calculationVersion !== 2 && bill.discount.type === "fixed")) && (
                     <>
                       <label>
-                        Apply to the first (optional)
+                        Apply to the first Rs (optional)
                         <MoneyInput
                           aria-label="Discount eligible amount limit"
                           optional
@@ -675,7 +697,7 @@ export default function BillEditor({
                           }
                         />
                       </label>
-                      <label>
+                      {bill.calculationVersion !== 2 && <label>
                         Maximum saving (optional)
                         <MoneyInput
                           aria-label="Maximum discount"
@@ -691,7 +713,7 @@ export default function BillEditor({
                             })
                           }
                         />
-                      </label>
+                      </label>}
                     </>
                   )}
                 </div>
@@ -801,7 +823,7 @@ export default function BillEditor({
                       onChange={(tipCents) => change({ tipCents })}
                     />
                   </label>
-                  <label>
+                  {bill.calculationVersion !== 2 && <label>
                     Split additional fees
                     <select
                       value={bill.chargeSplit}
@@ -814,7 +836,7 @@ export default function BillEditor({
                         Equally between participants
                       </option>
                     </select>
-                  </label>
+                  </label>}
                 </div>
                 <details className="manual-adjustment">
                   <summary>Manual adjustment or rounding</summary>
@@ -848,7 +870,7 @@ export default function BillEditor({
             <>
               <section className="card">
                 <div className="section-heading">
-                  <h2>Who was there?</h2>
+                  <h2>Who shared the bill?</h2>
                   <button className="text-button" disabled={offline} title={offline?"Connect to add friends":undefined} onClick={onAddFriend}>
                     <Plus size={16} /> Add a friend
                   </button>
@@ -858,8 +880,8 @@ export default function BillEditor({
                     <button
                       key={p.id}
                       className={`participant-chip ${bill.participants.includes(p.id) ? "selected" : ""}`}
-                      onClick={() => toggleParticipant(p.id)}
                       aria-pressed={bill.participants.includes(p.id)}
+                      onClick={() => toggleParticipant(p.id)}
                     >
                       <Avatar name={p.name} small index={i} />
                       {p.id === user.id ? `${p.name} (you)` : p.name}
@@ -1146,6 +1168,7 @@ export default function BillEditor({
           </button>
         )}
       </div>
+      </>}
     </>
   );
 }

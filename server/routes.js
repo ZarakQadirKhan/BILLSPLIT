@@ -1,6 +1,6 @@
 import express from 'express';
 import { createHash, randomBytes, randomUUID, randomInt } from 'node:crypto';
-import { calculate, validateBill, UNASSIGNED } from '../shared/calculations.js';
+import { calculate, billAudience, validateBill, UNASSIGNED } from '../shared/calculations.js';
 import { openDatabase } from './database.js';
 import { normalizeUsername, normalizeEmail } from '../shared/identity.js';
 import { createEmailService } from './email.js';
@@ -82,12 +82,12 @@ export async function createApi(dataDirectory, options = {}) {
       }
       for (const row of await db.many('bills', { participants: placeholder.id })) {
         const bill = row.data;
-        if (bill.participants.includes(existingId)) fail('You already participate in a bill under another profile. Ask the bill creator to correct the invitation.');
+        if (billAudience(bill).includes(existingId)) fail('You already participate in a bill under another profile. Ask the bill creator to correct the invitation.');
         bill.participants = bill.participants.map(p => p === placeholder.id ? existingId : p);
         if (bill.paidBy === placeholder.id) bill.paidBy = existingId;
         for (const p of bill.payments || []) if (p.personId === placeholder.id) p.personId = existingId;
         for (const item of bill.items) for (const a of item.allocations) if (a.personId === placeholder.id) a.personId = existingId;
-        await db.update('bills', { id: row.id }, { $set: { data: bill, participants: bill.participants }, $inc: { version: 1 } });
+        await db.update('bills', { id: row.id }, { $set: { data: bill, participants: billAudience(bill) }, $inc: { version: 1 } });
       }
       await db.updateMany('debts', { debtor_id: placeholder.id }, { $set: { debtor_id: existingId } });
       await db.updateMany('debts', { creditor_id: placeholder.id }, { $set: { creditor_id: existingId } });
@@ -315,13 +315,14 @@ export async function createApi(dataDirectory, options = {}) {
       if (existing && existing.status !== 'draft') fail('Published bills are locked. Create a corrected bill instead.', 409);
       if (existing && req.body.version !== existing.version) fail('This bill changed on another device. Reopen it to load the latest version.', 409);
       const known = await knownPeople(req.user.id), priorParticipants = existing?.participants || [];
-      await checkOuting(bill.outingId,req.user.id,bill.participants);
-      for (const p of bill.participants) if (!known.has(p) && !priorParticipants.includes(p)) fail('Choose people from your friends list.');
-      const people = await db.updateMany('users', { id: { $in: bill.participants } }, { $inc: { bill_revision: 1 } });
-      if (people.matchedCount !== bill.participants.length) fail('A participant changed their profile. Refresh your friends list.', 409);
+      const audience = billAudience(bill);
+      await checkOuting(bill.outingId,req.user.id,audience);
+      for (const p of audience) if (!known.has(p) && !priorParticipants.includes(p)) fail('Choose people from your friends list.');
+      const people = await db.updateMany('users', { id: { $in: audience } }, { $inc: { bill_revision: 1 } });
+      if (people.matchedCount !== audience.length) fail('A participant changed their profile. Refresh your friends list.', 409);
       const billId = existing?.id || randomUUID();
-      if (existing) await db.update('bills', { id: billId }, { $set: { data: bill, participants: bill.participants }, $inc: { version: 1 } });
-      else await db.insert('bills', { id: billId, creator_id: req.user.id, status: 'draft', data: bill, participants: bill.participants, version: 1, created_at: now() });
+      if (existing) await db.update('bills', { id: billId }, { $set: { data: bill, participants: billAudience(bill) }, $inc: { version: 1 } });
+      else await db.insert('bills', { id: billId, creator_id: req.user.id, status: 'draft', data: bill, participants: billAudience(bill), version: 1, created_at: now() });
       return billResult(await db.one('bills', { id: billId }));
     });
   }
@@ -334,21 +335,21 @@ export async function createApi(dataDirectory, options = {}) {
       if (row.status !== 'draft') fail('This bill has already been sent.', 409);
       if (version !== row.version) fail('This bill changed. Reopen it before sending.', 409);
       const bill = validateBill(row.data), result = calculate(bill);
-      await checkOuting(bill.outingId,userId,bill.participants);
+      await checkOuting(bill.outingId,userId,billAudience(bill));
       if (result.taxMissing) fail('Enter tax before sending. Enter 0 if there was no tax.');
       if (!result.complete) fail('Assign every item, make payer contributions match the total, and resolve calculation differences before sending.');
       for (const receiver of new Set(result.transfers.map(t => t.creditorId))) {
         const payer = await getUser(receiver);
         if (!payer?.claimed) fail('Everyone receiving repayments needs to join the app first. Payment details are optional.');
       }
-      await lockLedgerUsers(db,bill.participants);
+      await lockLedgerUsers(db,billAudience(bill));
       const publishedAt = (options.clock?.() ?? new Date()).toISOString();
       const published=await db.update('bills', { id: row.id, status:'draft', version:row.version }, { $set: { status: 'published', published_at: publishedAt }, $inc: { version: 1 } });
       if(published.matchedCount!==1)fail('Bill changed. Refresh and try again.',409);
       for (const transfer of result.transfers) await db.insert('debts', { id: randomUUID(), bill_id: row.id, debtor_id: transfer.debtorId, creditor_id: transfer.creditorId, amount: transfer.amount, status: 'assigned', reference: '', note: '', assigned_at: publishedAt, updated_at: publishedAt });
       const pairs=new Map(result.transfers.map(t=>[JSON.stringify([t.debtorId,t.creditorId].sort()),[t.debtorId,t.creditorId]]));
       for(const key of [...pairs.keys()].sort())await offsets.apply(...pairs.get(key),'bill_published');
-      for (const p of bill.participants) await event(p, row.id, `${bill.title}: review your share and repayments.`);
+      for (const p of billAudience(bill)) await event(p, row.id, `${bill.title}: review your share and repayments.`);
       for (const debt of await db.many('debts', { bill_id: row.id })) await mail.queueDebt('owed', debt, debt.debtor_id);
       return billResult(await db.one('bills', { id: row.id }));
     });
@@ -385,12 +386,12 @@ export async function createApi(dataDirectory, options = {}) {
         if(completed){if(completed.fingerprint!==digest)throw Object.assign(Error('Conflict'),{status:409,category:'payload_conflict'});return publicationResult(completed);}
         // Lock the creator even for disjoint participant lists: one request key
         // can only ever commit one publication, including concurrent first use.
-        await lockLedgerUsers(db,[req.user.id,...payload.bill.participants]);
+        await lockLedgerUsers(db,[req.user.id,...billAudience(payload.bill)]);
         const key=operationId(req.user.id,req.body.requestId),prior=await db.one('offline_publications',{id:key});
         if(prior){if(prior.fingerprint!==digest)throw Object.assign(Error('Conflict'),{status:409,category:'payload_conflict'});return publicationResult(prior);}
         const known=await knownPeople(req.user.id);
-        if(payload.bill.participants.some(id=>!known.has(id)))throw Object.assign(Error('Friend changed'),{status:422,category:'friend_changed'});
-        try{await checkOuting(payload.bill.outingId,req.user.id,payload.bill.participants);}catch{throw Object.assign(Error('Outing changed'),{status:422,category:'outing_changed'});}
+        if(billAudience(payload.bill).some(id=>!known.has(id)))throw Object.assign(Error('Friend changed'),{status:422,category:'friend_changed'});
+        try{await checkOuting(payload.bill.outingId,req.user.id,billAudience(payload.bill));}catch{throw Object.assign(Error('Outing changed'),{status:422,category:'outing_changed'});}
         if(payload.base){const base=await db.one('bills',{id:payload.base.id,creator_id:req.user.id});if(!base||base.status!=='draft'||base.version!==payload.base.version)throw Object.assign(Error('Draft changed'),{status:409,category:'draft_conflict'});}
         const receivers=calculate(payload.bill).transfers.map(t=>t.creditorId);
         const joined=await db.many('users',{id:{$in:[...new Set(receivers)]},claimed:true});

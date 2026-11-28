@@ -3,7 +3,7 @@ const pick=(source,keys)=>Object.fromEntries(keys.filter(k=>source&&source[k]!==
 // must never enter browser draft storage, even if supplied as extra properties.
 export function draftSnapshot(bill) {
   if(!bill||typeof bill!=='object'||Array.isArray(bill)||!Array.isArray(bill.items)||!Array.isArray(bill.participants))throw Error('Invalid draft');
-  const data=pick(bill,['id','version','creatorId','status','title','date','paidBy','participants','kind','fareCents','entryMode','deliveryCents','serviceCents','tipCents','adjustmentCents','adjustmentReason','chargeSplit','receiptTotalCents','outingId','_repeatTitle']);
+  const data=pick(bill,['id','version','calculationVersion','creatorId','status','title','date','paidBy','participants','kind','fareCents','entryMode','waitingForScan','deliveryCents','serviceCents','tipCents','adjustmentCents','adjustmentReason','chargeSplit','receiptTotalCents','outingId','_repeatTitle']);
   data.participants=bill.participants.filter(p=>typeof p==='string');
   data.items=(bill.items||[]).map(i=>({...pick(i,['id','name','quantity','unitPriceCents','lineTotalCents','eligible','uncertain','priceMissing']),allocations:(i.allocations||[]).map(a=>pick(a,['personId','quantity']))}));
   data.discount=pick(bill.discount||{},['type','rate','amountCents','eligibleCapCents','maxDiscountCents']);

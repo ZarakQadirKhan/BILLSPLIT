@@ -9,7 +9,7 @@ export const receiversReady = (result, people) => result.transfers.every(t => {
 });
 
 export function PayerPicker({ bill, result, people, change, onProfile }) {
-  const participants = people.filter(p => bill.participants.includes(p.id));
+  const participants = bill.calculationVersion === 2 ? people : people.filter(p => bill.participants.includes(p.id));
   const multiple = Array.isArray(bill.payments);
   const update = payments => change({ payments, paidBy: payments[0]?.personId || bill.paidBy });
   const available = participants.filter(p => !result.payments.some(payment => payment.personId === p.id));

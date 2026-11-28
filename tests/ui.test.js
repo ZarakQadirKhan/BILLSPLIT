@@ -141,6 +141,15 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     assert.ok(screen.getByText(/Pending approval from Sara/));
     cleanup();
 
+    const historical={...bill,status:'published',creatorId:'ali',chargeSplit:'equal',serviceCents:101,
+      discount:{...bill.discount,rate:50,maxDiscountCents:10000},
+      items:bill.items.map(i=>({...i,allocations:[{personId:'ali',quantity:1},{personId:'sara',quantity:1}]}))};
+    delete historical.calculationVersion;
+    render(React.createElement(BillDetails,{bill:historical,debts:[],person:pid=>pid==='ali'?user:sara,user}));
+    assert.ok(screen.getByText(/saving at most.*100.00/));
+    assert.ok(screen.getByText(/Extra fees are split equally/));
+    assert.match(screen.getAllByText(/Items.*discount.*tax.*fees/)[0].textContent,/50.00.*0.51/);
+    cleanup();
     // Exercise the full file -> Gemini -> editable fields flow without any real API.
     const savedFetch=globalThis.fetch, savedBitmap=globalThis.createImageBitmap;
     const savedContext=dom.window.HTMLCanvasElement.prototype.getContext, savedBlob=dom.window.HTMLCanvasElement.prototype.toBlob;
@@ -149,8 +158,19 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     dom.window.HTMLCanvasElement.prototype.toBlob=callback=>callback(new Blob(['synthetic'],{type:'image/jpeg'}));
     globalThis.fetch=async()=>({ok:true,json:async()=>({source:'gemini',receipt:{title:'Scanned dinner',items:[{id:'scan',name:'Dinner',quantity:2,unitPriceCents:1500000,lineTotalCents:3000000,eligible:true,uncertain:false,allocations:[]}],charges:{discountCents:null,discountRate:50,eligibleCapCents:2000000,maxDiscountCents:null,taxCents:10000,taxRate:15,taxBasis:null,deliveryCents:null,serviceCents:null,tipCents:null},receiptTotalCents:2010000,warnings:[]}})});
     try {
-      const scanning=newBill('ali'); scanning.title='My dinner'; scanning.date='2026-11-04'; scanning.adjustmentCents=5000; scanning.adjustmentReason='Old receipt adjustment';
+      const scanning=newBill('ali'); scanning.entryMode='choose'; scanning.title='My dinner'; scanning.date='2026-11-04'; scanning.adjustmentCents=5000; scanning.adjustmentReason='Old receipt adjustment';
       const {container}=render(React.createElement(BillEditor,{initial:scanning,people:[user,sara],user,onAddFriend(){},onProfile(){},onClose(){},onSaved(){},notify(){}}));
+      const scanChoice=()=>fireEvent.click(screen.getByRole('button',{name:'Scan a receipt'}));
+      scanChoice();
+      assert.equal(screen.queryByLabelText('Bill name'),null);
+      await act(async()=>fireEvent.change(container.querySelector('input[type=file]'),{target:{files:[new dom.window.File(['sample'],'test.txt',{type:'text/plain'})]}}));
+      assert.match(screen.getByRole('alert').textContent,/Choose a JPG/);
+      fireEvent.click(screen.getByRole('button',{name:'Change entry method'}));
+      scanChoice();
+      await act(async()=>fireEvent.change(container.querySelector('input[type=file]'),{target:{files:[new dom.window.File(['sample'],'test.jpg',{type:'image/jpeg'})]}}));
+      await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Close dialog'})));
+      assert.ok(screen.getByRole('button',{name:'Enter manually'}));
+      scanChoice();
       assert.equal(screen.getByLabelText('Keep photo on this device').checked,false);
       await act(async()=>fireEvent.change(container.querySelector('input[type=file]'),{target:{files:[new dom.window.File(['synthetic'],'receipt.jpg',{type:'image/jpeg'})]}}));
       assert.ok(screen.getByRole('heading',{name:'Scan this receipt?'}));
@@ -259,7 +279,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     const { default:HomeOverview } = await vite.ssrLoadModule('/src/HomeOverview.jsx');
     let selectedAction;
     const waiting={id:'pending',bill_id:'bill',debtor_id:'sara',creditor_id:'ali',amount:20000,status:'marked_paid'};
-    render(React.createElement(HomeOverview,{debts:[waiting],user,person:pid=>pid==='ali'?user:sara,bills:[{id:'bill',title:'Test ride'}],onOpen(){},onAction:(d,a)=>selectedAction=a,onCreate(){},onBills(){}}));
+    render(React.createElement(HomeOverview,{paymentsPage:true,debts:[waiting],user,person:pid=>pid==='ali'?user:sara,bills:[{id:'bill',title:'Test ride'}],onOpen(){},onAction:(d,a)=>selectedAction=a,onCreate(){},onBills(){}}));
     assert.ok(screen.getByRole('heading',{name:'Did these payments arrive?'}));
     fireEvent.click(screen.getByRole('button',{name:'Confirm received'}));
     assert.equal(selectedAction,'confirm');
@@ -280,8 +300,8 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     const report={id:'claim',debtor_id:'ali',creditor_id:'sara',amount:50000,status:'pending',allocations:[{debtId:'partial',billId:'meal1',amount:50000}]};
     const paymentBills=[{id:'meal1',title:'Dinner'},{id:'meal2',title:'Ride home'}];
     let grouped;
-    render(React.createElement(HomeOverview,{debts:[partiallyPaid,anotherDebt],repayments:[report],user,person:pid=>pid==='ali'?user:sara,bills:paymentBills,onOpen(){},onAction:(d)=>grouped=d,onCreate(){},onBills(){}}));
-    assert.match(screen.getByRole('button',{name:/You owe.*800.00/}).textContent,/excludes pending/);
+    render(React.createElement(HomeOverview,{paymentsPage:true,debts:[partiallyPaid,anotherDebt],repayments:[report],user,person:pid=>pid==='ali'?user:sara,bills:paymentBills,onOpen(){},onAction:(d)=>grouped=d,onCreate(){},onBills(){}}));
+    assert.ok(screen.getAllByText(/800.00/).length);
     assert.match(screen.getByRole('button',{name:/Awaiting confirmation — don’t pay again/}).textContent,/500.00/);
     assert.equal(screen.getAllByRole('button',{name:'I’ve paid'}).length,1,'friend gets one button across bills');
     fireEvent.click(screen.getByRole('button',{name:'I’ve paid'}));assert.equal(grouped.debts.length,2);cleanup();
@@ -293,7 +313,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     await act(async()=>fireEvent.click(screen.getByRole('button',{name:'I’ve paid — notify Sara'})));
     assert.equal(paymentBody.amountCents,10000);assert.deepEqual(paymentBody.debtIds,['partial']);assert.ok(paymentBody.requestId);cleanup();
 
-    render(React.createElement(HomeOverview,{debts:[partiallyPaid,anotherDebt],repayments:[report],user:sara,person:pid=>pid==='ali'?user:sara,bills:paymentBills,onOpen(){},onAction:(d,a)=>{grouped=d;selectedAction=a;},onCreate(){},onBills(){}}));
+    render(React.createElement(HomeOverview,{paymentsPage:true,debts:[partiallyPaid,anotherDebt],repayments:[report],user:sara,person:pid=>pid==='ali'?user:sara,bills:paymentBills,onOpen(){},onAction:(d,a)=>{grouped=d;selectedAction=a;},onCreate(){},onBills(){}}));
     fireEvent.click(screen.getByRole('button',{name:'Owed to you',exact:true}));
     fireEvent.click(screen.getByRole('button',{name:'Mark as paid',exact:true}));
     assert.equal(selectedAction,'received');assert.equal(grouped.amount,80000,'pending amount is excluded');cleanup();
@@ -392,7 +412,8 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     };
     try {
       render(React.createElement(App));await act(async()=>{});
-      fireEvent.click(screen.getByRole('button',{name:/Outings & trips/}));
+      fireEvent.click(screen.getByRole('button',{name:'Open menu'}));
+      fireEvent.click(screen.getByRole('button',{name:'Outings & trips'}));
       fireEvent.click(screen.getByRole('button',{name:'Plan an outing'}));
       fireEvent.change(screen.getByLabelText('Outing name'),{target:{value:'Saturday night'}});
       fireEvent.click(screen.getByRole('button',{name:'Sara',exact:true}));
@@ -402,6 +423,16 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       fireEvent.change(screen.getByLabelText('Existing bill'),{target:{value:'old-ride'}});
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Add to outing',exact:true})));
       assert.ok(screen.getByText('1 published bills · Drafts excluded'));
+      fireEvent.click(screen.getByRole('button',{name:'Add expense'}));
+      fireEvent.click(screen.getByRole('button',{name:/Food & receipts/}));
+      fireEvent.click(screen.getByRole('button',{name:'Enter manually'}));
+      assert.equal(screen.queryByLabelText('Outing or trip (optional)'),null);
+      fireEvent.change(screen.getByLabelText('Bill name'),{target:{value:'Outing dinner'}});
+      await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Back to your space'})));
+      const {readDrafts}=await vite.ssrLoadModule('/src/drafts.js');
+      const outingDraft=readDrafts('ali').find(row=>row.bill.title==='Outing dinner');
+      assert.equal(outingDraft.bill.outingId,'outing-one');
+      assert.deepEqual(outingDraft.bill.participants,['ali','sara']);
       fireEvent.click(screen.getByRole('button',{name:'Add expense'}));
       fireEvent.click(screen.getByRole('button',{name:/inDrive ride.*Choose the passengers/}));
       assert.equal(screen.getByLabelText('Outing or trip (optional)').value,'outing-one');
@@ -425,6 +456,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     const previewState={user,people:[user,sara],bills:[{...newBill('sara'),id:'party-bill',creatorId:'sara',status:'published',title:'Dinner',participants:['ali','sara']}],debts:[liveDebt],repayments:[],events:[]};
     localStorage.setItem('tab-together-session','synthetic-celebration');
     globalThis.fetch=async(url,options={})=>{
+      if(String(url).includes('/api/offsets?'))return {ok:true,json:async()=>({items:[],nextCursor:null})};
       if(String(url).endsWith('/repayments')){
         reports++;if(reports===1)return {ok:false,status:409,json:async()=>({error:'Test payment failed'})};
         const body=JSON.parse(options.body);assert.equal(body.amountCents,50000);
@@ -437,6 +469,17 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     };
     try {
       render(React.createElement(App));await act(async()=>{});
+      fireEvent.click(screen.getByRole('button',{name:/^Owed to you/}));
+      assert.equal(screen.getByRole('button',{name:'Owed to you'}).getAttribute('aria-pressed'),'true');
+      for(const name of ['Pending','Settled']){
+        fireEvent.click(screen.getByRole('button',{name}));
+        assert.equal(screen.getByRole('button',{name}).getAttribute('aria-pressed'),'true');
+      }
+      fireEvent.click(screen.getByRole('button',{name:'Open menu'}));
+      fireEvent.click(screen.getByRole('button',{name:'Home'}));
+      assert.equal(screen.queryByRole('dialog'),null);
+      fireEvent.click(screen.getByRole('button',{name:/^You owe/}));
+      assert.equal(screen.getByRole('button',{name:'You owe',exact:true}).getAttribute('aria-pressed'),'true');
       fireEvent.click(screen.getByRole('button',{name:'I’ve paid',exact:true}));
       fireEvent.change(screen.getByLabelText('Amount you paid'),{target:{value:'500'}});
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'I’ve paid — notify Sara'})));
@@ -463,7 +506,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       fireEvent.change(screen.getByLabelText('Username'),{target:{value:'Ali_123'}});
       fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'ali@example.test'}});
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Create my profile'})));
-      assert.ok(screen.getByRole('heading',{name:'Hey, Ali.'}));
+      assert.ok(screen.getByRole('button',{name:/Split a bill/}));
       assert.ok(screen.getByRole('heading',{name:'Keep your recovery code safe'}));
       assert.equal(localStorage.getItem('tab-together-session'),'synthetic-test-session');
       cleanup();

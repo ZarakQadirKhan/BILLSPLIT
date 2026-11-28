@@ -1,6 +1,6 @@
 import React,{useState} from 'react';
 import {ArrowLeft,ChevronRight,MapPin,Plus,Receipt,CheckCheck,Pencil} from 'lucide-react';
-import {money,calculate} from '../shared/calculations.js';
+import {money,billAudience,calculate} from '../shared/calculations.js';
 import {pendingAmount,payableAmount} from '../shared/payments.js';
 import {summarizeOuting} from '../shared/outings.js';
 import {Modal,Avatar,shortDate} from './ui.jsx';
@@ -25,13 +25,13 @@ export function CreateOuting({people,user,onClose,onSubmit}) {
 export function MoveBillOuting({bill,outings,onClose,onSubmit}) {
   const [outingId,setOutingId]=useState(bill.outingId||null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   return <Modal title="Organize this bill" onClose={()=>!busy&&onClose()}><form onSubmit={async e=>{e.preventDefault();if(busy)return;setBusy(true);setError('');try{await onSubmit(outingId);}catch(e){setError(e.message);}finally{setBusy(false);}}}>
-    <OutingPicker value={outingId} outings={outings} participants={bill.participants} onChange={setOutingId}/><p className="muted">Moving a bill keeps its amounts, shares and payment history.</p>
+    <OutingPicker value={outingId} outings={outings} participants={billAudience(bill)} onChange={setOutingId}/><p className="muted">Moving a bill keeps its amounts, shares and payment history.</p>
     {error&&<p className="notice error" role="alert">{error}</p>}<button className="button primary full" disabled={busy}>{busy?'Saving…':'Save outing'}</button>
   </form></Modal>;
 }
 
 export function AddExistingBill({outing,bills,user,onClose,onSubmit}) {
-  const choices=bills.filter(b=>b.creatorId===user.id&&b.outingId!==outing.id&&b.participants.every(id=>outing.members.includes(id)));
+  const choices=bills.filter(b=>b.creatorId===user.id&&b.outingId!==outing.id&&billAudience(b).every(id=>outing.members.includes(id)));
   const [billId,setBillId]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   return <Modal title={`Add a bill to ${outing.title}`} onClose={()=>!busy&&onClose()}><form onSubmit={async e=>{e.preventDefault();if(busy)return;const bill=choices.find(b=>b.id===billId);if(!bill)return;setBusy(true);try{await onSubmit(bill);}catch(e){setError(e.message);}finally{setBusy(false);}}}>
     <p className="muted">Choose a bill you created. Everyone on the bill must be in this outing. Published bills will be visible to the whole outing.</p>

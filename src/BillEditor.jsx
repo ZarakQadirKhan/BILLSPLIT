@@ -39,7 +39,7 @@ export default function BillEditor({
   onSaved,
   notify,
   outings = [],
-  onPersist, flushRef, offline=false,
+  onPersist, flushRef, offline=false, onScanConsent, scanConsentOpen,
 }) {
   const [bill, setBill] = useState(() => structuredClone(initial)),
     [step, setStep] = useState("review"),
@@ -89,10 +89,18 @@ export default function BillEditor({
     catch (e) { setError(e.message); }
   };
   const finishConsent = (choice) => {
+    onScanConsent?.(false);
     setAwaitingConsent(false);
     consentResolver.current?.(choice);
     consentResolver.current = null;
   };
+  useEffect(() => {
+    if (awaitingConsent && scanConsentOpen===false) {
+      consentResolver.current?.(null);
+      consentResolver.current=null;
+      setAwaitingConsent(false);
+    }
+  },[awaitingConsent,scanConsentOpen]);
   useEffect(() => () => consentResolver.current?.(null), []);
   const changeItem = (itemId, patch) =>
     setBill((current) => {
@@ -173,6 +181,7 @@ export default function BillEditor({
         scanMode === "ai"
           ? await new Promise((resolve) => {
               consentResolver.current = resolve;
+              onScanConsent?.(true);
               setAwaitingConsent(true);
             })
           : false;

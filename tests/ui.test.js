@@ -13,7 +13,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
   dom.window.HTMLDialogElement.prototype.showModal = function(){ this.open = true; };
   dom.window.scrollTo=()=>{};
   const vite = await createServer({ server:{middlewareMode:true,hmr:false}, appType:'custom' });
-  const { render, screen, fireEvent, cleanup, act, within } = await import('@testing-library/react');
+  const { render, screen, fireEvent, cleanup, act, within, waitFor } = await import('@testing-library/react');
   try {
     const { default:BillEditor } = await vite.ssrLoadModule('/src/BillEditor.jsx');
     const user = { id:'ali',name:'Ali',claimed:true,paymentDetails:'' }, sara = { id:'sara',name:'Sara',claimed:true,paymentDetails:'' };
@@ -422,8 +422,9 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       fireEvent.click(screen.getByRole('button',{name:'Add existing bill'}));
       fireEvent.change(screen.getByLabelText('Existing bill'),{target:{value:'old-ride'}});
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Add to outing',exact:true})));
+      await waitFor(()=>assert.equal(screen.queryAllByRole('dialog').length,0));
       assert.ok(screen.getByText('1 published bills · Drafts excluded'));
-      fireEvent.click(screen.getByRole('button',{name:'Add expense'}));
+      fireEvent.click(await screen.findByRole('button',{name:'Add expense'}));
       fireEvent.click(screen.getByRole('button',{name:/Food & receipts/}));
       fireEvent.click(screen.getByRole('button',{name:'Enter manually'}));
       assert.equal(screen.queryByLabelText('Outing or trip (optional)'),null);
@@ -433,13 +434,13 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       const outingDraft=readDrafts('ali').find(row=>row.bill.title==='Outing dinner');
       assert.equal(outingDraft.bill.outingId,'outing-one');
       assert.deepEqual(outingDraft.bill.participants,['ali','sara']);
-      fireEvent.click(screen.getByRole('button',{name:'Add expense'}));
+      fireEvent.click(await screen.findByRole('button',{name:'Add expense'}));
       fireEvent.click(screen.getByRole('button',{name:/inDrive ride.*Choose the passengers/}));
       assert.equal(screen.getByLabelText('Outing or trip (optional)').value,'outing-one');
       assert.equal(screen.getByLabelText('Total ride fare').value,'0');
       assert.ok(screen.getByText('Split equally · 2 people'));
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Back to your space'})));
-      fireEvent.click(screen.getByRole('button',{name:/Old ride.*1 Jan/}));
+      fireEvent.click(await screen.findByRole('button',{name:/Old ride.*1 Jan/}));
       fireEvent.click(screen.getByRole('button',{name:'Do this again'}));
       assert.ok(screen.getByText(/New draft based on “Old ride”/));
       assert.equal(screen.getByLabelText('Outing or trip (optional)').value,'');
@@ -447,13 +448,15 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       fireEvent.change(screen.getByLabelText('Total ride fare'),{target:{value:'900'}});
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save as draft'})));
       assert.equal(repeated,1);assert.equal(outingState.debts.length,1);assert.equal(oldRide.fareCents,120000);
-      assert.ok(screen.getByText('This draft is only visible to you. Shares have not been sent.'));
+      assert.ok(await screen.findByText('This draft is only visible to you. Shares have not been sent.'));
     }finally{cleanup();globalThis.fetch=outingFetch;localStorage.clear();}
     // Celebrate only a successfully reported payment; never confirm it implicitly.
     const originalFetch=globalThis.fetch;
     const liveDebt={id:'party',bill_id:'party-bill',debtor_id:'ali',creditor_id:'sara',amount:120000,status:'assigned'};
     let reports=0;
     const previewState={user,people:[user,sara],bills:[{...newBill('sara'),id:'party-bill',creatorId:'sara',status:'published',title:'Dinner',participants:['ali','sara']}],debts:[liveDebt],repayments:[],events:[]};
+    // Independent app session for the payment scenario.
+    history.replaceState(null,'','/');
     localStorage.setItem('tab-together-session','synthetic-celebration');
     globalThis.fetch=async(url,options={})=>{
       if(String(url).includes('/api/offsets?'))return {ok:true,json:async()=>({items:[],nextCursor:null})};
@@ -490,13 +493,15 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       assert.equal(liveDebt.status,'marked_paid');assert.equal(reports,2);
       assert.ok(screen.getByRole('button',{name:'Mute sound'}));
       assert.ok(screen.getByRole('button',{name:'Play celebration sound'}),'manual playback is available when automatic audio is unavailable');
-      fireEvent.click(screen.getByRole('button',{name:'Close celebration'}));assert.equal(screen.queryByRole('region',{name:'Payment celebration'}),null);
+      fireEvent.click(screen.getByRole('button',{name:'Close celebration'}));
+      await waitFor(()=>assert.equal(screen.queryAllByRole('region',{name:'Payment celebration'}).length,0));
     }finally{cleanup();globalThis.fetch=originalFetch;localStorage.clear();}
     let paid;
     render(React.createElement(BalanceList,{debts:[{id:'outgoing',bill_id:'bill',debtor_id:'ali',creditor_id:'sara',amount:10000,status:'assigned'},{id:'incoming',bill_id:'bill',debtor_id:'sara',creditor_id:'ali',amount:20000,status:'assigned'}],user,person:pid=>pid==='ali'?user:sara,filter:'all',bills:[{id:'bill',title:'Test ride'}],onOpen(){},onPaid:debt=>{paid=debt.id;}}));
     assert.equal(screen.getAllByRole('button',{name:'I’ve paid'}).length,1);
     fireEvent.click(screen.getByRole('button',{name:'I’ve paid'})); assert.equal(paid,'outgoing');
     cleanup();
+    history.replaceState(null,"","/");
     const nativeFetch=globalThis.fetch;
     globalThis.fetch=async url=>({ok:true,json:async()=>String(url).endsWith('/register') ? {token:'synthetic-test-session',recoveryCode:'synthetic-recovery',user} : {user,people:[user],bills:[],debts:[],events:[]}});
     try {

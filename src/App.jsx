@@ -56,24 +56,26 @@ import FindFriends, {FriendRequests} from './FriendRequests.jsx';
 import Scoreboard from './Scoreboard.jsx';
 import OffsetHistory from './SmartOffset.jsx';
 
+import {useAppNavigation} from "./useAppNavigation.js";
+
 export default function App() {
-  const [outingId,setOutingId]=useState(null),[billSection,setBillSection]=useState('bills');
-  const [paymentTab,setPaymentTab]=useState('owe');
   const flushEditor=useRef(null);
-  const [celebration,setCelebration]=useState(null);
   const [celebrationAudio]=useState(()=>createCelebrationAudio());
-  const closeCelebration=useCallback(()=>setCelebration(null),[]);
   useEffect(()=>()=>celebrationAudio.dispose(),[celebrationAudio]);
   const [state, setState] = useState(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
-  const [view, setView] = useState("overview"),
-    [editor, setEditor] = useState(null),
-    [detailId, setDetailId] = useState(null),
-    [modal, setModalRaw] = useState(null),
-    [toast, setToast] = useState("");
+  const [toast,setToast]=useState('');
+  const nav=useAppNavigation(state?.user?.id,state?.bills || [],flushEditor,setError);
+  const {route,editor,modal}=nav;
+  const view=({outings:'bills',outing:'bills',bill:'bills',editor:'overview'})[route.screen] || route.screen;
+  const billSection=['outings','outing'].includes(route.screen)?'outings':'bills';
+  const detailId=route.screen==='bill'?route.id:null, outingId=route.screen==='outing'?route.id:null;
+  const paymentTab=route.tab || 'owe';
+  const openBill=id=>nav.open({screen:'bill',id});
+  const openOuting=id=>nav.open({screen:'outing',id});
   const [connection,setConnection]=useState({offline:false,lastSync:null});
-  const setModal=value=>{if(connection.offline&&['profile','addFriend','payment','createOuting','renameOuting','moveOuting','existingOuting','invite'].includes(value?.type)){setToast('Connect to update payments, friends or your profile.');return;}setModalRaw(value);};
+  const setModal=value=>{if(connection.offline&&['profile','addFriend','payment','createOuting','renameOuting','moveOuting','existingOuting','invite'].includes(value?.type)){setToast('Connect to update payments, friends or your profile.');return;}nav.openModal(value);};
   useEffect(()=>{registerWorker();},[]);
   useEffect(()=>{window.scrollTo(0,0);},[view,detailId,outingId,!!editor]);
   const [inviteToken] = useState(() =>
@@ -89,7 +91,7 @@ export default function App() {
       const loaded=await loadState({request,token:session,currentToken:token});
       if(token()!==session)return;
       setOffline(loaded.offline);setConnection(loaded);setState(loaded.state);setError('');
-      if(loaded.authRequired){setEditor(null);setModalRaw(null);setError('Recover your profile to continue. Unsent bills stay on this device.');return;}
+      if(loaded.authRequired){setError('Recover your profile to continue. Unsent bills stay on this device.');return;}
       if(!loaded.offline&&sync){
         await synchronize();
         if(token()!==session)return;
@@ -112,8 +114,8 @@ export default function App() {
     };
     document.addEventListener("visibilitychange", visible);
     const online=()=>refresh(),lost=()=>setConnection(c=>({...c,offline:true}));
-    const invalid=()=>{setState(null);setEditor(null);setModalRaw(null);setError('Recover your profile to continue. Unsent bills have been preserved.');};
-    const changed=e=>{if(e.key==='tab-together-session'){setState(null);setEditor(null);setModalRaw(null);refresh();}};
+    const invalid=()=>{setState(null);setError('Recover your profile to continue. Unsent bills have been preserved.');};
+    const changed=e=>{if(e.key==='tab-together-session'){setState(null);refresh();}};
     window.addEventListener('online',online);window.addEventListener('paisay-network-lost',lost);window.addEventListener('paisay-auth-invalid',invalid);window.addEventListener('storage',changed);
     const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('paisay-offline-v1'):null;
     if(channel)channel.onmessage=()=>refresh({sync:false});
@@ -150,34 +152,6 @@ export default function App() {
     window.addEventListener('tab-drafts-changed',update);window.addEventListener('paisay-offline-changed',update);window.addEventListener('storage',update);
     return()=>{active=false;window.removeEventListener('paisay-offline-changed',update);window.removeEventListener('tab-drafts-changed',update);window.removeEventListener('storage',update);};
   },[user?.id]);
-  const saveBeforeLeaving = useCallback(async () => {
-    try {
-      await flushEditor.current?.();
-      return true;
-    } catch {
-      setModalRaw(null);
-      setError('Could not save this draft. Free device storage and try again.');
-      return false;
-    }
-  }, []);
-  useEffect(() => {
-    if (!user) return;
-    const openLink = async () => {
-      const params = new URLSearchParams(location.hash.slice(1));
-      if (params.get("bill")) {
-        if (!await saveBeforeLeaving()) return;
-        setEditor(null);
-        setDetailId(params.get("bill"));
-      }
-      if(params.get("offset"))setModal({type:"offsets",offsetId:params.get("offset")});
-      if (params.get("profile")) setModal({ type: "profile" });
-      if (params.get("bill") || params.get("profile") || params.get("offset"))
-        history.replaceState(null, "", location.pathname);
-    };
-    openLink();
-    window.addEventListener("hashchange", openLink);
-    return () => window.removeEventListener("hashchange", openLink);
-  }, [user?.id, saveBeforeLeaving]);
   const person = (personId) =>
     people.find((p) => p.id === personId) || { name: "Friend", id: personId };
   const outstanding = debts.filter((d) => d.status !== "confirmed");
@@ -194,20 +168,11 @@ export default function App() {
     const group=outings.find(o=>o.id===modal?.outingId);
     const fresh=kind === "ride" ? {...newRideBill(user.id),title:""} : { ...newBill(user.id), entryMode: kind === "manual" ? "manual" : "choose" };
     const eligible = people.filter(p => p.claimed && (!group || group.members.includes(p.id)));
-    setEditor({...fresh, participants:eligible.map(p=>p.id), outingId:group?.id || null});
-    setDetailId(null);
-    setModal(null);
+    nav.openEditor({...fresh, participants:eligible.map(p=>p.id), outingId:group?.id || null});
   };
   const Editor = editor?.kind === "ride" ? RideEditor : BillEditor;
-  const navigate = async (target) => {
-    if (flushEditor.current && !await saveBeforeLeaving()) return;
-    setModal(null);
-    setBillSection(target==='outings'?'outings':'bills');
-    if(target==='outings')target='bills';
-    setEditor(null);
-    setDetailId(null);
-    setView(target);
-    setOutingId(null);
+  const navigate = (target,tab) => {
+    nav.open(target==='payments' ? {screen:target,tab:tab || (route.screen==='payments' ? paymentTab : 'owe')} : {screen:target});
     setFilter("recent");
     setSearch("");
   };
@@ -261,7 +226,7 @@ export default function App() {
     if (data.recoveryCode)
       setModal({ type: "recovery", code: data.recoveryCode });
     if (!recovery) {
-      history.replaceState(null, "", location.pathname);
+      history.replaceState(history.state, "", location.pathname + location.search);
       setInvite(null);
     }
   };
@@ -291,8 +256,8 @@ export default function App() {
       method: "POST",
       body: ['paid','received'].includes(type)?{debtIds:fields.debtIds||[debt.id],amountCents:fields.amountCents??payableAmount(debt),requestId:fields.requestId||id(),reference:fields.reference}:{ action: type, ...fields },
     });}catch(error){if(type==='paid')celebrationAudio.stop();throw error;}
-    setModal(null);
-    if(type==='paid')setCelebration({id:result.id,amount:result.amount,recipient:person(debt.creditor_id).name});
+    if(type==='paid')setModal({type:'celebration',payment:{id:result.id,amount:result.amount,recipient:person(debt.creditor_id).name}});
+    else setModal(null);
     await refresh();
     if(type!=='paid')notify(
       ["confirm","received"].includes(type)
@@ -303,8 +268,8 @@ export default function App() {
   const detail = bills.find((b) => b.id === detailId);
   return (
     <div className="app-shell">
-      {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={billId=>{setModal(null);setDetailId(billId);}}/></Modal>}
-      {celebration&&<PaymentCelebration key={celebration.id} payment={celebration} audio={celebrationAudio} onClose={closeCelebration}/>}
+      {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
+      {modal?.type==='celebration'&&<PaymentCelebration key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
       {modal?.type==='navigation' && <Modal title="Menu" onClose={()=>setModal(null)}>
         <nav className="app-menu" aria-label="Destinations">
           {[[ 'overview','Home',LayoutDashboard ],['bills','Your bills',Receipt],['payments','Your payments',Wallet],['friends','Friends',Users],['outings','Outings & trips',MapPin],['activity','Activity',Bell]].map(([key,label,Icon])=>(
@@ -314,7 +279,7 @@ export default function App() {
       </Modal>}
       <div className="main-shell">
         <header className="topbar">
-          <button className="icon-button" aria-label="Open menu" aria-haspopup="dialog" aria-expanded={modal?.type==='navigation'} onClick={()=>setModal({type:'navigation'})}><Menu/></button>
+          <button className="icon-button" disabled={!user} aria-label="Open menu" aria-haspopup="dialog" aria-expanded={modal?.type==='navigation'} onClick={()=>setModal({type:'navigation'})}><Menu/></button>
           <span className="breadcrumb">
             Your space <ChevronRight size={14} />{" "}
             {editor
@@ -353,7 +318,7 @@ export default function App() {
         </header>
         <main>
           {!user&&!loading&&<p className="notice">Connect and sign in once on this device before using Paisay Dou offline.</p>}
-          {user&&<OfflinePanel user={user} people={people} connection={connection} onSync={()=>refresh()} onOpen={async id=>{if (!await saveBeforeLeaving()) return;setEditor(null);setDetailId(id);refresh({sync:false});}} onClear={all=>{if(all)setLocalDrafts([]);setConnection(c=>({...c,lastSync:null}));if(all){setEditor(null);setState(null);setError('Offline data cleared. Connect to load this profile again.');}}} onEdit={async (row,copy=false)=>{if (!await saveBeforeLeaving()) return;const b={...row.payload.bill,...row.payload.base?{id:row.payload.base.id,version:row.payload.base.version}:{}};if(copy){delete b.id;delete b.version;}setEditor({...b,entryMode:'manual',...copy?{}:{_queueId:row.operationId},_localDraftId:id()});setDetailId(null);}}/>}
+          {user&&<OfflinePanel user={user} people={people} connection={connection} onSync={()=>refresh()} onOpen={openBill} onClear={all=>{if(all)setLocalDrafts([]);setConnection(c=>({...c,lastSync:null}));if(all){setState(null);setError('Offline data cleared. Connect to load this profile again.');}}} onEdit={(row,copy=false)=>{const b={...row.payload.bill,...row.payload.base?{id:row.payload.base.id,version:row.payload.base.version}:{}};if(copy){delete b.id;delete b.version;}nav.openEditor({...b,entryMode:'manual',...copy?{}:{_queueId:row.operationId},_localDraftId:id()});}}/>}
           {error && (
             <div className="notice error" role="alert">
               <AlertCircle size={18} />
@@ -394,7 +359,7 @@ export default function App() {
               </button>
             </div>
           )}
-          {user&&!editor&&!detail&&!outing&&localDrafts.length>0&&<section className="resume-drafts"><strong>Saved drafts</strong>{localDrafts.map(d=><div className="draft-row" key={d.id}><button className="button" onClick={()=>{const remote=bills.find(b=>b.id===d.bill.id);if(remote?.status==='published'){deleteDeviceDraft(user.id,d.id);setDetailId(remote.id);return;}setEditor(d.bill);setDetailId(null);}}>Continue {d.bill.title||'untitled bill'}</button><button className="text-button" onClick={()=>{run(async()=>{await deleteDeviceDraft(user.id,d.id);notify('Device draft discarded.');});}}>Discard</button></div>)}</section>}
+          {user&&!editor&&!detail&&!outing&&localDrafts.length>0&&<section className="resume-drafts"><strong>Saved drafts</strong>{localDrafts.map(d=><div className="draft-row" key={d.id}><button className="button" onClick={()=>{const remote=bills.find(b=>b.id===d.bill.id);if(remote?.status==='published'){deleteDeviceDraft(user.id,d.id);openBill(remote.id);return;}nav.openEditor(d.bill);}}>Continue {d.bill.title||'untitled bill'}</button><button className="text-button" onClick={()=>{run(async()=>{await deleteDeviceDraft(user.id,d.id);notify('Device draft discarded.');});}}>Discard</button></div>)}</section>}
           {loading ? (
             <div className="loading">
               <Loader2 className="spin" /> Opening your tab…
@@ -422,6 +387,8 @@ export default function App() {
                 if(connection.offline)return {_local:true};
                 return request(bill.id?`/bills/${bill.id}`:'/bills',{method:bill.id?'PUT':'POST',body:{bill,version:bill.version}});
               }}
+              scanConsentOpen={modal?.type==='scanConsent'}
+              onScanConsent={open=>open ? nav.openModal({type:'scanConsent'}) : nav.closeOverlay()}
               flushRef={flushEditor}
               initial={editor}
               outings={outings}
@@ -429,16 +396,16 @@ export default function App() {
               user={user}
               onAddFriend={() => setModal({ type: "addFriend" })}
               onProfile={() => setModal({ type: "profile" })}
-              onClose={() => {
-                setEditor(null);
-                refresh();
-              }}
+              onClose={() => nav.back()}
               onSaved={async (bill) => {
-                setEditor(null);
-                if(bill._queued){setDetailId(null);notify('Bill queued. Saved safely on this device. Your friends will receive it when Paisay Dou reconnects.');if(!connection.offline)await refresh();return;}
-                if(bill._local){setDetailId(null);notify('Draft saved on this device.');return;}
+                if(bill._queued || bill._local){
+                  nav.back();
+                  notify(bill._queued?'Bill queued. Saved safely on this device. Your friends will receive it when Paisay Dou reconnects.':'Draft saved on this device.');
+                  if(bill._queued && !connection.offline)await refresh();
+                  return;
+                }
                 await refresh();
-                setDetailId(bill.id);
+                nav.open({screen:'bill',id:bill.id},{replace:true,skipSave:true});
                 notify(
                   bill.status === "draft"
                     ? "Draft saved"
@@ -454,17 +421,14 @@ export default function App() {
               repayments={state.repayments || []}
               bill={detail}
               outing={outings.find(o=>o.id===detail.outingId)}
-              onOpenOuting={()=>{setOutingId(detail.outingId);setDetailId(null);setView('bills');}}
+              onOpenOuting={()=>openOuting(detail.outingId)}
               onMoveOuting={()=>setModal({type:'moveOuting',bill:detail})}
-              onRepeat={()=>{setEditor(repeatBill(detail));setDetailId(null);setOutingId(null);notify('New draft ready. Review the amount and payer before sending.');}}
+              onRepeat={()=>{nav.openEditor(repeatBill(detail));notify('New draft ready. Review the amount and payer before sending.');}}
               debts={debts.filter((d) => d.bill_id === detail.id)}
               person={person}
               user={user}
-              onBack={() => setDetailId(null)}
-              onEdit={() => {
-                setEditor(detail);
-                setDetailId(null);
-              }}
+              onBack={() => nav.back({screen:"bills"})}
+              onEdit={() => nav.openEditor(detail)}
               onAction={(debt, type) =>
                 type === "accept"
                   ? run(() => action(debt, type))
@@ -473,7 +437,7 @@ export default function App() {
               onCopy={copy}
             />
           ) : outing ? (
-            <OutingDetails offline={connection.offline} onOffsets={filters=>setModal({type:'offsets',...filters})} key={outing.id} outing={outing} bills={bills} debts={debts} user={user} person={person} onBack={()=>{setOutingId(null);setView('bills');setBillSection('outings');}} onOpen={setDetailId} onCreate={startBill} onRename={()=>setModal({type:'renameOuting',outing})} onAddExisting={()=>setModal({type:'existingOuting',outing})} onPaid={debt=>setModal({type:'payment',debt,action:'paid'})} onReceived={debt=>setModal({type:'payment',debt,action:'received'})}/>
+            <OutingDetails offline={connection.offline} onOffsets={filters=>setModal({type:'offsets',...filters})} key={outing.id} outing={outing} bills={bills} debts={debts} user={user} person={person} onBack={()=>nav.back({screen:'outings'})} onOpen={openBill} onCreate={startBill} onRename={()=>setModal({type:'renameOuting',outing})} onAddExisting={()=>setModal({type:'existingOuting',outing})} onPaid={debt=>setModal({type:'payment',debt,action:'paid'})} onReceived={debt=>setModal({type:'payment',debt,action:'received'})}/>
           ) : (
             <>
               {invite && (
@@ -490,7 +454,7 @@ export default function App() {
                           method: "POST",
                         });
                         setInvite(null);
-                        history.replaceState(null, "", location.pathname);
+                        history.replaceState(history.state, "", location.pathname + location.search);
                         await refresh();
                         notify("Invitation accepted");
                       })
@@ -504,8 +468,8 @@ export default function App() {
                 {view==='friends' && <button className="button" onClick={()=>setModal({type:'addFriend'})}>Add a friend</button>}
                 {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
               </div>}
-              {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={setOutingId} onCreate={()=>setModal({type:'createOuting'})}/>}
-              {["overview","payments"].includes(view) && <HomeOverview key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>{setPaymentTab(tab);navigate("payments");}} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={setDetailId} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
+              {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
+              {["overview","payments"].includes(view) && <HomeOverview key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
               {view === "bills" && billSection==='bills' && (
                 <section className="card">
                   <div className="list-toolbar">
@@ -556,7 +520,7 @@ export default function App() {
                     })}
                     debts={debts}
                     person={person}
-                    onOpen={setDetailId}
+                    onOpen={openBill}
                     onCreate={startBill}
                   />
                 </section>
@@ -652,7 +616,7 @@ export default function App() {
                       <button
                         key={e.id}
                         className={`activity-row ${!e.is_read ? "unread" : ""}`}
-                        onClick={() => e.offset_id ? setModal({type:"offsets",offsetId:e.offset_id}) : e.friend_request_id ? navigate("friends") : e.bill_id && setDetailId(e.bill_id)}
+                        onClick={() => e.offset_id ? setModal({type:"offsets",offsetId:e.offset_id}) : e.friend_request_id ? navigate("friends") : e.bill_id && openBill(e.bill_id)}
                       >
                         <span className="activity-icon">
                           <Bell size={18} />
@@ -722,7 +686,7 @@ export default function App() {
           </div>
         </Modal>
       )}
-      {modal?.type==='createOuting'&&<CreateOuting people={people} user={user} onClose={()=>setModal(null)} onSubmit={async data=>{const created=await request('/outings',{method:'POST',body:data});await refresh();setOutingId(created.id);setDetailId(null);setView('bills');setBillSection('outings');setModal(null);notify('Outing created. Add your first expense.');}}/>}
+      {modal?.type==='createOuting'&&<CreateOuting people={people} user={user} onClose={()=>setModal(null)} onSubmit={async data=>{const created=await request('/outings',{method:'POST',body:data});await refresh();openOuting(created.id);notify('Outing created. Add your first expense.');}}/>}
       {modal?.type==='renameOuting'&&<NameModal title="Rename outing" label="Outing name" initialName={modal.outing.title} maxLength={120} button="Save name" onClose={()=>setModal(null)} onSubmit={async title=>{await request(`/outings/${modal.outing.id}`,{method:'PATCH',body:{title,version:modal.outing.version}});await refresh();setModal(null);notify('Outing renamed');}}/>}
       {modal?.type==='moveOuting'&&<MoveBillOuting bill={modal.bill} outings={outings} onClose={()=>setModal(null)} onSubmit={async target=>{await request(`/bills/${modal.bill.id}/outing`,{method:'PATCH',body:{outingId:target,version:modal.bill.version}});await refresh();setModal(null);notify('Bill organization updated. Repayments are unchanged.');}}/>}
       {modal?.type==='existingOuting'&&<AddExistingBill outing={modal.outing} bills={bills} user={user} onClose={()=>setModal(null)} onSubmit={async bill=>{await request(`/bills/${bill.id}/outing`,{method:'PATCH',body:{outingId:modal.outing.id,version:bill.version}});await refresh();setModal(null);notify('Bill added to the outing');}}/>}

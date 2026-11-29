@@ -5,7 +5,9 @@ import readline from 'node:readline';
 import assert from 'node:assert/strict';
 import {offlineServer} from './helpers/offline-server.js';
 import {offsetAmount,payableAmount} from '../shared/payments.js';
-const s=await offlineServer({staticRoot:path.resolve('dist'),port:5182});
+// Pass 0 to test on a fresh origin without a previously installed app shell.
+const port=Number(process.argv[2] ?? 5182);
+const s=await offlineServer({staticRoot:path.resolve('dist'),port});
 await s.user('alice');await s.user('bob');await s.link('alice','bob');await s.publish('bob','alice',20000);
 console.log('Test app: '+s.base+' — restore Alice with test-only code: offline-test-alice');
 const rl=readline.createInterface({input:process.stdin});

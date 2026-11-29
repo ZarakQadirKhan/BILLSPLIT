@@ -5,8 +5,9 @@ import { payableAmount, pendingAmount, externalConfirmedAmount, offsetAmount, re
 import OffsetHistory, {OffsetSummary} from './SmartOffset.jsx';
 import { Avatar, Badge, Empty } from './ui.jsx';
 
-export default function HomeOverview({ debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
-  const [filter,setFilter]=useState(initialFilter);
+export default function HomeOverview({ debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, onChangeFilter, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
+  const [localFilter,setLocalFilter]=useState(initialFilter);
+  const filter=onChangeFilter ? initialFilter : localFilter, setFilter=onChangeFilter || setLocalFilter;
   const mine=debts.filter(d=>d.debtor_id===user.id||d.creditor_id===user.id);
   const legacy=mine.filter(d=>d.status==='marked_paid'&&d.pending_amount==null);
   const pending=[...repayments.filter(p=>p.status==='pending').map(repaymentCard),...legacy];

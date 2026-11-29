@@ -39,6 +39,9 @@ import {
   PaymentModal,
   shortDate,
 } from "./ui.jsx";
+import SpeakBill from './SpeakBill.jsx';
+import { previewVoiceBill, proposalForEditor } from '../shared/voice-bill.js';
+import { draftSnapshot } from '../shared/bill-snapshot.js';
 import BillEditor from "./BillEditor.jsx";
 import BillDetails from "./BillDetails.jsx";
 import RideEditor from "./RideEditor.jsx";
@@ -58,7 +61,7 @@ import OffsetHistory from './SmartOffset.jsx';
 
 import {useAppNavigation} from "./useAppNavigation.js";
 
-export default function App() {
+export default function App({voiceServices}={}) {
   const flushEditor=useRef(null);
   const [celebrationAudio]=useState(()=>createCelebrationAudio());
   useEffect(()=>()=>celebrationAudio.dispose(),[celebrationAudio]);
@@ -170,6 +173,34 @@ export default function App() {
     const eligible = people.filter(p => p.claimed && (!group || group.members.includes(p.id)));
     nav.openEditor({...fresh, participants:eligible.map(p=>p.id), outingId:group?.id || null});
   };
+  const correction=localDrafts.find(row=>row.id===route.correctDraftId)?.bill;
+  const knownBills=useRef(bills);
+  knownBills.current=bills;
+  async function openVoiceResult(proposal,type,original,signal){
+    let base=original;
+    let stale=false;
+    if(original._localDraftId){
+      const rows=await deviceDrafts(user.id);
+      const saved=rows.find(row=>row.id===original._localDraftId);
+      const remote=knownBills.current.find(b=>b.id===original.id);
+      if(!saved || remote?.status==='published')throw Error('This draft is no longer editable. Open your bills to see its current status.');
+      if(remote && remote.version!==saved.bill.version)throw Error('The online bill changed. Open the latest bill before correcting it.');
+      base=saved.bill;
+      stale=JSON.stringify(draftSnapshot(base))!==JSON.stringify(draftSnapshot(original)) || base._queueId!==original._queueId;
+    }else if(type==='ride'){
+      base={...newRideBill(user.id),participants:[],paidBy:'',fareCents:null,items:[],title:''};
+    }
+    signal.throwIfAborted();
+    const patch=proposalForEditor(proposal,type,!!original._localDraftId);
+    const eligible=people.filter(p=>(p.claimed||base.participants.includes(p.id))&&
+      (!base.outingId||outings.find(o=>o.id===base.outingId)?.members.includes(p.id)));
+    const preview=previewVoiceBill(base,patch,eligible,user.id,{},original);
+    const review=stale||preview.needs.length?{proposal:patch,original,stale}:null;
+    const next=review?base:preview.bill;
+    nav.openEditor({...next,entryMode:'manual',waitingForScan:false},{
+      replace:!!original._localDraftId,voice:{review,notes:review?[]:patch.questions},
+    });
+  }
   const Editor = editor?.kind === "ride" ? RideEditor : BillEditor;
   const navigate = (target,tab) => {
     nav.open(target==='payments' ? {screen:target,tab:tab || (route.screen==='payments' ? paymentTab : 'owe')} : {screen:target});
@@ -391,6 +422,8 @@ export default function App() {
               onScanConsent={open=>open ? nav.openModal({type:'scanConsent'}) : nav.closeOverlay()}
               flushRef={flushEditor}
               initial={editor}
+              initialVoice={nav.voice}
+              onCorrect={()=>nav.open({screen:'overview',correctDraftId:editor._localDraftId},{replace:true})}
               outings={outings}
               people={people.filter(p=>(!editor.outingId||outings.find(o=>o.id===editor.outingId)?.members.includes(p.id))&& (p.claimed||editor.participants.includes(p.id)))}
               user={user}
@@ -470,6 +503,11 @@ export default function App() {
               </div>}
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
               {["overview","payments"].includes(view) && <HomeOverview key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
+              {route.screen==='overview' && !modal && (!route.correctDraftId||correction) &&
+                <SpeakBill key={user.id+':'+(route.correctDraftId||'new')} user={user} correction={correction} offline={connection.offline}
+                  onReturn={()=>nav.openEditor(correction,{replace:true})} onResult={openVoiceResult} {...voiceServices}/>}
+              {route.screen==='overview' && route.correctDraftId && !correction &&
+                <button className="text-button" onClick={()=>nav.open({screen:'overview'},{replace:true})}>Back to Home</button>}
               {view === "bills" && billSection==='bills' && (
                 <section className="card">
                   <div className="list-toolbar">

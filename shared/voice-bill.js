@@ -1,4 +1,4 @@
-import { id } from './calculations.js';
+import { id, normalizeBill } from './calculations.js';
 import { separateServings } from './servings.js';
 
 export const VOICE_SECONDS = 45;
@@ -17,9 +17,11 @@ const item = object({
   target:optional(string), name:optional(string), quantity:optional(quantity),
   priceCents:optional(cents), priceBasis:optional(choice('unit','line','unclear')),
   eligible:optional({type:'boolean'}), servings:optional(list(list(personShare,50),200)),
-  question:optional(string),
+  question:optional(string), reviewField:optional(choice('name','quantity','price','assignment')),
 });
 export const voiceSchema = object({
+  outputLanguage:choice('en'), expenseType:choice('itemized','ride','unclear'),
+  fareCents:optional(cents), passengers:optional(list(string,50)),
   title:optional({...string,maxLength:120}), items:list(item,200),
   tax:optional(object({kind:choice('percent','fixed'), rate:optional(rate), amountCents:optional(cents)})),
   discount:optional(object({kind:choice('fixed','percent','eligible_cap','savings_cap','unclear','unsupported'),
@@ -58,7 +60,7 @@ export function voiceContext(bill={}) {
   const fields=(obj,keys)=>Object.fromEntries(keys.filter(k=>['string','number','boolean'].includes(typeof obj?.[k]))
     .map(k=>[k,typeof obj[k]==='string'?obj[k].slice(0,200):obj[k]]));
   const rows=(value,max,fn)=>Array.isArray(value)?value.slice(0,max).map(fn):[];
-  return {...fields(bill,['title','paidBy','deliveryCents','serviceCents','tipCents','receiptTotalCents']),
+  return {...fields(bill,['kind','fareCents','title','paidBy','deliveryCents','serviceCents','tipCents','receiptTotalCents']),
     participants:rows(bill.participants,50,id=>typeof id==='string'?id.slice(0,100):null),
     payments:rows(bill.payments,50,p=>fields(p,['personId','amountCents'])),
     tax:fields(bill.tax,['type','rate','amountCents','confirmed','basis']),
@@ -94,6 +96,16 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
       return kind==='money'?Math.round(n*100):n;
     needs.push(field);return null;
   };
+  if(bill.kind==='ride'||(p.expenseType==='unclear'&&p.passengers!==null)){
+    // A named group can be retained after the user chooses the standard editor.
+    // Only explicit item assignments determine who ate each portion.
+    if(p.passengers!==null)next.participants=[...new Set(p.passengers.map((name,i)=>
+      person(name,bill.kind==='ride'?'Passenger':'Bill participant','passenger/'+i)).filter(Boolean))];
+  }
+  if(bill.kind==='ride'){
+    if(p.fareCents!==null)next.fareCents=p.fareCents;
+    if(p.receiptTotalCents!==null)next.rideReceiptTotalCents=p.receiptTotalCents;
+  }
   if(p.title!==null)next.title=p.title;
   for(const k of ['deliveryCents','serviceCents','tipCents','receiptTotalCents'])if(p[k]!==null)next[k]=p[k];
   if(p.tax){
@@ -128,8 +140,10 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
     }
   }
   const touched=new Set();
-  for(const [index,edit] of p.items.entries()){
-    const key='item/'+index, label=edit.name||edit.target||'Item '+(index+1);
+  for(const [index,edit] of (bill.kind==='ride'?[]:p.items).entries()){
+    const key='item/'+index;
+    const targetName=recordedBill.items.find(i=>i.id===edit.target)?.name;
+    const label=edit.name||targetName||edit.target||'Item '+(index+1);
     if(edit.question)notes.push(label+' — '+edit.question);
     let row;
     if(edit.target!==null){
@@ -148,16 +162,22 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
       if(touched.has(row.id))throw Error('Two corrections target the same item. Record those edits separately.');
       touched.add(row.id);row=next.items.find(i=>i.id===row.id);
     }else{
-      if(!edit.name)throw Error('An item needs a name. Record again or add it manually.');
-      row={id:id(),name:edit.name,unitPriceCents:0,lineTotalCents:null,priceMissing:true,eligible:true,allocations:[]};
+      row={id:id(),name:edit.name??'',unitPriceCents:0,lineTotalCents:null,priceMissing:true,eligible:true,allocations:[]};
       next.items.push(row);
     }
     if(edit.name!==null)row.name=edit.name;
+    if(edit.question){row.voiceQuestion=edit.question;row.voiceField=edit.reviewField;}
+    if(!row.name){
+      const field={key:key+'/name',label:'Item '+(index+1)+' name',kind:'text'};
+      controls.push(field);
+      row.name=(decisions[field.key]||'').trim().slice(0,200);
+      if(!row.name)needs.push(field);
+    }
     row.quantity=edit.quantity??row.quantity??number(key+'/qty','Quantity for '+label,'quantity');
     if(!row.quantity)continue;
     if(edit.eligible!==null)row.eligible=edit.eligible;
     if(edit.priceCents!==null){
-      let basis=edit.priceBasis;
+      let basis=row.quantity===1 && !['unit','line'].includes(edit.priceBasis)?'line':edit.priceBasis;
       if(!['unit','line'].includes(basis)){
         basis=choose(key+'/basis',label+' — Rs '+edit.priceCents/100+' is which price?',[['unit','Per unit'],['line','Whole line']]);
       }
@@ -193,7 +213,7 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
   for(const [i,token] of p.nonDiners.entries()){
     const who=person(token,'Non-dining payer','nonDiner/'+i);
     if(!who)continue;
-    if(next.items.some(i=>i.allocations.some(a=>a.personId===who)))throw Error('A non-diner still has food assigned. Review their assignments first.');
+    if(bill.kind!=='ride' && next.items.some(i=>i.allocations.some(a=>a.personId===who)))throw Error('A non-diner still has food assigned. Review their assignments first.');
     next.participants=next.participants.filter(id=>id!==who);
   }
   if(next.items.length>200 || next.participants.length>50)throw Error('This change exceeds the bill’s item or participant limit.');
@@ -205,9 +225,29 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
       next.paidBy=payments[0].personId;next.payments=payments.length===1&&payments[0].amountCents===null?null:payments;
     }
   }
-  if(p.items.length && !bill.items.length && !bill.id && !bill.title && !bill.payments && bill.paidBy===speaker && !p.payers?.length){
+  if(p.items.length && !bill.items.length && !bill._localDraftId && !bill.id && !bill.title && !bill.payments && bill.paidBy===speaker && !p.payers?.length){
     next.paidBy='';
     notes.push('Choose who paid in the split step.');
   }
-  return {bill:next,needs,controls,notes};
+  return {bill:normalizeBill(next),needs,controls,notes};
+}
+
+// A choice after an ambiguous clip reuses its amounts and people without another provider call.
+export function proposalForEditor(proposal, kind, correcting=false) {
+  if(kind==='ride'){
+    const single=proposal.items.length===1?proposal.items[0]:null;
+    const line=single && (single.priceBasis==='line'||single.quantity===1)?single.priceCents:null;
+    const fare=proposal.fareCents??(correcting?null:line??proposal.receiptTotalCents);
+    const questions=[...proposal.questions];
+    if(proposal.items.length && fare===null){
+      for(const item of proposal.items)questions.push((item.name||'Item')+' — '+(item.priceCents===null?'price unclear':'Rs '+item.priceCents/100));
+      questions.push('Enter the total ride fare.');
+    }
+    return {...proposal,fareCents:fare,questions};
+  }
+  if(!proposal.items.length && proposal.fareCents!==null){
+    return {...proposal,items:[{target:null,name:proposal.title||'Fare',quantity:1,
+      priceCents:proposal.fareCents,priceBasis:'line',eligible:null,servings:null,question:null,reviewField:null}]};
+  }
+  return proposal;
 }

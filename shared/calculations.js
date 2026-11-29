@@ -38,7 +38,7 @@ export function normalizeBill(bill) {
     items: [{ id: 'ride-fare', name: 'inDrive fare', quantity: Math.max(1, participants.length), unitPriceCents: 0, lineTotalCents: bill.fareCents, eligible: false, allocations: participants.map(personId => ({ personId, quantity: 1 })) }],
     discount: { type: 'none', rate: 0, amountCents: 0, eligibleCapCents: null, maxDiscountCents: null },
     tax: { type: 'fixed', rate: 0, amountCents: 0, basis: 'after', confirmed: true },
-    deliveryCents: 0, serviceCents: 0, tipCents: 0, adjustmentCents: 0, adjustmentReason: '', chargeSplit: 'equal', receiptTotalCents: bill.fareCents, receiptId: null,
+    deliveryCents: 0, serviceCents: 0, tipCents: 0, adjustmentCents: 0, adjustmentReason: '', chargeSplit: 'equal', receiptTotalCents: bill.rideReceiptTotalCents ?? bill.fareCents, receiptId: null,
   };
 }
 // Old bills implicitly have one payer. Explicit contributions are independent of shares.
@@ -189,7 +189,10 @@ export function validateBill(bill) {
   if(bill.receiptReview) stored.receiptReview=validateReceiptReview(bill.receiptReview);
   if (Array.isArray(bill.payments)) stored.payments = bill.payments.map(({ personId, amountCents }) => ({ personId, amountCents }));
   stored.receiptId = null;
-  if (bill.kind === 'ride') stored.fareCents = bill.fareCents;
+  if (bill.kind === 'ride') {
+    stored.fareCents = bill.fareCents;
+    if (bill.rideReceiptTotalCents != null) stored.rideReceiptTotalCents = bill.rideReceiptTotalCents;
+  }
   stored.items = bill.items.map(item => ({ id: item.id, name: item.name, quantity: item.quantity, unitPriceCents: item.unitPriceCents, lineTotalCents: item.lineTotalCents ?? null, priceMissing:!!item.priceMissing, eligible: item.eligible !== false, allocations: item.allocations.map(({ personId, quantity }) => ({ personId, quantity })) }));
   stored.discount = Object.fromEntries(['type', 'rate', 'amountCents', 'eligibleCapCents', 'maxDiscountCents'].map(key => [key, bill.discount[key]]));
   stored.tax = { ...Object.fromEntries(['type', 'rate', 'amountCents', 'basis'].map(key => [key, bill.tax[key]])), confirmed: bill.tax.confirmed === true };

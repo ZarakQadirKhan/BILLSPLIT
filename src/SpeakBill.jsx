@@ -1,9 +1,10 @@
-import React,{useEffect,useMemo,useRef,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import { Mic } from 'lucide-react';
-import { calculate, money } from '../shared/calculations.js';
-import { previewVoiceBill, voiceContext, VOICE_SECONDS } from '../shared/voice-bill.js';
-import { clipBase64, recordVoice } from './voice-recording.js';
+import { newBill } from '../shared/calculations.js';
+import { validateVoiceProposal, voiceContext } from '../shared/voice-bill.js';
+import { clipBase64,recordVoice } from './voice-recording.js';
 import { request } from './api.js';
+import { Modal } from './ui.jsx';
 import './voice-bill.css';
 
 async function processClip(clip,body,signal){
@@ -13,107 +14,104 @@ async function processClip(clip,body,signal){
     body:{...body,audio,mime:clip.type,consent:true}});
 }
 
-export default function SpeakBill({bill,people,user,offline,disabled,onApply,capture=recordVoice,process=processClip}){
-  const [phase,setPhase]=useState('idle'),[error,setError]=useState(''),[consent,setConsent]=useState(false);
-  const [language,setLanguage]=useState('English'),[review,setReview]=useState(null),[choices,setChoices]=useState({});
-  const session=useRef(null), hold=useRef(null);
-  function cancel(message=''){
-    session.current?.controller.abort();session.current=null;hold.current=null;
-    setPhase('idle');setReview(null);setChoices({});setError(message);
+// No click-to-toggle path. Every session belongs to one physical pointer or key.
+export default function SpeakBill({user,correction,offline,onReturn,onResult,capture=recordVoice,process=processClip}){
+  const session=useRef(null);
+  const [phase,setPhase]=useState('idle'),[message,setMessage]=useState(''),[seconds,setSeconds]=useState(0);
+  const [consented,setConsented]=useState(()=>{try{return localStorage.getItem('paisay-voice-consent:'+user.id)==='yes';}catch{return false;}});
+  function reset(error=''){
+    session.current?.controller.abort();
+    session.current=null;
+    setPhase('idle');setMessage(error);setSeconds(0);
   }
   useEffect(()=>{
-    const interrupt=()=>{if(session.current)cancel('Recording interrupted. Your draft is safe.');};
+    const interrupt=()=>{if(session.current?.owner!=null)reset('Recording interrupted. Hold the microphone to try again.');};
     const hidden=()=>{if(document.hidden)interrupt();};
-    document.addEventListener('visibilitychange',hidden);window.addEventListener('pagehide',interrupt);window.addEventListener('offline',interrupt);
-    return ()=>{document.removeEventListener('visibilitychange',hidden);window.removeEventListener('pagehide',interrupt);
-      window.removeEventListener('offline',interrupt);session.current?.controller.abort();session.current=null;};
+    const escape=e=>{if(e.key==='Escape'&&session.current)reset('Recording cancelled.');};
+    document.addEventListener('visibilitychange',hidden);
+    window.addEventListener('blur',interrupt);window.addEventListener('pagehide',interrupt);
+    window.addEventListener('offline',interrupt);window.addEventListener('keydown',escape);
+    return ()=>{
+      document.removeEventListener('visibilitychange',hidden);window.removeEventListener('blur',interrupt);
+      window.removeEventListener('pagehide',interrupt);window.removeEventListener('offline',interrupt);window.removeEventListener('keydown',escape);
+      session.current?.controller.abort();session.current=null;
+    };
   },[]);
-  useEffect(()=>{if((offline||disabled)&&session.current)cancel('Voice processing stopped. Your draft is safe.');},[offline,disabled]);
-  async function start(mode){
-    if(!consent||offline||disabled||session.current)return;
-    setError('');setReview(null);setChoices({});
-    const s={controller:new AbortController(),original:bill,language,mode};
+  useEffect(()=>{if(offline && session.current)reset('Connect to use voice. Manual entry is available.');},[offline]);
+  useEffect(()=>{
+    if(phase!=='recording')return;
+    const since=Date.now(),timer=setInterval(()=>setSeconds(Math.floor((Date.now()-since)/1000)),250);
+    return ()=>clearInterval(timer);
+  },[phase]);
+
+  async function start(owner){
+    if(offline||session.current||phase!=='idle')return;
+    setMessage('');
+    if(!consented)return;
+    const s={controller:new AbortController(),owner,original:correction??{...newBill(user.id),participants:[],paidBy:'',entryMode:'manual'}};
     session.current=s;setPhase('permission');
     try{
-      s.recorder=await capture(s.controller.signal,message=>{if(session.current===s)cancel(message);});
-      if(session.current===s)setPhase('recording');
-    }catch(e){if(session.current===s)cancel(e.message);}
+      s.recorder=await capture(s.controller.signal,error=>{if(session.current===s)reset(error);});
+      if(session.current===s){s.started=performance.now();setSeconds(0);setPhase('recording');}
+    }catch(e){if(session.current===s)reset(e.message);}
   }
-  async function stop(){
+  async function open(s,kind){
+    setPhase('processing');
+    await onResult(s.proposal,kind,s.original,s.controller.signal);
+    if(session.current===s)reset();
+  }
+  async function release(owner){
     const s=session.current;
-    if(!s||s.processing)return;
-    if(!s.recorder){cancel('Recording stopped. Start again after allowing microphone access.');return;}
-    s.processing=true;hold.current=null;setPhase('processing');
-    const timeout=setTimeout(()=>{if(session.current===s)cancel('Voice processing timed out. Try a shorter clip or use manual entry.');},75000);
+    if(!s||s.owner!==owner)return;
+    s.owner=null;
+    if(!s.recorder||performance.now()-s.started<300){reset('Hold the mic while you speak, then release.');return;}
+    setPhase('processing');
+    const timer=setTimeout(()=>{if(session.current===s)reset('Processing timed out. Try a shorter clip or enter it manually.');},75000);
     try{
-      const clip=s.recorder.finish();
+      const blob=s.recorder.finish();
       const peopleIds=[...new Set([user.id,...s.original.participants,s.original.paidBy,...(s.original.payments||[]).map(p=>p.personId)].filter(Boolean))];
-      const {proposal}=await process(clip,{context:voiceContext(s.original),language:s.language,peopleIds},s.controller.signal);
+      const context=voiceContext(s.original);
+      if(s.original._localDraftId)context.kind=s.original.kind||'food';
+      const {proposal}=await process(blob,{context,peopleIds},s.controller.signal);
       if(session.current!==s)return;
-      session.current=null;setReview({proposal,original:s.original});setPhase('review');
-    }catch(e){if(session.current===s)cancel(e.message);}
-    finally{clearTimeout(timeout);}
+      s.proposal=validateVoiceProposal(proposal);
+      const kind=correction?(correction.kind==='ride'?'ride':'itemized'):proposal.expenseType;
+      if(kind==='unclear'){setPhase('type');return;}
+      await open(s,kind);
+    }catch(e){if(session.current===s)reset(e.message);}
+    finally{clearTimeout(timer);}
   }
-  const preview=useMemo(()=>{
-    if(!review)return null;
-    try{return previewVoiceBill(bill,review.proposal,people,user.id,choices,review.original);}
-    catch(e){return {error:e.message};}
-  },[bill,review,people,user.id,choices]);
-  const resolve=(key,value)=>setChoices(c=>({...c,[key]:value}));
-  const locked=disabled||offline||!consent||phase==='processing'||phase==='review';
-  const working=['permission','recording','processing'].includes(phase);
-  return <section className="card voice-bill" aria-label="Speak a bill">
-    <h2><Mic aria-hidden="true" size={22}/> Speak a bill</h2>
-    {offline?<p>Voice needs an internet connection. You can still enter or edit this bill manually.</p>:<>
-      <label>Draft language <select value={language} disabled={working||!!review} onChange={e=>setLanguage(e.target.value)}><option>English</option><option>Roman Urdu</option></select></label>
-      <label className="checkbox-label"><input type="checkbox" checked={consent} disabled={working||!!review} onChange={e=>setConsent(e.target.checked)}/>Allow this clip to be sent to OpenAI when I stop recording.</label>
-      <div className="voice-actions">
-        <button className="button primary voice-hold" type="button" disabled={locked||(working&&session.current?.mode!=='hold')}
-          onContextMenu={e=>e.preventDefault()} onPointerDown={e=>{
-            if(e.button!==0||!e.isPrimary&&e.isPrimary!==undefined||session.current)return;
-            e.currentTarget.setPointerCapture?.(e.pointerId);hold.current=e.pointerId;void start('hold');
-          }} onPointerUp={e=>{if(hold.current===e.pointerId){hold.current=null;void stop();}}}
-          onPointerCancel={()=>{if(hold.current!==null)cancel('Recording cancelled.');}}
-          onLostPointerCapture={()=>{if(hold.current!==null)cancel('Recording interrupted.');}}
-          onClick={e=>{if(e.detail===0&&!session.current)void start('tap');}}>
-          <Mic size={18}/>{phase==='recording'&&session.current?.mode==='hold'?'Release to process':'Hold to speak'}</button>
-        <button type="button" className="button" disabled={locked||(working&&session.current?.mode==='hold')}
-          onClick={()=>working?void stop():void start('tap')}>{working&&session.current?.mode==='tap'?'Stop recording':'Tap to record'}</button>
+  const cancelOwner=owner=>{if(session.current?.owner===owner)reset('Recording cancelled.');};
+  const select=async kind=>{const s=session.current;if(!s||phase!=='type')return;try{await open(s,kind);}catch(e){if(session.current===s)reset(e.message);}};
+  const keyIsHold=k=>k===' '||k==='Enter';
+  return <div className="home-voice">
+    {phase==='consent'&&<Modal title="Use voice for bills?" onClose={()=>reset()}>
+      <p>When you release the mic, your recording goes to OpenAI to prepare an editable English bill. You can speak Urdu, English, or both.</p>
+      <button className="button primary" onClick={()=>{try{localStorage.setItem('paisay-voice-consent:'+user.id,'yes');}catch{}setConsented(true);reset('Ready. Hold the mic while you speak.');}}>Allow voice processing</button>
+      <button className="text-button" onClick={()=>reset()}>Cancel</button>
+    </Modal>}
+    {phase==='type'&&<Modal title="What are we splitting?" onClose={()=>reset()}>
+      <p>Choose an editor for this recording.</p>
+      <button className="button" onClick={()=>select('itemized')}>Split a bill</button>
+      <button className="button" onClick={()=>select('ride')}>inDrive ride</button>
+    </Modal>}
+    <div className="home-voice-dock">
+      {correction&&<div className="voice-status">Correcting {correction.title||'untitled bill'} <button className="text-button" onClick={()=>{reset();onReturn();}}>Return to draft</button></div>}
+      <div role="status" className="voice-status" aria-live="polite">
+        {offline?'Connect to speak a bill. You can still enter it manually.':phase==='recording'?<>Recording <span role="timer" aria-live="off">0:{String(seconds).padStart(2,'0')}</span> · Hold the phone close and speak normally.</>:phase==='permission'?'Waiting for microphone access…':phase==='processing'?'Preparing your draft…':message}
       </div>
-      <p role="status">{({idle:'Describe the bill or a correction in Urdu, English, or both. Up to '+VOICE_SECONDS+' seconds.',permission:'Waiting for microphone access…',recording:'Recording…',processing:'Preparing your draft…',review:'Review the proposed changes.'})[phase]}</p>
-    </>}
-    {error&&<p role="alert">{error}</p>}
-    {working&&<button className="text-button" onClick={()=>cancel('Cancelled. Your draft is safe.')}>Cancel</button>}
-    {preview&&<div className="voice-review">
-      {review.original!==bill&&<p className="notice">You edited this bill after recording started. Check the changes below against your current draft.</p>}
-      {preview.error?<p role="alert">{preview.error}</p>:<>
-        <Preview bill={preview.bill} current={bill} people={people} proposal={review.proposal}/>
-        {preview.notes.map((note,i)=><p className="notice" key={i}>{note}</p>)}
-        {preview.controls.map(n=><label key={n.key}>{n.label}
-          {n.options?<select value={choices[n.key]||''} onChange={e=>resolve(n.key,e.target.value)}><option value="">Choose…</option>{n.options.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select>:
-          <input type="number" min="0" step="any" inputMode="decimal" value={choices[n.key]??''} onChange={e=>resolve(n.key,e.target.value)}/>}</label>)}
-        {Object.keys(choices).length>0&&<button className="text-button" onClick={()=>setChoices({})}>Reset review answers</button>}
-        <button className="button primary" disabled={!!preview.needs.length||disabled} onClick={()=>{onApply(preview.bill);cancel();}}>Apply to draft</button>
-      </>}
-      <button className="text-button" onClick={()=>cancel()}>Discard suggestion</button>
-    </div>}
-  </section>;
-}
-
-function Preview({bill,current,people,proposal}){
-  const name=id=>people.find(p=>p.id===id)?.name||'Friend';
-  const result=calculate(bill);
-  const changed=bill.items.filter(i=>JSON.stringify(i)!==JSON.stringify(current.items.find(old=>old.id===i.id)));
-  return <div>
-    {proposal.title&&<strong>{bill.title}</strong>}
-    {changed.map(i=><p key={i.id}>{i.name} · {i.quantity??'?'} × {i.priceMissing?'price needed':money(i.unitPriceCents)}
-      {i.lineTotalCents!=null&&!i.priceMissing&&' · line '+money(i.lineTotalCents)}{i.eligible===false&&' · excluded from discount'}
-      {i.allocations.map(a=>' · '+name(a.personId)+' × '+a.quantity).join('')}</p>)}
-    {proposal.discount&&<p>Discount · {money(result.discount)}{bill.discount.type==='percent'&&' ('+bill.discount.rate+'%'+(bill.discount.eligibleCapCents!=null?' on the first '+money(bill.discount.eligibleCapCents):'')+')'}</p>}
-    {proposal.tax&&<p>Tax · {bill.tax.confirmed?money(result.tax):'needs entry'}{bill.tax.type==='percent'&&' ('+bill.tax.rate+'%)'}</p>}
-    {Object.entries({deliveryCents:'Delivery',serviceCents:'Service',tipCents:'Tip',receiptTotalCents:'Spoken final total'}).map(([k,label])=>proposal[k]!=null&&<p key={k}>{label} · {money(bill[k])}</p>)}
-    {proposal.payers&&<p>Payers · {result.payments.map(p=>name(p.personId)+' '+money(p.amountCents)).join(', ')}</p>}
-    <strong>Calculated total · {money(result.total)}</strong>
-    {result.receiptDifference!==0&&<p className="notice">Check the difference of {money(Math.abs(result.receiptDifference))} against the spoken final total.</p>}
+      <button type="button" aria-label="Hold to speak a bill" title="Hold to speak a bill" className={'home-mic '+(phase==='recording'?'recording':'')}
+        disabled={offline||['consent','processing','type'].includes(phase)}
+        onContextMenu={e=>e.preventDefault()}
+        onPointerDown={e=>{if(consented&&e.button===0&&e.isPrimary!==false&&!session.current){e.currentTarget.setPointerCapture?.(e.pointerId);void start('p'+e.pointerId);}}}
+        onPointerUp={e=>void release('p'+e.pointerId)} onLostPointerCapture={e=>cancelOwner('p'+e.pointerId)}
+        onPointerCancel={e=>cancelOwner('p'+e.pointerId)}
+        onClick={()=>{if(!consented)setPhase('consent');}}
+        onKeyDown={e=>{if(consented&&keyIsHold(e.key)){e.preventDefault();if(!e.repeat)void start(e.key);}}}
+        onKeyUp={e=>{if(consented&&keyIsHold(e.key)){e.preventDefault();void release(e.key);}}}
+        onBlur={()=>{if(session.current?.owner!=null)reset('Recording interrupted.');}}>
+        <Mic aria-hidden="true" size={25}/>
+      </button>
+    </div>
   </div>;
 }

@@ -45,7 +45,7 @@ export function useAppNavigation(userId,bills,flushEditor,setError) {
       const modal=route.overlay?.type==='transient' ? transient.current?.value : route.overlay;
       if (route.overlay?.type!=='transient') transient.current=null;
       currentEditor.current=editor;
-      setScreen({route,editor,modal:modal || null});
+      setScreen({route,editor,modal:modal || null,voice:data?.voice});
     }
     const nav=createNavigation(window,userId,{
       display,
@@ -71,9 +71,9 @@ export function useAppNavigation(userId,bills,flushEditor,setError) {
     return ()=>{nav.stop();controller.current=null;currentEditor.current=null;transient.current=null;};
   },[userId,flushEditor,setError]);
 
-  function openEditor(value) {
+  function openEditor(value,{replace=false,voice}={}) {
     const editor={...value,_localDraftId:value._localDraftId || value.id || id()};
-    controller.current?.open({screen:'editor',id:editor._localDraftId},{data:{editor}});
+    controller.current?.open({screen:'editor',id:editor._localDraftId},{replace,data:{editor,voice}});
   }
   return {...screen,openModal,closeOverlay,openEditor,
     open:(route,options)=>controller.current?.open(route,options),

@@ -1,8 +1,8 @@
-.voice-bill { margin-block: 1rem; display: grid; gap: .75rem; }
-.voice-bill h2, .voice-actions { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
-.voice-bill h2, .voice-bill p { margin: 0; }
-.voice-bill select, .voice-bill input[type=number] { max-width: 100%; }
-.voice-actions .button { min-height: 46px; }
-.voice-hold { touch-action: none; user-select: none; -webkit-touch-callout: none; }
-.voice-review { display: grid; gap: .6rem; }
-.voice-review p { padding-block: .25rem; overflow-wrap: anywhere; }
+.home-voice { min-height: 5.5rem; }
+.home-voice-dock { position:fixed; z-index:12; bottom:calc(18px + env(safe-area-inset-bottom)); right:calc(20px + env(safe-area-inset-right)); display:grid; justify-items:end; gap:6px; max-width:min(24rem,calc(100vw - 40px)); pointer-events:none; }
+.home-voice-dock > * { pointer-events:auto; }
+.home-mic { border-radius:50%; width:62px; height:62px; display:grid; place-items:center; background:var(--green,#3444bd); color:white; box-shadow:0 3px 16px #17205438; user-select:none; touch-action:none; -webkit-touch-callout:none; }
+.home-mic.recording {background:#a32948;outline:4px solid #eac1cb}
+.voice-status:not(:empty) {background:white;padding:9px 14px;border:1px solid var(--border);border-radius:12px;box-shadow:0 2px 12px #18234714}
+.voice-review {display:grid;gap:.7rem;margin-block:1rem}
+.voice-review label,.voice-needs-review {border-left:4px solid #af6600;padding-left:.65rem;background:#fffaed}

@@ -16,7 +16,7 @@ test('authenticated voice route only returns draft fields and records cost, even
   try{
     await app.user('alice');await app.user('bob');await app.user('private');await app.link('alice','bob');
     const wav=encodeVoiceWav([new Float32Array(16000)],16000);
-    const payload={consent:true,mime:'audio/wav',language:'English',audio:Buffer.from(await wav.arrayBuffer()).toString('base64'),peopleIds:['alice','bob','private']};
+    const payload={consent:true,mime:'audio/wav',audio:Buffer.from(await wav.arrayBuffer()).toString('base64'),peopleIds:['alice','bob','private']};
     const call=(user,data,mime='application/vnd.paisay.voice+json')=>fetch(app.base+'/api/voice-bill',{
       method:'POST',headers:{'Content-Type':mime,...user&&{Authorization:'Bearer '+user}},body:JSON.stringify(data)});
     assert.equal((await call(null,payload)).status,401);

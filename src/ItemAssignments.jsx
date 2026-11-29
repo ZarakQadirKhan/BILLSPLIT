@@ -28,7 +28,8 @@ export default function ItemAssignments({
   );
   const display = (n) => Number(n.toFixed(2));
   return (
-    <article className={`tap-item ${done ? "is-assigned" : ""}`}>
+    <article className={`tap-item ${item.voiceField==="assignment"?"voice-needs-review":""} ${done ? "is-assigned" : ""}`}>
+      {item.voiceField==="assignment"&&<p className="notice">{item.voiceQuestion}</p>}
       <div className="tap-item-heading">
         <div>
           <h3>

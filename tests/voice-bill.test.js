@@ -10,7 +10,7 @@ const people=['Ali','Sara','Hamza','Adeel'].map(name=>({id:name.toLowerCase(),na
 const apply=(bill,p,answers={},profiles=people)=>previewVoiceBill(bill,proposal(p),profiles,'ali',answers);
 const bill=newBill('ali');
 const sample=Buffer.from(await encodeVoiceWav([new Float32Array(SAMPLE_RATE)],SAMPLE_RATE).arrayBuffer()).toString('base64');
-const input={audio:sample,mime:'audio/wav',consent:true,language:'English',context:bill};
+const input={audio:sample,mime:'audio/wav',consent:true,context:bill};
 const mixed='میں نے half fries کھائے';
 function provider(custom={}){
   const calls=[], charges=[], reserved=[];
@@ -19,7 +19,7 @@ function provider(custom={}){
   const processor=createVoiceProcessor(db,{key:'test-only',...custom.options,fetch:async(url,o)=>{
     calls.push([url,o]);
     if(custom.fetch)return custom.fetch(url,o);
-    if(url.endsWith('transcriptions'))return Response.json({text:mixed});
+    if(url.endsWith('transcriptions'))return Response.json({text:custom.transcript??mixed});
     if(url.endsWith('input_tokens'))return Response.json({input_tokens:567});
     return Response.json({status:'completed',usage:{input_tokens:550,output_tokens:120},output:[{type:'message',content:[
       {type:'output_text',text:JSON.stringify(custom.output??proposal({items:[row()] }))}]}]});
@@ -27,21 +27,25 @@ function provider(custom={}){
   return {run:(data=input)=>processor(data,'ali',people),calls,charges,reserved};
 }
 
-test('completed bilingual WAV to two metered stages; return English or Roman Urdu draft fields only',async()=>{
-  for(const [language,name] of [['English','Fries'],['Roman Urdu','Aik plate fries']]){
-    const p=provider({output:proposal({items:[row({name})]})});
-    const result=await p.run({...input,language,context:{...bill,secret:'private-key',raw:'audio copy'}});
-    assert.equal(result.items[0].name,name);
+test('Urdu-only, English-only and code-switched transcripts all request English output and spelling hints',async()=>{
+  for(const transcript of ['میں نے آلو کے چپس کھائے','I ordered fries',mixed]){
+    const p=provider({transcript,output:proposal({items:[row({name:'Fries'})]})});
+    const result=await p.run({...input,context:{...bill,secret:'private-key',raw:'audio copy'}});
+    assert.equal(result.items[0].name,'Fries');
+    const form=p.calls[0][1].body;
+    assert.match(form.get('prompt'),/rupee.*restaurant.*ticket.*inDrive/i);
+    assert.deepEqual(form.getAll('keywords[]'),people.map(p=>p.name));
     assert.deepEqual(p.calls[0][1].body.getAll('languages[]'),['ur','en']);
     assert.equal(p.calls[0][1].body.get('model'),'gpt-transcribe');
     const call=JSON.parse(p.calls.at(-1)[1].body);
-    assert.ok(call.instructions.includes(language));
+    assert.match(call.instructions,/always translate.+English/i);
+    assert.deepEqual(call.text.format.schema.properties.outputLanguage.enum,['en']);
     assert.equal(call.store,false);assert.equal(call.text.format.strict,true);
-    assert.equal(JSON.parse(call.input).transcript,mixed);
+    assert.equal(JSON.parse(call.input).transcript,transcript);
     assert.ok(!call.input.includes('private-key'));
     assert.deepEqual(p.charges.map(x=>x[2].stage),['voice_transcription','voice_extraction']);
     assert.equal(p.reserved.length,2);
-    assert.ok(!JSON.stringify([result,p.charges,p.reserved]).includes(mixed));
+    assert.ok(!JSON.stringify([result,p.charges,p.reserved]).includes(transcript));
   }
 });
 
@@ -157,4 +161,20 @@ test('replacing the recorded row with a new row of the same name requires resele
   const accepted=previewVoiceBill(latest,changes,people,'ali',{'item/0':'replacement'},original);
   assert.deepEqual(accepted.needs,[]);
   assert.equal(accepted.bill.items[0].lineTotalCents,55000);
+});
+
+test('one ambiguous clip retains its fare and named group for either editor',async()=>{
+  const {proposalForEditor}=await import('../shared/voice-bill.js');
+  const spoken=proposal({expenseType:'unclear',fareCents:150000,passengers:['Sara','@self'],
+    payers:[{person:'Hamza',amountCents:null}],nonDiners:['Hamza']});
+  const base={...newBill('ali'),participants:[],paidBy:''};
+  const ride=apply({...base,kind:'ride'},proposalForEditor(spoken,'ride')).bill;
+  assert.deepEqual(ride.participants,['sara','ali']);
+  assert.equal(calculate(ride).shares.sara.total,75000);
+  assert.equal(ride.paidBy,'hamza');
+  const regular=apply(base,proposalForEditor(spoken,'itemized')).bill;
+  assert.deepEqual(regular.participants,['sara','ali']);assert.equal(calculate(regular).subtotal,150000);
+  assert.equal(calculate(regular).unassignedUnits,1);
+  const updated=apply(ride,proposalForEditor(proposal({expenseType:'ride',receiptTotalCents:151000}),'ride',true)).bill;
+  assert.equal(updated.fareCents,150000);assert.equal(calculate(updated).receiptDifference,1000);
 });

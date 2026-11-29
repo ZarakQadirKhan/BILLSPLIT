@@ -24,7 +24,7 @@ import ItemAssignments from "./ItemAssignments.jsx";
 import { PayerPicker, TransferSummary, receiversReady } from "./Payers.jsx";
 import { assignedQuantity, equalAllocations } from "../shared/allocations.js";
 import { useDraftAutosave } from './drafts.js';
-import SpeakBill from './SpeakBill.jsx';
+import VoiceReview from './VoiceReview.jsx';
 import ReceiptQuestions from './ReceiptQuestions.jsx';
 
 import {separateServings} from '../shared/servings.js';
@@ -40,7 +40,7 @@ export default function BillEditor({
   onSaved,
   notify,
   outings = [],
-  voiceServices, onPersist, flushRef, offline=false, onScanConsent, scanConsentOpen,
+  initialVoice, onCorrect, onPersist, flushRef, offline=false, onScanConsent, scanConsentOpen,
 }) {
   const [bill, setBill] = useState(() => structuredClone(initial)),
     [step, setStep] = useState("review"),
@@ -55,6 +55,7 @@ export default function BillEditor({
     [error, setError] = useState(""),
     [progress, setProgress] = useState(null),
     [busy, setBusy] = useState(false);
+  const [review,setReview]=useState(initialVoice?.review);
   const [onlyUnassigned,setOnlyUnassigned]=useState(false);
   const undoAssignments=useRef(null);
   const taxSection=useRef(null);
@@ -106,6 +107,10 @@ export default function BillEditor({
   const changeItem = (itemId, patch) =>
     setBill((current) => {
       const old=current.items.find(i=>i.id===itemId),resolved=typeof patch==='function'?patch(old):patch;
+      const relevant={name:['name'],price:['unitPriceCents','lineTotalCents'],quantity:['quantity'],assignment:['allocations']};
+      if(old.voiceQuestion && relevant[old.voiceField]?.some(k=>Object.hasOwn(resolved,k))){
+        resolved.voiceQuestion=null;resolved.voiceField=null;
+      }
       if(resolved.allocations)undoAssignments.current=Object.fromEntries(current.items.map(i=>[i.id,structuredClone(i.allocations)]));
       if(Object.hasOwn(resolved,'unitPriceCents')||Object.hasOwn(resolved,'lineTotalCents')&&resolved.lineTotalCents!=null)resolved.priceMissing=false;
       return ({
@@ -384,6 +389,10 @@ export default function BillEditor({
       >
         <ArrowLeft size={16} /> Back to your space
       </button>
+      {onCorrect&&<button type="button" className="text-button" disabled={offline||busy||!!progress||!!review} onClick={onCorrect}>Correct by voice</button>}
+      {initialVoice?.notes?.map((note,i)=><p key={i} className="notice">{note}</p>)}
+      {review&&<VoiceReview review={review} bill={bill} user={user} people={people} onDismiss={()=>setReview(null)}
+        onApply={next=>{setBill(next);setStep('review');setEntryMode('manual');setReview(null);}}/>}
       {choosing ? <section className="card entry-start">
         <h1>Split a bill</h1>
         {entryMode==='choose' ? methodButtons : <>
@@ -514,7 +523,9 @@ export default function BillEditor({
                           {String(index + 1).padStart(2, "0")}
                         </div>
                         <div className="item-fields">
-                          <label className="item-name-field">
+                          {item.voiceQuestion&&<p className="notice">{item.voiceQuestion}
+                            {item.voiceField==='assignment'&&<button className="text-button" onClick={()=>setStep('split')}>Edit assignment</button>}</p>}
+                          <label className={'item-name-field '+(item.voiceField==='name'?'voice-needs-review':'')}>
                             <span>
                               Item name{" "}
                               {item.uncertain && (
@@ -535,7 +546,7 @@ export default function BillEditor({
                             />
                           </label>
                           <div className="item-numbers">
-                            <label>
+                            <label className={item.voiceField==='quantity'?'voice-needs-review':undefined}>
                               Quantity
                               <NumberInput
                                 aria-label={`Item ${index + 1} quantity`}
@@ -551,7 +562,7 @@ export default function BillEditor({
                                 }
                               />
                             </label>
-                            <label>
+                            <label className={item.priceMissing||item.voiceField==='price'?'voice-needs-review':undefined}>
                               Unit price
                               <MoneyInput
                                 aria-label={`Item ${index + 1} unit price`}
@@ -1179,8 +1190,7 @@ export default function BillEditor({
         )}
       </div>
       </>}
-      <SpeakBill bill={bill} people={people} user={user} offline={offline} disabled={busy||!!progress}
-        {...voiceServices} onApply={next=>{setBill(next);setWaitingForScan(false);setEntryMode('manual');setStep('review');setError('');}}/>
+
     </>
   );
 }

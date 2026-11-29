@@ -2,51 +2,95 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import {JSDOM} from 'jsdom';
+import {IDBFactory} from 'fake-indexeddb';
 import {createServer} from 'vite';
-import {newBill} from '../shared/calculations.js';
 import {proposal,row} from './helpers/voice.js';
 
-test('voice in food editor: permission, cancel, hold, interrupted capture, stale correction, persistence and offline',async()=>{
+test('Home hold gesture, saved corrections, expense routing and manual entry in the real app',async()=>{
   const dom=new JSDOM('<!doctype html><html><body></body></html>',{url:'http://localhost',pretendToBeVisual:true});
-  Object.assign(globalThis,{window:dom.window,document:dom.window.document,localStorage:dom.window.localStorage,HTMLElement:dom.window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
-  Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});
+  const win=dom.window;
+  Object.assign(globalThis,{window:win,document:win.document,history:win.history,location:win.location,localStorage:win.localStorage,
+    indexedDB:new IDBFactory(),HTMLElement:win.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
+  Object.defineProperty(globalThis,'navigator',{value:win.navigator,configurable:true});
+  win.HTMLDialogElement.prototype.showModal=function(){this.open=true;};win.scrollTo=()=>{};
+  const user={id:'ali',name:'Ali',claimed:true}, sara={id:'sara',name:'Sara',claimed:true};
+  localStorage.setItem('tab-together-session','test-only');
+  const originalFetch=globalThis.fetch,requests=[];
+  globalThis.fetch=async(path,options)=>{
+    requests.push(path);assert.equal(path,'/api/state');
+    return {ok:true,json:async()=>({user,people:[user,sara],debts:[],bills:[],outings:[],events:[],repayments:[]})};
+  };
   const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
-  const {render,screen,fireEvent,cleanup,act,waitFor}=await import('@testing-library/react');
-  try{
-    const {default:Editor}=await vite.ssrLoadModule('/src/BillEditor.jsx');
-    const user={id:'ali',name:'Ali',claimed:true}, initial={...newBill('ali'),entryMode:'choose'};
-    const flushRef={current:null};let calls=0,denied=true,signal,interrupted,resolveVoice,saved=0;
-    const props={initial,user,people:[user],flushRef,onSaved:()=>saved++,voiceServices:{
-      async capture(s,interrupt){signal=s;interrupted=interrupt;if(denied)throw Error('Microphone permission was denied.');return {finish:()=>new Blob(['test'])};},
-      async process(){calls++;return new Promise(r=>{resolveVoice=r;});}
-    }};
-    const app=render(React.createElement(Editor,props));
-    const button=name=>screen.getByRole('button',{name});
-    assert.ok(button('Tap to record').disabled);fireEvent.click(screen.getByLabelText(/Allow this clip/));
-    fireEvent.click(button('Tap to record'));await screen.findByText(/permission was denied/);
-    denied=false;
-    fireEvent.click(button('Tap to record'));await screen.findByText('Recording…');
-    fireEvent.click(button('Cancel'));assert.equal(signal.aborted,true);assert.equal(calls,0);
-    fireEvent.click(button('Tap to record'));await screen.findByText('Recording…');
-    act(()=>interrupted('Recording interrupted.'));assert.equal(signal.aborted,true);assert.equal(calls,0);
-    // React's pointer events need a real pointer id in jsdom.
-    const pointer=(type)=>{const e=new dom.window.MouseEvent(type,{button:0,bubbles:true});Object.defineProperty(e,'pointerId',{value:1});fireEvent(button(/Hold to speak|Release to process/),e);};
-    pointer('pointerdown');await screen.findByText('Release to process');pointer('pointerup');
+  const {render,screen,fireEvent,cleanup,act,waitFor,within}=await import('@testing-library/react');
+  const {offlineStore}=await vite.ssrLoadModule('/src/offline/storage.js');
+  const {default:App}=await vite.ssrLoadModule('/src/App.jsx');
+  let captures=0,signal,calls=0,denied=false,pendingPermission,resolveClip,body;
+  const services={
+    async capture(s){captures++;signal=s;if(denied)throw Error('Microphone permission was denied.');
+      if(pendingPermission)await pendingPermission;
+      return {finish:()=>new Blob(['mock recording'])};},
+    async process(_,b){body=b;calls++;return new Promise(resolve=>{resolveClip=p=>resolve({proposal:proposal(p)});});}
+  };
+  const button=name=>screen.getByRole('button',{name}), micLabel='Hold to speak a bill',mic=()=>button(micLabel);
+  const key=(type,key=' ')=>(type==='down'?fireEvent.keyDown:fireEvent.keyUp)(mic(),{key});
+  const pointer=type=>{const event=new win.MouseEvent(type,{bubbles:true,button:0});Object.defineProperty(event,'pointerId',{value:3});fireEvent(mic(),event);};
+  const away=()=>assert.ok(!screen.queryByRole('button',{name:micLabel}));
+  async function clip(p,{pointerInput=false,beforeResult}={}){
+    if(pointerInput)pointer('pointerdown');else key('down','Enter');
+    await screen.findByText(/Hold the phone close and speak normally/);assert.ok(screen.getByRole('timer'));
+    await act(()=>new Promise(r=>setTimeout(r,330)));
+    if(pointerInput)pointer('pointerup');else key('up','Enter');
     await screen.findByText('Preparing your draft…');
-    await act(async()=>resolveVoice({proposal:proposal({title:'Burger lunch',items:[row()]})}));
-    fireEvent.click(button('Apply to draft'));
-    assert.equal(screen.getByLabelText('Item 1 name').value,'Fries');assert.equal(screen.getByLabelText('Item 1 total').value,'450');
-    fireEvent.click(button('Tap to record'));await screen.findByText('Recording…');fireEvent.click(button('Stop recording'));
-    fireEvent.change(screen.getByLabelText('Item 1 name'),{target:{value:'Masala fries'}});
-    await act(async()=>resolveVoice({proposal:proposal({items:[row({target:'Fries',name:null,quantity:null,priceCents:50000})]})}));
-    assert.ok(screen.getByText(/edited this bill after recording/));assert.equal(button('Apply to draft').disabled,true);
-    const target=screen.getByLabelText(/Which row should change/);fireEvent.change(target,{target:{value:target.options[1].value}});
-    fireEvent.click(button('Apply to draft'));assert.equal(screen.getByLabelText('Item 1 name').value,'Masala fries');
-    assert.equal(screen.getByLabelText('Item 1 total').value,'500');
-    await act(()=>flushRef.current());assert.ok(localStorage.getItem('tab-together-drafts:ali').includes('Masala fries'));assert.equal(saved,0);
-    app.rerender(React.createElement(Editor,{...props,offline:true}));assert.ok(screen.getByText(/Voice needs an internet/));
-    assert.equal(screen.queryByRole('button',{name:'Tap to record'}),null);assert.ok(screen.getByLabelText('Item 1 name'));
-    app.rerender(React.createElement(Editor,props));fireEvent.click(button('Tap to record'));await screen.findByText('Recording…');
-    cleanup();await waitFor(()=>assert.equal(signal.aborted,true));assert.equal(calls,2);
-  }finally{cleanup();await vite.close();dom.window.close();}
+    if(beforeResult)await beforeResult();
+    await act(async()=>resolveClip(p));
+    await waitFor(()=>assert.ok(!screen.queryByText('Preparing your draft…')));
+  }
+  try{
+    render(React.createElement(App,{voiceServices:services}));
+    await screen.findByRole('button',{name:micLabel});
+    fireEvent.click(mic());fireEvent.click(button('Allow voice processing'));assert.equal(captures,0);
+    fireEvent.click(mic());assert.equal(captures,0);
+    pointer('pointerdown');pointer('pointerup');assert.equal(signal.aborted,true);assert.equal(calls,0);
+    denied=true;key('down');await screen.findByText(/permission was denied/);denied=false;
+    let grant;pendingPermission=new Promise(r=>{grant=r;});key('down');key('up');
+    await act(async()=>grant());pendingPermission=null;assert.ok(signal.aborted);assert.equal(calls,0);
+    pointer('pointerdown');await screen.findByRole('timer');pointer('pointercancel');assert.ok(signal.aborted);assert.equal(calls,0);
+    await clip({title:'Lunch',items:[row({name:'Karahi',quantity:2,priceCents:100001,servings:[
+      [{person:'Sara',quantity:.5},{person:'@self',quantity:.5}],[{person:'@self',quantity:1}]]}),row()],
+      discount:{kind:'percent',rate:10,amountCents:null,capCents:null},tax:{kind:'fixed',rate:null,amountCents:0},
+      receiptTotalCents:170000,payers:[{person:'Sara',amountCents:null}]},{pointerInput:true});
+    away();assert.equal(screen.getByLabelText('Bill name').value,'Lunch');assert.match(screen.getByLabelText('Item 1 name').value,/serving 1/);
+    assert.equal(screen.getByLabelText('Item 3 total').value,'450');assert.ok(screen.getByText(/difference$/));
+    const correct=async()=>{fireEvent.click(button('Correct by voice'));await screen.findByRole('button',{name:micLabel});};
+    await correct();assert.ok(screen.getByText(/Correcting Lunch/));
+    fireEvent.click(button('Return to draft'));await screen.findByLabelText('Bill name');away();
+    await correct();await clip({items:[row({target:'Fries',name:null,quantity:null,priceCents:150000,priceBasis:'unclear'})]});
+    assert.equal(screen.getByLabelText('Item 3 total').value,'1500');
+    assert.equal(screen.getByLabelText('Item 1 total').value,'500.01');assert.ok(body.peopleIds.includes('sara'));
+    await correct();await clip({items:[row({name:'Water',priceCents:5000})]}, {beforeResult:async()=>{
+      const [draft]=await offlineStore.list('drafts',user.id);
+      await offlineStore.saveDraft(user.id,draft.localId,{...draft.bill,title:'Edited elsewhere'});
+    }});
+    assert.ok(screen.getByText(/draft changed during recording/));fireEvent.click(button('Apply to draft'));
+    assert.equal(screen.getByLabelText('Bill name').value,'Edited elsewhere');assert.equal(screen.getByLabelText('Item 4 name').value,'Water');
+    fireEvent.click(button('Back to your space'));await screen.findByRole('button',{name:micLabel});
+    await clip({title:'Ride to campus',expenseType:'ride',fareCents:150001,passengers:['@self','Sara'],payers:[{person:'Sara',amountCents:null}]});
+    away();assert.equal(screen.getByLabelText('Total ride fare').value,'1500.01');assert.ok(screen.getByText(/Split equally · 2 people/));
+    await correct();await clip({expenseType:'unclear',fareCents:160000});
+    assert.equal(screen.getByLabelText('Total ride fare').value,'1600');assert.equal(screen.getByLabelText('Ride name').value,'Ride to campus');
+    fireEvent.click(button('Back to your space'));await screen.findByRole('button',{name:micLabel});
+    await clip({expenseType:'unclear',title:'Saturday tickets',items:[row({name:'Cinema ticket',quantity:2})]});
+    const oldCalls=calls;
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Split a bill'}));
+    await screen.findByLabelText('Bill name');assert.equal(screen.getByLabelText('Item 1 name').value,'Cinema ticket');assert.equal(calls,oldCalls);
+    fireEvent.click(button('Back to your space'));await screen.findByRole('button',{name:micLabel});
+    await clip({expenseType:'itemized',title:'Film night',items:[row({name:'Movie ticket'})]});
+    assert.equal(screen.getByLabelText('Item 1 name').value,'Movie ticket');away();
+    fireEvent.click(button('Back to your space'));await screen.findByRole('button',{name:micLabel});
+    act(()=>window.dispatchEvent(new win.Event('paisay-network-lost')));
+    assert.ok(mic().disabled);fireEvent.click(button(/^Split a bill/));fireEvent.click(button('Enter manually'));
+    await screen.findByLabelText('Bill name');away();
+    assert.deepEqual(await offlineStore.list('outbox',user.id),[]);assert.ok(requests.every(p=>p==='/api/state'));
+    assert.equal(screen.queryByLabelText('Draft language'),null);
+  }finally{cleanup();await offlineStore.close();await vite.close();globalThis.fetch=originalFetch;dom.window.close();}
 });

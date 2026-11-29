@@ -15,19 +15,22 @@ export const conservativeCost = (input, output, model = OPENAI_MODEL) =>
 const safeLog = (data) => console.info("Receipt scanner:", JSON.stringify({ provider: "openai", ...data }));
 const fail = (reason) => { throw Object.assign(new Error(reason), { scanReason: reason }); };
 
-function wireSchema(schema) {
+export function wireSchema(schema) {
   return Object.fromEntries(Object.entries(schema)
     .filter(([key]) => !["minimum", "maximum", "exclusiveMinimum", "minLength", "maxLength", "minItems", "maxItems"].includes(key))
     .map(([key, value]) => [key, key === "properties"
       ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, wireSchema(v)]))
-      : key === "items" ? wireSchema(value) : value]));
+      : key === "items" ? wireSchema(value) : key === "anyOf" ? value.map(wireSchema) : value]));
+}
+
+export function openAIBudget(configured = process.env.OPENAI_BUDGET_USD ?? 5) {
+  const budget = Number(configured);
+  return Number.isFinite(budget) && budget > 0 ? Math.floor(Math.min(budget, 5) * NANO) : 0;
 }
 
 export function createOpenAIReceiptScanner(db, options = {}) {
   const key = options.key ?? process.env.OPENAI_API_KEY;
-  const configuredBudget = Number(options.budgetUsd ?? process.env.OPENAI_BUDGET_USD ?? 5);
-  const budget = Number.isFinite(configuredBudget) && configuredBudget > 0
-    ? Math.floor(Math.min(configuredBudget, 5) * NANO) : 0;
+  const budget = openAIBudget(options.budgetUsd);
   const fetcher = options.fetch ?? fetch;
   return async (bytes, mime, userId) => {
     const signal = AbortSignal.timeout(options.timeoutMs ?? 65000);

@@ -1,0 +1,213 @@
+import { id } from './calculations.js';
+import { separateServings } from './servings.js';
+
+export const VOICE_SECONDS = 45;
+export const SAMPLE_RATE = 16000;
+
+const string = {type:'string', maxLength:200};
+const quantity = {type:'number', exclusiveMinimum:0, maximum:10000};
+const cents = {type:'integer', minimum:0, maximum:10000000000};
+const rate = {type:'number', minimum:0, maximum:100};
+const list = (items, maxItems) => ({type:'array', items, maxItems});
+const object = properties => ({type:'object', properties, required:Object.keys(properties), additionalProperties:false});
+const optional = schema => ({anyOf:[schema,{type:'null'}]});
+const choice = (...values) => ({type:'string', enum:values});
+const personShare = object({person:string, quantity});
+const item = object({
+  target:optional(string), name:optional(string), quantity:optional(quantity),
+  priceCents:optional(cents), priceBasis:optional(choice('unit','line','unclear')),
+  eligible:optional({type:'boolean'}), servings:optional(list(list(personShare,50),200)),
+  question:optional(string),
+});
+export const voiceSchema = object({
+  title:optional({...string,maxLength:120}), items:list(item,200),
+  tax:optional(object({kind:choice('percent','fixed'), rate:optional(rate), amountCents:optional(cents)})),
+  discount:optional(object({kind:choice('fixed','percent','eligible_cap','savings_cap','unclear','unsupported'),
+    rate:optional(rate), amountCents:optional(cents), capCents:optional(cents)})),
+  deliveryCents:optional(cents), serviceCents:optional(cents), tipCents:optional(cents), receiptTotalCents:optional(cents),
+  nonDiners:list(string,50), payers:optional(list(object({person:string,amountCents:optional(cents)}),50)), questions:list(string,12),
+});
+
+function conforms(value,schema) {
+  if(schema.anyOf)return schema.anyOf.some(s=>conforms(value,s));
+  if(schema.enum)return schema.enum.includes(value);
+  switch(schema.type){
+    case 'null':return value===null;
+    case 'boolean':return typeof value==='boolean';
+    case 'string':return typeof value==='string' && value.trim().length>0 && value.length<=schema.maxLength;
+    case 'number':case 'integer':
+      return Number.isFinite(value) && (schema.type!=='integer'||Number.isSafeInteger(value)) &&
+        value<=(schema.maximum??Infinity) && value>=(schema.minimum??-Infinity) && value>(schema.exclusiveMinimum??-Infinity);
+    case 'array':return Array.isArray(value)&&value.length<=schema.maxItems&&value.every(v=>conforms(v,schema.items));
+    case 'object':return value!==null && typeof value==='object' && !Array.isArray(value) &&
+      Object.keys(value).length===schema.required.length && schema.required.every(k=>Object.hasOwn(value,k)&&conforms(value[k],schema.properties[k]));
+    default:return false;
+  }
+}
+export function validateVoiceProposal(p) {
+  if(!conforms(p,voiceSchema))throw Error('The recording produced an unreadable draft. Try again or enter the bill manually.');
+  const generated=[p.title,...p.questions,...p.items.flatMap(i=>[i.name,i.question])].filter(Boolean);
+  if(generated.some(s=>[...s].some(c=>/\p{Script=Arabic}/u.test(c)||(/\p{L}/u.test(c)&&! /\p{Script=Latin}/u.test(c)))))
+    throw Error('The generated text needs Latin letters. Record again or enter the correction manually.');
+  return p;
+}
+
+// Use this projection on both sides of the network boundary.
+export function voiceContext(bill={}) {
+  bill=bill??{};
+  const fields=(obj,keys)=>Object.fromEntries(keys.filter(k=>['string','number','boolean'].includes(typeof obj?.[k]))
+    .map(k=>[k,typeof obj[k]==='string'?obj[k].slice(0,200):obj[k]]));
+  const rows=(value,max,fn)=>Array.isArray(value)?value.slice(0,max).map(fn):[];
+  return {...fields(bill,['title','paidBy','deliveryCents','serviceCents','tipCents','receiptTotalCents']),
+    participants:rows(bill.participants,50,id=>typeof id==='string'?id.slice(0,100):null),
+    payments:rows(bill.payments,50,p=>fields(p,['personId','amountCents'])),
+    tax:fields(bill.tax,['type','rate','amountCents','confirmed','basis']),
+    discount:fields(bill.discount,['type','rate','amountCents','eligibleCapCents','maxDiscountCents']),
+    items:rows(bill.items,200,i=>({...fields(i,['id','name','quantity','unitPriceCents','lineTotalCents','priceMissing','eligible']),
+      allocations:rows(i?.allocations,50,a=>fields(a,['personId','quantity']))}))};
+}
+
+export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, recordedBill=bill) {
+  const p=validateVoiceProposal(proposal), next=structuredClone(bill), needs=[], controls=[], notes=[...p.questions];
+  function choose(key,label,options) {
+    const field={key,label,options};
+    if(!controls.some(n=>n.key===key))controls.push(field);
+    if(options.some(([value])=>value===decisions[key]))return decisions[key];
+    if(!needs.some(n=>n.key===key))needs.push(field);
+    return null;
+  }
+  const person=(token,label,fieldKey,allowUnassigned=false)=>{
+    const normalized=token.trim().toLowerCase();
+    if(['@self','i','me'].includes(normalized))return speaker;
+    const matches=people.filter(v=>[v.name,v.username,v.id].some(n=>n?.toLowerCase()===normalized));
+    if(matches.length===1)return matches[0].id;
+    const options=(matches.length?matches:people).map(v=>[v.id,v.username?v.name+' (@'+v.username+')':v.name]);
+    const key=fieldKey+'/person';
+    if(allowUnassigned)options.push(['unassigned:', 'Leave unassigned']);
+    const selected=choose(key,label+' — choose '+token,options);
+    return selected==='unassigned:'?null:selected;
+  };
+  const number=(key,label,kind)=>{
+    const field={key,label,kind}, v=decisions[key], n=Number(v);
+    controls.push(field);
+    if(v!=null && String(v).trim()!=='' && (kind==='money'?Number.isSafeInteger(Math.round(n*100))&&n>=0&&n<=1e8:n>0&&n<=10000))
+      return kind==='money'?Math.round(n*100):n;
+    needs.push(field);return null;
+  };
+  if(p.title!==null)next.title=p.title;
+  for(const k of ['deliveryCents','serviceCents','tipCents','receiptTotalCents'])if(p[k]!==null)next[k]=p[k];
+  if(p.tax){
+    const {kind,rate,amountCents}=p.tax;
+    if((kind==='percent'?rate:amountCents)===null){next.tax={...bill.tax,confirmed:false};notes.push('Enter the missing tax in the editor.');}
+    else next.tax={...bill.tax,type:kind,rate:rate??0,amountCents:amountCents??0,confirmed:true};
+  }
+  if(p.discount){
+    const d=p.discount;
+    const ambiguousCap = d.kind === 'unclear' && d.rate !== null && d.capCents !== null;
+    const kind = ambiguousCap
+      ? choose('discountBasis', 'What does the Rs '+d.capCents/100+' cap apply to?', [
+          ['eligible_cap','Spending eligible for the discount'],
+          ['savings_cap','Maximum amount saved'],
+          ['fixed','Use the discount amount from the receipt'],
+        ])
+      : d.kind;
+    if (kind) {
+      const supportsSavingsCap = bill.calculationVersion !== 2 && kind === 'savings_cap' && d.capCents !== null;
+      const percent = d.rate !== null && (kind === 'percent' || supportsSavingsCap ||
+        (kind === 'eligible_cap' && d.capCents !== null));
+      const label = kind === 'savings_cap'
+        ? 'This bill needs the actual discount amount from the receipt (Rs).'
+        : 'Enter the actual discount from the receipt (Rs).';
+      const amount = percent ? 0 : d.kind === 'fixed' && d.amountCents !== null
+        ? d.amountCents : number('discount', label, 'money');
+      if (amount !== null) {
+        next.discount = {...bill.discount, type:percent?'percent':'fixed', rate:percent?d.rate:0,
+          amountCents:amount, eligibleCapCents:percent && kind==='eligible_cap'?d.capCents:null,
+          maxDiscountCents:percent && supportsSavingsCap?d.capCents:null};
+      }
+    }
+  }
+  const touched=new Set();
+  for(const [index,edit] of p.items.entries()){
+    const key='item/'+index, label=edit.name||edit.target||'Item '+(index+1);
+    if(edit.question)notes.push(label+' — '+edit.question);
+    let row;
+    if(edit.target!==null){
+      const recordedRow=recordedBill.items.find(i=>i.id===edit.target);
+      const name=(recordedRow?.name??edit.target).trim().toLowerCase();
+      const matchesName=i=>i.name.trim().toLowerCase()===name;
+      const before=recordedBill.items.filter(matchesName);
+      const matches=bill.items.filter(matchesName);
+      if(before.length===1 && matches.length===1 && before[0].id===matches[0].id)row=matches[0];
+      else {
+        const options=(matches.length?matches:bill.items).map(i=>[i.id,'Row '+(bill.items.indexOf(i)+1)+' · '+i.name]);
+        const selected=choose(key,'Which row should change for '+label+'?',options);
+        row=bill.items.find(i=>i.id===selected);
+        if(!row)continue;
+      }
+      if(touched.has(row.id))throw Error('Two corrections target the same item. Record those edits separately.');
+      touched.add(row.id);row=next.items.find(i=>i.id===row.id);
+    }else{
+      if(!edit.name)throw Error('An item needs a name. Record again or add it manually.');
+      row={id:id(),name:edit.name,unitPriceCents:0,lineTotalCents:null,priceMissing:true,eligible:true,allocations:[]};
+      next.items.push(row);
+    }
+    if(edit.name!==null)row.name=edit.name;
+    row.quantity=edit.quantity??row.quantity??number(key+'/qty','Quantity for '+label,'quantity');
+    if(!row.quantity)continue;
+    if(edit.eligible!==null)row.eligible=edit.eligible;
+    if(edit.priceCents!==null){
+      let basis=edit.priceBasis;
+      if(!['unit','line'].includes(basis)){
+        basis=choose(key+'/basis',label+' — Rs '+edit.priceCents/100+' is which price?',[['unit','Per unit'],['line','Whole line']]);
+      }
+      if(['unit','line'].includes(basis)){
+        row.unitPriceCents=basis==='unit'?edit.priceCents:Math.round(edit.priceCents/row.quantity);
+        row.lineTotalCents=basis==='line'?edit.priceCents:null;row.priceMissing=false;
+      }
+    }
+    if(row.priceMissing)notes.push(label+' — enter the missing price in the editor.');
+    if(edit.servings!==null){
+      const separate=edit.servings.length>1;
+      if(separate&&edit.servings.length!==row.quantity)throw Error(label+' has conflicting serving counts. Describe each serving again.');
+      const rows=separate?separateServings([row],row.id):[row];
+      for(const [i,r] of rows.entries()){
+        const allocations=new Map();
+        for(const [j,share] of (edit.servings[i]||[]).entries()){
+          const who=person(share.person,label,key+'/serving/'+i+'/'+j,true);
+          if(who)allocations.set(who,(allocations.get(who)||0)+share.quantity);
+        }
+        r.allocations=[...allocations].map(([personId,quantity])=>({personId,quantity}));
+        if(r.allocations.reduce((n,a)=>n+a.quantity,0)>r.quantity+0.000001)throw Error(label+' has more portions assigned than ordered. Correct the quantities.');
+        for(const who of allocations.keys())if(!next.participants.includes(who))next.participants.push(who);
+      }
+      if(separate)next.items.splice(next.items.indexOf(row),1,...rows);
+    }
+  }
+  // A new editor initially selects every friend. A fully assigned first recording
+  // gives us the actual diners, including the basis for equal fixed discounts.
+  if(!bill.items.length && next.items.length && next.items.every(i=>i.quantity>0 &&
+    Math.abs(i.quantity-i.allocations.reduce((sum,a)=>sum+a.quantity,0))<0.000001)){
+    next.participants=[...new Set(next.items.flatMap(i=>i.allocations.map(a=>a.personId)))];
+  }
+  for(const [i,token] of p.nonDiners.entries()){
+    const who=person(token,'Non-dining payer','nonDiner/'+i);
+    if(!who)continue;
+    if(next.items.some(i=>i.allocations.some(a=>a.personId===who)))throw Error('A non-diner still has food assigned. Review their assignments first.');
+    next.participants=next.participants.filter(id=>id!==who);
+  }
+  if(next.items.length>200 || next.participants.length>50)throw Error('This change exceeds the bill’s item or participant limit.');
+  if(p.payers?.length){
+    const payments=p.payers.map((pay,i)=>({personId:person(pay.person,'Payer','payer/'+i),amountCents:pay.amountCents??
+      (p.payers.length>1?number('payer/'+i,'Amount paid by '+pay.person+' (Rs)','money'):null)}));
+    if(payments.every(a=>a.personId)){
+      if(new Set(payments.map(a=>a.personId)).size!==payments.length)throw Error('Each payer needs a separate profile.');
+      next.paidBy=payments[0].personId;next.payments=payments.length===1&&payments[0].amountCents===null?null:payments;
+    }
+  }
+  if(p.items.length && !bill.items.length && !bill.id && !bill.title && !bill.payments && bill.paidBy===speaker && !p.payers?.length){
+    next.paidBy='';
+    notes.push('Choose who paid in the split step.');
+  }
+  return {bill:next,needs,controls,notes};
+}

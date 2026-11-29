@@ -5,6 +5,7 @@ import { openDatabase } from './database.js';
 import { normalizeUsername, normalizeEmail } from '../shared/identity.js';
 import { createEmailService } from './email.js';
 import { createReceiptScanner, validReceiptImage } from './receipt-scan.js';
+import { createVoiceProcessor } from './voice-bill.js';
 import { createReceiptPipeline } from './openai-receipt.js';
 import { createRepaymentService } from './repayments.js';
 import {publicationPayload,canonical,PUBLICATION_VERSION} from '../shared/publication.js';
@@ -29,6 +30,7 @@ export async function createApi(dataDirectory, options = {}) {
   const db = await openDatabase(dataDirectory, options);
   const mail = createEmailService(db, options.mail);
   const scanReceipt = createReceiptPipeline(db, createReceiptScanner(db, options.scanner), options.openaiScanner);
+  const processVoice = createVoiceProcessor(db, options.voice);
   // One read-only SMTP handshake per server instance. No test messages are sent.
   if (options.background && mail.enabled) options.background(mail.verifySender());
   const getUser = id => db.one('users', { id });
@@ -167,6 +169,18 @@ export async function createApi(dataDirectory, options = {}) {
   api.use(requireUser);
   mountFriends(api, db, link);
   mountOffsetRoutes(api, db);
+  api.post('/voice-bill', express.json({ type:'application/vnd.paisay.voice+json', limit:'2.1mb' }), async (req,res)=>{
+    if (!req.is('application/vnd.paisay.voice+json')) fail('Use the voice recorder to submit a clip.',415);
+    const ids=req.body?.peopleIds;
+    if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string'||id.length>100)) fail('Choose up to 100 people for voice processing.');
+    const known=await knownPeople(req.user.id);
+    const people=await db.many('users',{id:{$in:ids.filter(id=>known.has(id))}});
+    const controller=new AbortController();
+    const disconnect=()=>controller.abort();
+    res.once('close',disconnect);
+    try { if(!res.destroyed)res.json({proposal:await processVoice(req.body,req.user.id,people,controller.signal)}); }
+    finally { res.off('close',disconnect); }
+  });
   api.post('/scan-receipt', (req, res, next) => {
     if (!['gemini', 'openai-gemini'].includes(req.get('x-receipt-consent'))) return res.status(400).json({ error: 'Choose AI scanning and confirm the privacy notice first.' });
     next();
@@ -460,6 +474,7 @@ export async function createApi(dataDirectory, options = {}) {
   api.post('/events/read', async (req, res) => { await db.updateMany('events', { user_id: req.user.id }, { $set: { is_read: true } }); res.json({ ok: true }); });
   api.use((req, res) => res.status(404).json({ error: 'This API route does not exist.' }));
   api.use((error, req, res, next) => {
+    if (req.path === '/voice-bill' && error.type === 'entity.parse.failed') return res.status(400).json({error:'Invalid recording request.'});
     if (error.code === 11000) return res.status(409).json({ error: error.keyPattern?.username ? 'That username is already taken. Choose another.' : 'This record changed or already exists. Refresh and try again.' });
     const databaseFailure = error.name?.startsWith('Mongo') || (!!error.code && !error.status);
     if (databaseFailure) console.error('Database request failed:', error.code);

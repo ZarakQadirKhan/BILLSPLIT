@@ -1,0 +1,8 @@
+.voice-bill { margin-block: 1rem; display: grid; gap: .75rem; }
+.voice-bill h2, .voice-actions { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; }
+.voice-bill h2, .voice-bill p { margin: 0; }
+.voice-bill select, .voice-bill input[type=number] { max-width: 100%; }
+.voice-actions .button { min-height: 46px; }
+.voice-hold { touch-action: none; user-select: none; -webkit-touch-callout: none; }
+.voice-review { display: grid; gap: .6rem; }
+.voice-review p { padding-block: .25rem; overflow-wrap: anywhere; }

@@ -17,9 +17,9 @@ export function PayerPicker({ bill, result, people, change, onProfile }) {
     <h3>Who paid?</h3>
     <div className="tabs" role="group" aria-label="Number of payers">
       <button type="button" className={!multiple ? 'active' : ''} aria-pressed={!multiple} onClick={() => change({ payments: null })}>One person</button>
-      <button type="button" className={multiple ? 'active' : ''} aria-pressed={multiple} onClick={() => update(result.payments.map(p => ({ ...p })))}>Multiple people</button>
+      <button type="button" className={multiple ? 'active' : ''} aria-pressed={multiple} onClick={() => update(result.payments.map(p => ({ ...p, personId:p.personId || participants[0]?.id })))}>Multiple people</button>
     </div>
-    {!multiple ? <label>Who paid the original bill?<select value={bill.paidBy} onChange={e => change({ paidBy: e.target.value })}>{participants.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label> : <>
+    {!multiple ? <label>Who paid the original bill?<select value={bill.paidBy} onChange={e => change({ paidBy: e.target.value })}>{!bill.paidBy&&<option value="">Choose a payer</option>}{participants.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label> : <>
       <p className="muted">{bill.payments.length} {bill.payments.length === 1 ? 'payer' : 'payers'} selected. Add everyone who contributed, then enter what each paid.</p>
       {result.payments.map((payment, i) => <div className="contribution-row" key={i}>
         <label>Payer {i + 1}<select value={payment.personId} onChange={e => update(bill.payments.map((p, j) => j === i ? { ...p, personId: e.target.value } : p))}>{participants.filter(p => p.id === payment.personId || !bill.payments.some(x => x.personId === p.id)).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>

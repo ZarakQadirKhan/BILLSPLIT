@@ -24,6 +24,7 @@ import ItemAssignments from "./ItemAssignments.jsx";
 import { PayerPicker, TransferSummary, receiversReady } from "./Payers.jsx";
 import { assignedQuantity, equalAllocations } from "../shared/allocations.js";
 import { useDraftAutosave } from './drafts.js';
+import SpeakBill from './SpeakBill.jsx';
 import ReceiptQuestions from './ReceiptQuestions.jsx';
 
 import {separateServings} from '../shared/servings.js';
@@ -39,7 +40,7 @@ export default function BillEditor({
   onSaved,
   notify,
   outings = [],
-  onPersist, flushRef, offline=false, onScanConsent, scanConsentOpen,
+  voiceServices, onPersist, flushRef, offline=false, onScanConsent, scanConsentOpen,
 }) {
   const [bill, setBill] = useState(() => structuredClone(initial)),
     [step, setStep] = useState("review"),
@@ -554,7 +555,7 @@ export default function BillEditor({
                               Unit price
                               <MoneyInput
                                 aria-label={`Item ${index + 1} unit price`}
-                                value={item.unitPriceCents}
+                                value={item.priceMissing ? null : item.unitPriceCents}
                                 onChange={(value) =>
                                   changeItem(item.id, {
                                     unitPriceCents: value,
@@ -568,7 +569,7 @@ export default function BillEditor({
                               <MoneyInput
                                 aria-label={`Item ${index + 1} total`}
                                 value={
-                                  item.lineTotalCents ??
+                                  item.priceMissing ? null : item.lineTotalCents ??
                                   Math.round(
                                     item.quantity * item.unitPriceCents,
                                   )
@@ -1178,6 +1179,8 @@ export default function BillEditor({
         )}
       </div>
       </>}
+      <SpeakBill bill={bill} people={people} user={user} offline={offline} disabled={busy||!!progress}
+        {...voiceServices} onApply={next=>{setBill(next);setWaitingForScan(false);setEntryMode('manual');setStep('review');setError('');}}/>
     </>
   );
 }

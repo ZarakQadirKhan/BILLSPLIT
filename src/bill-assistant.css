@@ -1,0 +1,11 @@
+.bill-assistant{width:min(100%,46rem);margin:auto;display:grid;gap:1rem;padding:1rem 0 3rem;overflow-wrap:anywhere}
+.bill-assistant h1,.bill-assistant h3,.bill-assistant h4,.bill-assistant p{margin:.4rem 0}
+.bill-assistant button,.bill-assistant select,.bill-assistant textarea,.bill-assistant input:not([hidden]){font:inherit;border:1px solid #d4d2e6;border-radius:.8rem;padding:.65rem .85rem;background:white;color:#292644}
+.bill-assistant button{min-height:44px;cursor:pointer}.bill-assistant button:disabled{opacity:.55;cursor:default}
+.bill-assistant button.primary{background:#4038af;color:white}.assistant-tools{display:flex;flex-wrap:wrap;gap:.45rem}
+.assistant-reply,.assistant-summary{padding:1rem;background:#f1efff;border-radius:1rem;color:#27243c}
+.bill-assistant small,.bill-assistant label{display:block}.bill-assistant label{font-weight:600;margin-bottom:.6rem}
+.bill-assistant textarea,.bill-assistant select,.bill-assistant input:not([hidden]){display:block;width:100%;margin-top:.3rem}
+.bill-assistant form small{margin:.4rem 0}.bill-assistant summary{cursor:pointer;padding:.4rem 0}
+.assistant-summary dl>div{display:flex;justify-content:space-between;gap:.5rem}.assistant-summary dd{margin:0}
+.bill-assistant [role=alert]{padding:.75rem;background:#fff0e7;border-radius:.65rem}

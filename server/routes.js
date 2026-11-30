@@ -6,7 +6,9 @@ import { normalizeUsername, normalizeEmail } from '../shared/identity.js';
 import { createEmailService } from './email.js';
 import { createReceiptScanner, validReceiptImage } from './receipt-scan.js';
 import { createVoiceProcessor } from './voice-bill.js';
-import { createReceiptPipeline } from './openai-receipt.js';
+import { createAssistantModel } from './assistant-model.js';
+import { createBillAssistant } from './bill-assistant.js';
+import { createOpenAIReceiptScanner, createReceiptPipeline } from './openai-receipt.js';
 import { createRepaymentService } from './repayments.js';
 import {publicationPayload,canonical,PUBLICATION_VERSION} from '../shared/publication.js';
 import { createOffsetService } from './mutual-offsets.js';
@@ -167,6 +169,15 @@ export async function createApi(dataDirectory, options = {}) {
     res.json({ token: await issueSession(user.id), user: selfUser(user) });
   });
   api.use(requireUser);
+  const assistant=createBillAssistant({db,knownPeople,validatePublication,publishSavedBill,payments,deliver,processVoice,clock:options.clock,
+    model:options.assistant?.model??createAssistantModel(db),scanPhoto:options.assistant?.scanPhoto??createOpenAIReceiptScanner(db,{...options.openaiScanner,purpose:'assistant'})});
+  api.get('/assistant/:conversationId',async(req,res)=>res.json(await assistant.state({account:req.user,conversationId:req.params.conversationId})));
+  for(const action of ['turn','confirm']){
+    api.post('/assistant/'+action,express.json({type:'application/vnd.paisay.assistant+json',limit:'3mb'}),async(req,res)=>{
+      const {conversationId,messageId,input}=req.body??{};
+      res.json(await assistant[action]({account:req.user,conversationId,messageId,input}));
+    });
+  }
   mountFriends(api, db, link);
   mountOffsetRoutes(api, db);
   api.post('/voice-bill', express.json({ type:'application/vnd.paisay.voice+json', limit:'2.1mb' }), async (req,res)=>{
@@ -342,20 +353,24 @@ export async function createApi(dataDirectory, options = {}) {
   }
   api.post('/bills', async (req, res) => res.status(201).json(await saveBill(req)));
   api.put('/bills/:id', async (req, res) => res.json(await saveBill(req, req.params.id)));
+  async function validatePublication(row,userId) {
+    const bill = validateBill(row.data), result = calculate(bill);
+    await checkOuting(bill.outingId,userId,billAudience(bill));
+    if (result.taxMissing) fail('Enter tax before sending. Enter 0 if there was no tax.');
+    if (!result.complete) fail('Assign every item, make payer contributions match the total, and resolve calculation differences before sending.');
+    for (const receiver of new Set(result.transfers.map(t => t.creditorId))) {
+      const payer = await getUser(receiver);
+      if (!payer?.claimed) fail('Everyone receiving repayments needs to join the app first. Payment details are optional.');
+    }
+    return {bill,result};
+  }
   async function publishSavedBill(userId,billId,version) {
     return db.transaction(async () => {
       const row = await db.one('bills', { id: billId });
       if (!row || row.creator_id !== userId) fail('Bill not found.', 404);
       if (row.status !== 'draft') fail('This bill has already been sent.', 409);
       if (version !== row.version) fail('This bill changed. Reopen it before sending.', 409);
-      const bill = validateBill(row.data), result = calculate(bill);
-      await checkOuting(bill.outingId,userId,billAudience(bill));
-      if (result.taxMissing) fail('Enter tax before sending. Enter 0 if there was no tax.');
-      if (!result.complete) fail('Assign every item, make payer contributions match the total, and resolve calculation differences before sending.');
-      for (const receiver of new Set(result.transfers.map(t => t.creditorId))) {
-        const payer = await getUser(receiver);
-        if (!payer?.claimed) fail('Everyone receiving repayments needs to join the app first. Payment details are optional.');
-      }
+      const {bill,result}=await validatePublication(row,userId);
       await lockLedgerUsers(db,billAudience(bill));
       const publishedAt = (options.clock?.() ?? new Date()).toISOString();
       const published=await db.update('bills', { id: row.id, status:'draft', version:row.version }, { $set: { status: 'published', published_at: publishedAt }, $inc: { version: 1 } });
@@ -474,7 +489,7 @@ export async function createApi(dataDirectory, options = {}) {
   api.post('/events/read', async (req, res) => { await db.updateMany('events', { user_id: req.user.id }, { $set: { is_read: true } }); res.json({ ok: true }); });
   api.use((req, res) => res.status(404).json({ error: 'This API route does not exist.' }));
   api.use((error, req, res, next) => {
-    if (req.path === '/voice-bill' && error.type === 'entity.parse.failed') return res.status(400).json({error:'Invalid recording request.'});
+    if ((req.path === '/voice-bill'||req.path.startsWith('/assistant/')) && error.type === 'entity.parse.failed') return res.status(400).json({error:'Invalid recording request.'});
     if (error.code === 11000) return res.status(409).json({ error: error.keyPattern?.username ? 'That username is already taken. Choose another.' : 'This record changed or already exists. Refresh and try again.' });
     const databaseFailure = error.name?.startsWith('Mongo') || (!!error.code && !error.status);
     if (databaseFailure) console.error('Database request failed:', error.code);

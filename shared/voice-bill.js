@@ -30,7 +30,7 @@ export const voiceSchema = object({
   nonDiners:list(string,50), payers:optional(list(object({person:string,amountCents:optional(cents)}),50)), questions:list(string,12),
 });
 
-function conforms(value,schema) {
+export function conforms(value,schema) {
   if(schema.anyOf)return schema.anyOf.some(s=>conforms(value,s));
   if(schema.enum)return schema.enum.includes(value);
   switch(schema.type){
@@ -80,7 +80,7 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
   }
   const person=(token,label,fieldKey,allowUnassigned=false)=>{
     const normalized=token.trim().toLowerCase();
-    if(['@self','i','me'].includes(normalized))return speaker;
+    if(['@self','i','me','main','maine'].includes(normalized))return speaker;
     const matches=people.filter(v=>[v.name,v.username,v.id].some(n=>n?.toLowerCase()===normalized));
     if(matches.length===1)return matches[0].id;
     const options=(matches.length?matches:people).map(v=>[v.id,v.username?v.name+' (@'+v.username+')':v.name]);

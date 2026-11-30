@@ -45,6 +45,7 @@ import { draftSnapshot } from '../shared/bill-snapshot.js';
 import BillEditor from "./BillEditor.jsx";
 import BillDetails from "./BillDetails.jsx";
 import RideEditor from "./RideEditor.jsx";
+import BillAssistant from "./BillAssistant.jsx";
 import HomeOverview from "./HomeOverview.jsx";
 import { payableAmount, remainingAmount } from "../shared/payments.js";
 import { deviceDrafts, deleteDeviceDraft } from './drafts.js';
@@ -497,11 +498,13 @@ export default function App({voiceServices}={}) {
                   </button>
                 </div>
               )}
-              {view!=='overview' && <div className="page-heading"><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
+              {view!=='overview' && view!=='assistant' && <div className="page-heading"><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
                 {view==='friends' && <button className="button" onClick={()=>setModal({type:'addFriend'})}>Add a friend</button>}
                 {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
               </div>}
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
+              {view==='overview'&&<button className="button" onClick={()=>navigate('assistant')}>Open bill assistant</button>}
+              {view==='assistant'&&<BillAssistant key={user.id} offline={connection.offline} onEdit={b=>nav.openEditor(b)} onOpen={openBill} onRefresh={refresh} onPayments={()=>navigate('payments','pending')}/>}
               {["overview","payments"].includes(view) && <HomeOverview key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
               {route.screen==='overview' && !modal && (!route.correctDraftId||correction) &&
                 <SpeakBill key={user.id+':'+(route.correctDraftId||'new')} user={user} correction={correction} offline={connection.offline}

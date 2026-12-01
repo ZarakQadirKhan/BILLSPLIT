@@ -3,9 +3,9 @@ import {createHash} from 'node:crypto';
 import {MongoMemoryReplSet} from 'mongodb-memory-server-core';
 import {createApi} from '../../server/api.js';
 import {billWithTax} from './bills.js';
-export async function offlineServer({staticRoot,port=0,voice,assistant,clock}={}){
+export async function offlineServer({staticRoot,port=0,voice,assistant,whatsapp,clock}={}){
  const replica=await MongoMemoryReplSet.create({replSet:{count:1}}),sent=[];
- const {api,db}=await createApi(null,{voice,assistant,clock,uri:replica.getUri(),databaseName:'isolated_offline_test',mail:{enabled:true,from:'sender@example.test',baseUrl:'http://localhost',transport:{async sendMail(m){sent.push(m);}}}});
+ const {api,db,pilot}=await createApi(null,{voice,assistant,whatsapp,clock,uri:replica.getUri(),databaseName:'isolated_offline_test',mail:{enabled:true,from:'sender@example.test',baseUrl:'http://localhost',transport:{async sendMail(m){sent.push(m);}}}});
  const app=express();app.use('/api',api);
  if(staticRoot){app.use('/sw.js',(req,res,next)=>{res.set('Cache-Control','no-cache');res.set('Service-Worker-Allowed','/');next();});app.use(express.static(staticRoot));app.get('/{*path}',(req,res)=>res.sendFile(staticRoot+'/index.html'));}
  let server,base;
@@ -18,5 +18,5 @@ export async function offlineServer({staticRoot,port=0,voice,assistant,clock}={}
  async function call(path,user,body){const response=await fetch(base+'/api'+path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${user}`,...body?{'Content-Type':'application/json'}:{}},body:body?JSON.stringify(body):undefined});return {status:response.status,data:await response.json()};}
  const bill=(creator,debtor,amount=50000)=>({...billWithTax(creator),title:'Offline dinner',participants:[creator,debtor],items:[{id:'meal',name:'Dinner',quantity:1,unitPriceCents:amount,allocations:[{personId:debtor,quantity:1}]}]});
  async function publish(creator,debtor,amount){const saved=await call('/bills',creator,{bill:bill(creator,debtor,amount)});if(saved.status!==201)throw Error('Fixture draft failed');const result=await call(`/bills/${saved.data.id}/publish`,creator,{version:saved.data.version});if(result.status!==200)throw Error('Fixture publication failed');return result.data;}
- return {db,sent,call,user,link,bill,publish,online,offline,get base(){return base;},async close(){if(server.listening)await offline();await db.close();await replica.stop();}};
+ return {db,pilot,sent,call,user,link,bill,publish,online,offline,get base(){return base;},async close(){if(server.listening)await offline();await db.close();await replica.stop();}};
 }

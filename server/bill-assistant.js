@@ -213,7 +213,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
   }
   // Provider work stays outside Mongo retries. The lease serializes input; the
   // version check also detects edits from the regular editor during processing.
-  async function dispatch({account,conversationId,messageId,input},confirmation=false){
+  async function dispatch({account,conversationId,messageId,input,authorizeChannel},confirmation=false){
     const id=scope(account,conversationId);
     if(!safeId(messageId))fail('A unique incoming message ID is required.');
     if(!input||typeof input!=='object')fail('Choose a message or confirmation.');
@@ -245,6 +245,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
       }
       const call=confirmation?null:await interpret(input,snapshot,before?.data,people,account);
       const result=await db.transaction(async()=>{
+        if(authorizeChannel)await authorizeChannel();
         const s=structuredClone(snapshot);
         const row=await owned(account.id,s.draftId);
         if(!confirmation&&row?.version!==before?.version)fail('The draft changed while processing. Review the latest draft and retry.',409);

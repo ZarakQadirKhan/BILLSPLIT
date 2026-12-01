@@ -15,10 +15,12 @@
   "dependencies": {
     "@tesseract.js-data/eng": "1.0.0",
     "@vercel/functions": "^3.9.9",
+    "@vercel/queue": "^0.11.1",
     "express": "^5.1.0",
     "lucide-react": "^0.468.0",
     "mongodb": "^7.6.0",
     "nodemailer": "^10.0.10",
+    "ogg-opus-decoder": "^1.7.5",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "tesseract.js": "^6.0.1"

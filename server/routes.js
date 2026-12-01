@@ -1,4 +1,6 @@
 import express from 'express';
+import {createPilot,pilotConfig} from './whatsapp/pilot.js';
+import {webhook} from './whatsapp/webhook.js';
 import { createHash, randomBytes, randomUUID, randomInt } from 'node:crypto';
 import { calculate, billAudience, validateBill, UNASSIGNED } from '../shared/calculations.js';
 import { openDatabase } from './database.js';
@@ -36,7 +38,7 @@ export async function createApi(dataDirectory, options = {}) {
   // One read-only SMTP handshake per server instance. No test messages are sent.
   if (options.background && mail.enabled) options.background(mail.verifySender());
   const getUser = id => db.one('users', { id });
-  const selfUser = row => ({ ...publicUser(row), email: row.email || '', emailVerified: !!row.email_verified, emailNotifications: row.email_notifications !== false, emailConfigured: mail.enabled });
+  const selfUser = row => ({ ...publicUser(row), email: row.email || '', emailVerified: !!row.email_verified, emailNotifications: row.email_notifications !== false, emailConfigured: mail.enabled, whatsAppPilot:pilot.enabled });
   async function deliver() {
     const task = mail.flush().catch(() => { console.error('Email delivery deferred; notifications remain in the outbox.'); });
     if (options.background) options.background(task); else await task;
@@ -116,6 +118,14 @@ export async function createApi(dataDirectory, options = {}) {
     if (!['GET', 'HEAD'].includes(req.method) && req.get('sec-fetch-site') === 'cross-site') return res.status(403).json({ error: 'Cross-site request rejected.' });
     next();
   });
+  const assistant=createBillAssistant({db,knownPeople,validatePublication,publishSavedBill,payments,deliver,processVoice,clock:options.clock,
+    model:options.assistant?.model??createAssistantModel(db),scanPhoto:options.assistant?.scanPhoto??createOpenAIReceiptScanner(db,{...options.openaiScanner,purpose:'assistant'})});
+  const config=options.whatsapp?.config??pilotConfig();
+  const pilot=createPilot({db,assistant,clock:options.clock,...options.whatsapp,config});
+  api.all('/whatsapp/webhook',express.raw({type:'application/json',limit:'1mb',inflate:false}),async(req,res)=>{
+    const response=await webhook({method:req.method,query:new URLSearchParams(req.query),bytes:req.body,signature:req.get('x-hub-signature-256')},config,pilot.accept,pilot.delivery);
+    res.status(response.status).type('text/plain').send(await response.text());
+  });
   api.use(express.json({ limit: '1mb' }));
   api.get('/cron/reminders',async(req,res)=>{
     if(req.method!=='GET'||!validCronSecret(req.get('authorization'),options.cronSecret??process.env.CRON_SECRET))return res.status(401).json({error:'Unauthorized'});
@@ -169,12 +179,14 @@ export async function createApi(dataDirectory, options = {}) {
     res.json({ token: await issueSession(user.id), user: selfUser(user) });
   });
   api.use(requireUser);
-  const assistant=createBillAssistant({db,knownPeople,validatePublication,publishSavedBill,payments,deliver,processVoice,clock:options.clock,
-    model:options.assistant?.model??createAssistantModel(db),scanPhoto:options.assistant?.scanPhoto??createOpenAIReceiptScanner(db,{...options.openaiScanner,purpose:'assistant'})});
+  api.get('/whatsapp/link',async(req,res)=>res.json(await pilot.profile(req.user.id)));
+  api.post('/whatsapp/link',async(req,res)=>res.json(await pilot.linkAction(req.user.id,req.body?.action,req.body?.attempt)));
+  api.use('/assistant',(req,res,next)=>String(req.body?.conversationId||req.path.slice(1)).startsWith('wa-')?res.sendStatus(403):next());
   api.get('/assistant/:conversationId',async(req,res)=>res.json(await assistant.state({account:req.user,conversationId:req.params.conversationId})));
   for(const action of ['turn','confirm']){
     api.post('/assistant/'+action,express.json({type:'application/vnd.paisay.assistant+json',limit:'3mb'}),async(req,res)=>{
       const {conversationId,messageId,input}=req.body??{};
+      if(typeof conversationId==='string'&&conversationId.startsWith('wa-'))fail('Use the WhatsApp conversation.',403);
       res.json(await assistant[action]({account:req.user,conversationId,messageId,input}));
     });
   }
@@ -495,5 +507,5 @@ export async function createApi(dataDirectory, options = {}) {
     if (databaseFailure) console.error('Database request failed:', error.code);
     res.status(error.status || (databaseFailure ? 503 : 400)).json({ error: error.type === 'entity.too.large' ? 'This request is too large.' : databaseFailure ? 'The database is temporarily unavailable. Your unsaved changes are still here.' : error.message || 'Something went wrong. Please try again.' });
   });
-  return { api, db, mail };
+  return { api, db, mail, pilot };
 }

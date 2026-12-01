@@ -111,3 +111,7 @@ Users need one successful online sign-in and completed shell installation on eac
 Background sending is best effort and may be unavailable on Safari/iOS. Foreground/opening the app online and Sync now use the same durable engine; visible pages also check every 30 seconds. Browser eviction or manual site-data clearing may destroy unsent local work. The app provides storage usage and confirmation before clearing offline data. Explain these limits to users instead of promising delivery while the phone is asleep.
 
 Before releasing, run `npm test`, `npm run build`, and the isolated production smoke test documented in README. That harness stops the actual local origin server, verifies reopening from the cached shell, queues a bill, reconnects, and checks exactly-once bill/debt/Smart Offset/events with mocked email. Do not test offline accounting against the production database or use live scan providers. Also check on a physical iPhone; desktop mobile sizing does not prove every Safari lifecycle behavior.
+
+## Optional WhatsApp test-number pilot
+
+Follow the [pilot setup and phone test](docs/whatsapp-pilot.md) after deployment to connect the Meta test sender.

@@ -9,6 +9,7 @@ import {
   Users,
   ArrowRight,
 } from "lucide-react";
+import WhatsAppLink from "./WhatsAppLink.jsx";
 import EmailSettings from "./EmailSettings.jsx";
 import NumberInput from "./NumberInput.jsx";
 export { NumberInput };
@@ -412,6 +413,7 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
           Save profile
         </button>
       </form>
+      {user.whatsAppPilot&&<WhatsAppLink/>}
       <EmailSettings user={user} delivery={emailDelivery} onUpdated={onUpdated} />
       <div className="profile-recovery">
         <h3>Moving to another device?</h3>

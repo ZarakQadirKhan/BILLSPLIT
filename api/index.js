@@ -1,6 +1,5 @@
 import express from 'express';
-import { waitUntil } from '@vercel/functions';
-import { createApi } from '../server/api.js';
+import {getApi} from '../server/vercel-api.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -11,11 +10,6 @@ app.use((req, res, next) => {
   res.set('X-Frame-Options', 'SAMEORIGIN');
   next();
 });
-let ready;
-function getApi() {
-  if (!ready) ready = createApi(undefined, { background: waitUntil }).catch(error => { ready = null; throw error; });
-  return ready;
-}
 app.use('/api', async (req, res, next) => {
   try { const { api } = await getApi(); api(req, res, next); }
   catch (error) {
@@ -29,6 +23,9 @@ app.use('/api', async (req, res, next) => {
 export default function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const route = req.query?.__route ?? url.searchParams.get('__route');
-  if (typeof route === 'string') req.url = `/api/${route.replace(/^\/+/, '')}`;
+  if (typeof route === 'string') {
+    url.searchParams.delete('__route');
+    req.url = '/api/'+route.replace(/^\/+/, '')+url.search;
+  }
   return app(req, res);
 }

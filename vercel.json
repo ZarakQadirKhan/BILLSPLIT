@@ -12,9 +12,22 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 300
+    },
+    "api/wa-consumer.js": {
+      "maxDuration": 300,
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "wa-inbound"
+        }
+      ]
     }
   },
   "rewrites": [
+    {
+      "source": "/api/whatsapp/webhook",
+      "destination": "/api/wa-webhook"
+    },
     {
       "source": "/api/:path*",
       "destination": "/api/index?__route=:path*"

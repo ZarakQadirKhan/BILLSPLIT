@@ -272,6 +272,7 @@ export function Onboarding({ invite, onSubmit }) {
       <div className="welcome-note">
         <ShieldCheck size={14} /> Payments stay between friends.
       </div>
+      <a href="/privacy.html">Privacy policy</a>
     </section>
   );
 }
@@ -415,6 +416,7 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
       </form>
       {user.whatsAppPilot&&<WhatsAppLink/>}
       <EmailSettings user={user} delivery={emailDelivery} onUpdated={onUpdated} />
+      <a href="/privacy.html">Privacy policy and data deletion</a>
       <div className="profile-recovery">
         <h3>Moving to another device?</h3>
         <p className="muted">

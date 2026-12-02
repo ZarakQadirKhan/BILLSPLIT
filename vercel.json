@@ -25,6 +25,10 @@
   },
   "rewrites": [
     {
+      "source": "/api/whatsapp/relay-probe",
+      "destination": "/api/wa-relay-probe"
+    },
+    {
       "source": "/api/whatsapp/webhook",
       "destination": "/api/wa-webhook"
     },

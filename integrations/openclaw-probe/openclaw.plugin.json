@@ -1,0 +1,8 @@
+{
+  "id": "paisay-dou-probe",
+  "name": "Paisay Dou interception probe",
+  "description": "Test one approved direct chat on a dedicated, model-free Gateway.",
+  "activation": { "onStartup": true },
+  "contracts": { "conversationAccess": ["read"] },
+  "configSchema": { "type": "object", "properties": {}, "additionalProperties": false }
+}

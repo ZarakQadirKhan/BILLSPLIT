@@ -1,0 +1,18 @@
+{
+  "id": "paisay-dou-relay",
+  "name": "Paisay Dou WhatsApp relay",
+  "description": "Forward approved direct messages to Paisay Dou on a dedicated Gateway.",
+  "activation": {
+    "onStartup": true
+  },
+  "contracts": {
+    "conversationAccess": [
+      "read"
+    ]
+  },
+  "configSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  }
+}

@@ -7,7 +7,7 @@ const DAY=86400000;
 const linkHelp='Open your signed-in Paisay Dou profile → WhatsApp pilot. Generate a code and send the LINK message here.';
 const terminal=['sent','uncertain','failed','expired'];
 const safeFail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
-const retry=()=>{throw Error('WhatsApp job needs another attempt.');};
+const retry=()=>safeFail('WhatsApp job needs another attempt.',503);
 const stale='That message arrived out of order. Send your request again to use the current draft.';
 const newReview='There is no matching current review to confirm. Send REVIEW for the bill, or describe the repayment again.';
 
@@ -22,6 +22,10 @@ function assistantFailure(error){
 }
 
 export function pilotConfig(){
+  if(process.env.WHATSAPP_TRANSPORT==='openclaw')return {
+    transport:'openclaw', key:process.env.PD_RELAY_KEY,
+    recipients:(process.env.PD_RELAY_RECIPIENTS||'').split(',').map(n=>n.trim().replace(/^\+/, '')).filter(Boolean)
+  };
   return {recipients:(process.env.WHATSAPP_TEST_RECIPIENTS||'').split(',').map(n=>n.trim().replace(/^\+/, '')).filter(Boolean),token:process.env.WHATSAPP_ACCESS_TOKEN,secret:process.env.META_APP_SECRET,verify:process.env.WHATSAPP_VERIFY_TOKEN,
     phoneId:process.env.WHATSAPP_PHONE_NUMBER_ID,wabaId:process.env.WHATSAPP_BUSINESS_ACCOUNT_ID,version:process.env.WHATSAPP_GRAPH_VERSION||'v23.0'};
 }
@@ -53,7 +57,9 @@ export function parseInbound(body,config){
   return events;
 }
 export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfig(),enqueue,fetcher}){
-  const enabled=pilotEnabled(config);
+  const relay=config.transport==='openclaw';
+  const enabled=relay ? /^[a-f0-9]{64}$/.test(config.key||'') && config.recipients.length>0 &&
+    config.recipients.every(n=>/^[1-9]\d{6,14}$/.test(n)) : pilotEnabled(config);
   const meta=metaClient(config,fetcher),now=()=>clock().getTime();
   const linkFor=userId=>db.one('wa_links',{userId});
   async function profile(userId){
@@ -103,16 +109,16 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
         status:'new',expiresAt:new Date(now()+8*DAY)});
     });
     const job=await db.one('wa_inbox',{id:event.id});
-    if(job&&!terminal.includes(job.status)){
+    if(!relay&&job&&!terminal.includes(job.status)){
       // No HTTP 200 until the queue accepts this durable ID. Meta retries a
       // failed enqueue. Re-enqueue after a lost acknowledgement is harmless.
       if(enqueue)await enqueue(event.id);
       else await processJob(event.id); // local Express runner
     }
   }
-  async function prepare(job,link){
+  async function prepare(job,link,loadMedia){
     const single=(text)=>({pages:[text]});
-    if(!enabled||!config.recipients.includes(job.sender))return single('This is a private five-phone pilot. Ask the owner to approve your number, then link it from your Paisay Dou profile.');
+    if(!enabled||!config.recipients.includes(job.sender))return single('This is a private WhatsApp pilot. Ask the owner to approve your number, then link it from your Paisay Dou profile.');
     if(job.input.kind==='link'){
       if((await db.rateLimit('wa-link:'+job.senderId,600000)).count>8)return single('Too many linking attempts. Try in ten minutes.');
       if(link)return single('This number is already linked. You can unlink it in your Paisay Dou profile.');
@@ -123,7 +129,7 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
     if(!link||link.binding!==job.binding||job.timestamp+1000<link.linkedAt.getTime())return single(linkHelp);
     const account=await db.one('users',{id:link.userId,claimed:true});
     if(!account)return single(linkHelp);
-    const text=job.input.text||'',command=text.toLowerCase();
+    const text=job.input.text||'',command=text.trim().toLowerCase();
     if(command==='next'){
       if(!link.more?.pages?.length||link.more.until<=now())return {pages:['There are no more pages. Send REVIEW to see the active bill.'],keep:true};
       if(job.pageWitness!==link.more.after)return {pages:['Reply directly to the last review page with NEXT.'],keep:true};
@@ -142,17 +148,20 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
       result=await assistant.confirm({...context,input:{action:link.shown.kind,token:link.shown.token}});
     }else{
       let input=job.input;
-      if(['photo','audio'].includes(input.kind))input=await meta.media(input);
+      if(['photo','audio'].includes(input.kind))input=await (loadMedia||meta.media)(input);
       else if(input.kind!=='text')return single('Send text, a receipt photo, or a WhatsApp voice note up to 45 seconds.');
       else if(['review','new bill','cancel'].includes(command))input={kind:({'review':'preview','new bill':'new','cancel':'cancel'})[command]};
       else if(/^open [a-z0-9_-]{1,100}$/i.test(text))input={kind:'draft',id:text.slice(5)};
       result=await assistant.turn({...context,input});
+      if(loadMedia && ['audio','photo'].includes(input.kind) && job.input.caption?.trim()){
+        result=await assistant.turn({...context,messageId:hash(job.id+':caption'),input:{kind:'text',text:job.input.caption}});
+      }
     }
     return {pages:renderResult(result),review:result.review?{token:result.review.token,kind:result.review.kind,expires:result.review.expires}:null};
   }
   const cleanup={input:'',plan:'',sender:'',metaId:'',quoted:'',witness:'',pageWitness:''};
-  async function processJob(id){
-    const first=await db.one('wa_inbox',{id});if(!first||terminal.includes(first.status))return;
+  async function processJob(id,loadMedia){
+    const first=await db.one('wa_inbox',{id});if(!first||terminal.includes(first.status)||(first.transport==='openclaw')!==relay||(relay&&!loadMedia))return;
     const key=first.senderId,lock=randomUUID();
     const acquired=await db.update('wa_streams',{id:key,$or:[{lock:null},{lease:{$lt:clock()}}]},{$set:{lock,lease:new Date(now()+310000)}});
     if(!acquired.matchedCount)retry();
@@ -165,12 +174,12 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
         await finish('uncertain','delivery_unknown');await db.update('wa_links',bound,{$set:{issue:'delivery_unknown'},$unset:{shown:'',more:''}});return;
       }
       if(!enabled||job.timestamp<=now()-DAY){await finish('expired','window_closed');return;}
-      const [head]=await db.many('wa_inbox',{senderId:key,timestamp:{$gt:now()-DAY},status:{$in:['new','ready','sending']}},{sort:{timestamp:1,order:1},limit:1});
+      const [head]=await db.many('wa_inbox',{senderId:key,transport:relay?'openclaw':{$exists:false},timestamp:{$gt:now()-DAY},status:{$in:['new','ready','sending']}},{sort:{timestamp:1,order:1},limit:1});
       if(head?.id!==id)retry();
       const stream=await db.one('wa_streams',{id:key}),link=await db.one('wa_links',{id:key});
       if(job.status==='new'){
         let plan;
-        try{plan=stream.latest>job.timestamp?{pages:[stale],keep:true}:await prepare(job,link);}
+        try{plan=stream.latest>job.timestamp?{pages:[stale],keep:true}:await prepare(job,link,loadMedia);}
         catch(e){
           if(e.name?.startsWith('Mongo'))throw e;
           if(e.category==='token'||e.category==='rate'){await db.update('wa_links',bound,{$set:{issue:e.category}});retry();}
@@ -184,6 +193,7 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
       }
       const live=await db.one('wa_links',{id:key});
       if(job.binding&&(live?.binding!==job.binding||!config.recipients.includes(job.sender))){await finish('expired','unlinked');return;}
+      if(relay)return;
       const [page,...pages]=job.plan.pages;
       const claimed=await db.update('wa_inbox',{id,status:'ready'},{$set:{status:'sending'}});
       if(!claimed.matchedCount)return;
@@ -198,14 +208,50 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
         await finish(issue==='rejected'?'failed':'uncertain',issue);return;
       }
       await db.transaction(async()=>{
-        const review=job.plan.review;
-        if(!job.plan.keep)await db.update('wa_links',bound,{$set:{issue:null,more:pages.length?{pages,after:outboundId,until:job.plan.until||now()+600000,review:review||null}:null,
-          shown:!pages.length&&review?{...review,outboundId,deliveredAt:now()}:null}});
+        await recordReply(job,outboundId);
         await db.update('wa_streams',{id:key,lock},{$max:{latest:job.timestamp}});
-        await db.update('wa_inbox',{id},{$set:{outboundId},$unset:{issue:''}});
         await finish('sent');
       });
     }finally{await db.update('wa_streams',{id:key,lock},{$unset:{lock:'',lease:''}});}
+  }
+  async function recordReply(job,outboundId){
+    const pages=job.plan.pages.slice(1),review=job.plan.review;
+    if(!job.plan.keep)await db.update('wa_links',{id:job.senderId,binding:job.binding},{$set:{
+      issue:null,more:pages.length?{pages,after:outboundId,until:job.plan.until||now()+600000,review:review||null}:null,
+      shown:!pages.length&&review?{...review,outboundId,deliveredAt:now()}:null
+    }});
+    await db.update('wa_inbox',{id:job.id},{$set:{outboundId},$unset:{issue:''}});
+  }
+  async function relayTurn(event,loadMedia){
+    await accept(event);
+    const previous=await db.one('wa_inbox',{id:event.id});
+    if(!previous)safeFail('Expired message.',410);
+    if(previous.digest!==event.digest||previous.senderId!==event.senderId)safeFail('Message identity conflict.',422);
+    await processJob(event.id,loadMedia);
+    return relayReply(event.id,event.senderId);
+  }
+  async function relayReply(id,senderId){
+    const job=await db.one('wa_inbox',{id,senderId,transport:'openclaw'});
+    if(!job)safeFail('Unknown relay message.',404);
+    if(terminal.includes(job.status))return {done:true};
+    if(job.timestamp<=now()-DAY || (job.binding && !(await db.one('wa_links',{id:senderId,binding:job.binding})))){
+      await db.update('wa_inbox',{id,status:'ready'},{$set:{status:'expired'},$unset:cleanup});
+      return {done:true};
+    }
+    if(job.status!=='ready')safeFail('Message is processing.',503);
+    const [page,...rest]=job.plan.pages;
+    return {reply:{text:page+(rest.length?'\nReply NEXT to continue.':''),attachments:[]}};
+  }
+  async function relayAck(id,senderId,status,outboundId){
+    await db.transaction(async()=>{
+      const job=await db.one('wa_inbox',{id,senderId,transport:'openclaw'});
+      if(!job)safeFail('Unknown relay receipt.',404);
+      if(terminal.includes(job.status))return;
+      if(job.status!=='ready')safeFail('Reply is not ready.',409);
+      if(status==='accepted')await recordReply(job,outboundId);
+      else await db.update('wa_links',{id:senderId,binding:job.binding},{$set:{issue:status},$unset:{shown:'',more:''}});
+      await db.update('wa_inbox',{id},{$set:{status:status==='accepted'?'sent':status},$unset:cleanup});
+    });
   }
   async function delivery(status){
     const {id:outboundId,recipient_id:phone}=status;
@@ -222,5 +268,5 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
     await db.update('wa_links',bound,{$set:{issue:'delivery_failed'}});
     await db.update('wa_links',{...bound,$or:[{'shown.outboundId':outboundId},{'more.after':outboundId}]},{$unset:{shown:'',more:''}});
   }
-  return {enabled,profile,linkAction,accept,processJob,delivery};
+  return {enabled,profile,linkAction,accept,processJob,delivery,relayTurn,relayReply,relayAck};
 }

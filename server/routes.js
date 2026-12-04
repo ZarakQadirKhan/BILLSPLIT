@@ -1,3 +1,4 @@
+import {relayRouter} from './whatsapp/relay.js';
 import express from 'express';
 import {createPilot,pilotConfig} from './whatsapp/pilot.js';
 import {webhook} from './whatsapp/webhook.js';
@@ -122,6 +123,7 @@ export async function createApi(dataDirectory, options = {}) {
     model:options.assistant?.model??createAssistantModel(db),scanPhoto:options.assistant?.scanPhoto??createOpenAIReceiptScanner(db,{...options.openaiScanner,purpose:'assistant'})});
   const config=options.whatsapp?.config??pilotConfig();
   const pilot=createPilot({db,assistant,clock:options.clock,...options.whatsapp,config});
+  api.use('/whatsapp/relay',relayRouter(pilot,config));
   api.all('/whatsapp/webhook',express.raw({type:'application/json',limit:'1mb',inflate:false}),async(req,res)=>{
     const response=await webhook({method:req.method,query:new URLSearchParams(req.query),bytes:req.body,signature:req.get('x-hub-signature-256')},config,pilot.accept,pilot.delivery);
     res.status(response.status).type('text/plain').send(await response.text());

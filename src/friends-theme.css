@@ -1,8 +1,11 @@
 /* A sunny, high-contrast palette. Payment states always have text, not just color. */
 .draft-save-status { color:var(--muted); font-size:.85rem; line-height:1.5; }
 .resume-drafts { background:#fff5cf; margin-bottom:22px; }
-.draft-row { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:12px; }
-.draft-row .button { text-align:left; overflow-wrap:anywhere; }
+.draft-row { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; margin-top:10px; }
+.draft-title { overflow-wrap:anywhere; line-height:1.35; }
+.draft-actions { display:flex; flex-wrap:wrap; align-items:center; gap:4px 12px; }
+.draft-actions button { min-height:44px; }
+.draft-actions .draft-discard { color:#963341; }
 .pending-summary { display:flex; justify-content:space-between; align-items:center; gap:16px; width:100%; border:1px solid #e5c87b; border-radius:16px; background:#fff4ce; padding:18px; color:#5c4610; text-align:left; line-height:1.5; }
 .pending-summary strong { white-space:nowrap; }
 .friend-balance { padding:18px 0; }
@@ -37,8 +40,6 @@
   .payment-tabs button { min-height:44px; padding:8px 4px; white-space:normal; }
   .friend-balance>.button { width:100%; min-height:48px; }
   .pending-summary { align-items:flex-start; flex-direction:column; gap:6px; }
-  .draft-row { align-items:stretch; }
-  .draft-row>.button { flex:1; min-width:0; }
   .receipt-option-list { grid-template-columns:1fr; }
   .assignment-tools .button { min-height:44px; }
 }

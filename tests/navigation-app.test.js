@@ -19,12 +19,18 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
   const originalFetch=globalThis.fetch,requests=[],serverBills=[];let disconnected=false;
   globalThis.fetch=async(path,options)=>{
     requests.push([path,options.method || 'GET']);
+    if(path==='/api/bills/remote/discard'){
+      assert.equal(options.method,'POST');
+      assert.deepEqual(JSON.parse(options.body),{version:3});
+      serverBills.splice(0,1);
+      return {ok:true,json:async()=>({ok:true})};
+    }
     assert.equal(path,'/api/state');
     if(disconnected)throw Error('Network offline');
     return {ok:true,json:async()=>({user,people:[user],bills:serverBills,debts:[],outings:[],events:[],repayments:[]})};
   };
   const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
-  const {configure,render,screen,fireEvent,act,cleanup,waitFor}=await import('@testing-library/react');
+  const {configure,render,screen,fireEvent,act,cleanup,waitFor,within}=await import('@testing-library/react');
   configure({asyncUtilTimeout:8000});
   const {offlineStore:store}=await vite.ssrLoadModule('/src/offline/storage.js');
   const saveDraft=store.saveDraft,setItem=win.Storage.prototype.setItem;
@@ -130,6 +136,17 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     assert.deepEqual(await store.list('drafts',user.id),[legacy]);
     assert.equal(serverBills.length,1);
     assert.ok(requests.every(([path,method])=>path==='/api/state' && method==='GET'));
+    const remoteRow=screen.getByRole('button',{name:'Continue Remote dinner'}).closest('.draft-row');
+    const discard=within(remoteRow).getByRole('button',{name:'Discard'});
+    win.confirm=()=>false;
+    fireEvent.click(discard);
+    assert.equal(requests.filter(([path])=>path.endsWith('/discard')).length,0);
+    win.confirm=()=>true;
+    fireEvent.click(discard);
+    await waitFor(()=>assert.equal(screen.queryByRole('button',{name:'Continue Remote dinner'}),null));
+    assert.equal(requests.filter(([path])=>path.endsWith('/discard')).length,1);
+    assert.deepEqual(await store.list('drafts',user.id),[legacy]);
+
   }finally{
     store.saveDraft=saveDraft;win.Storage.prototype.setItem=setItem;
     cleanup();await store.close();await vite.close();globalThis.fetch=originalFetch;win.close();

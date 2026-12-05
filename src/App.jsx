@@ -191,6 +191,27 @@ export default function App({voiceServices}={}) {
   const localServerIds=new Set(localDrafts.map(d=>d.bill.id||d.id));
   const homeDrafts=[...localDrafts,...bills.filter(b=>b.status==='draft'&&b.creatorId===user?.id&&!localServerIds.has(b.id))
     .map(b=>({id:b.id,bill:{...b,_localDraftId:b.id},serverOnly:true}))];
+  const [discarding,setDiscarding]=useState(null);
+  async function discardDraft(d,remote){
+    if(discarding)return;
+    const serverId=d.bill.id||remote?.id;
+    if(serverId&&!window.confirm('Discard “'+(d.bill.title||'Untitled bill')+'” from your saved drafts?'))return;
+    setDiscarding(d.id);
+    try{
+      if(serverId)await request('/bills/'+encodeURIComponent(serverId)+'/discard',{
+        method:'POST',body:{version:d.bill.version??remote?.version}
+      });
+      if(!d.serverOnly)await deleteDeviceDraft(user.id,d.id);
+      setLocalDrafts(rows=>rows.filter(row=>row.id!==d.id));
+      if(serverId){
+        setState(s=>s&&({...s,bills:s.bills.filter(b=>b.id!==serverId)}));
+        await refresh({sync:false});
+      }
+      if(route.correctDraftId===d.id)nav.open({screen:'overview'},{replace:true});
+      notify('Draft discarded.');
+    }catch(e){setError(e.message);}
+    finally{setDiscarding(null);}
+  }
   const correction=homeDrafts.find(row=>row.id===route.correctDraftId)?.bill;
   const knownBills=useRef(bills);
   knownBills.current=bills;
@@ -410,18 +431,25 @@ export default function App({voiceServices}={}) {
           )}
           {user&&!loading&&!editor&&!detail&&!outing&&homeDrafts.length>0&&<section className="resume-drafts">
             <strong>Saved drafts</strong>
-            {homeDrafts.map(d=><div className="draft-row" key={d.id}>
-              <button className="button" onClick={()=>{
-                const remote=bills.find(b=>b.id===(d.bill.id||d.id));
-                if(remote?.status==='published'){void deleteDeviceDraft(user.id,d.id);openBill(remote.id);return;}
-                nav.openEditor(!d.bill.id&&remote?.creatorId===user.id?{...d.bill,id:remote.id,version:1}:d.bill);
-              }}>Continue {d.bill.title||'untitled bill'}</button>
-              {route.screen==='overview'&&!connection.offline&&<button className="text-button" aria-label={'Use microphone for '+(d.bill.title||'untitled bill')}
-                onClick={()=>nav.open({screen:'overview',correctDraftId:d.id})}>Use Home mic</button>}
-              {!d.serverOnly&&<button className="text-button" onClick={()=>run(async()=>{
-                await deleteDeviceDraft(user.id,d.id);notify('Device draft discarded.');
-              })}>Discard</button>}
-            </div>)}
+            {homeDrafts.map(d=>{
+              const title=d.bill.title||'untitled bill';
+              const remote=bills.find(b=>b.id===(d.bill.id||d.id));
+              const needsConnection=connection.offline&&!!(d.bill.id||remote);
+              return <div className="draft-row" key={d.id}>
+                <strong className="draft-title">{title}</strong>
+                <div className="draft-actions">
+                  <button className="button" aria-label={'Continue '+title} onClick={()=>{
+                    if(remote?.status==='published'){void deleteDeviceDraft(user.id,d.id);openBill(remote.id);return;}
+                    nav.openEditor(!d.bill.id&&remote?.creatorId===user.id?{...d.bill,id:remote.id,version:1}:d.bill);
+                  }}>Continue</button>
+                  {route.screen==='overview'&&!connection.offline&&<button className="text-button" aria-label={'Use microphone for '+title}
+                    onClick={()=>nav.open({screen:'overview',correctDraftId:d.id})}>Use Home mic</button>}
+                  <button className="text-button draft-discard" disabled={needsConnection||discarding!==null}
+                    onClick={()=>discardDraft(d,remote)}>{discarding===d.id?'Discarding…':'Discard'}</button>
+                </div>
+                {needsConnection&&<small>Connect to discard this saved draft.</small>}
+              </div>;
+            })}
           </section>}
           {loading ? (
             <div className="loading">

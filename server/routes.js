@@ -359,6 +359,7 @@ export async function createApi(dataDirectory, options = {}) {
       if(draftKey){
         // Serialize retries from two tabs before the first insert is visible.
         await db.update('users',{id:req.user.id},{$inc:{bill_revision:1}});
+        if(await db.one('discarded_drafts',{id:draftKey}))fail('This draft was discarded. Start a new bill to save again.',409);
         const saved=await db.one('bills',{id:draftKey});
         if(saved){
           if(saved.creator_id===req.user.id && saved.status==='draft' && saved.version===1 && saved.draft_fingerprint===hash(canonical(bill)))return billResult(saved);
@@ -384,6 +385,22 @@ export async function createApi(dataDirectory, options = {}) {
   }
   api.post('/bills', async (req, res) => res.status(201).json(await saveBill(req)));
   api.put('/bills/:id', async (req, res) => res.json(await saveBill(req, req.params.id)));
+  api.post('/bills/:id/discard',async(req,res)=>{
+    const id=req.params.id,creator_id=req.user.id,version=req.body?.version;
+    if(!Number.isSafeInteger(version)||version<1)fail('Refresh this draft and try again.');
+    await db.transaction(async()=>{
+      if(await db.one('discarded_drafts',{id,creator_id}))return;
+      const row=await db.one('bills',{id,creator_id});
+      if(!row)fail('Draft unavailable.',404);
+      if(row.status!=='draft')fail('This bill has been published. Only drafts can be discarded.',409);
+      if(row.version!==version)fail('This draft changed. Refresh and review it before discarding.',409);
+      const removed=await db.remove('bills',{id,creator_id,status:'draft',version});
+      if(!removed.deletedCount)fail('This draft changed. Refresh and try again.',409);
+      // Retain only the identifier and owner so an old save cannot recreate the bill.
+      await db.insert('discarded_drafts',{id,creator_id});
+    });
+    res.json({ok:true});
+  });
   async function validatePublication(row,userId) {
     const bill = validateBill(row.data), result = calculate(bill);
     const guestIds=billAudience(bill).filter(isGuestId);

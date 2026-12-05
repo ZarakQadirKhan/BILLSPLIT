@@ -14,12 +14,19 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
   Object.defineProperty(globalThis,'navigator',{value:win.navigator,configurable:true});
   win.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   win.scrollTo=()=>{};
-  const user={id:'local-user',name:'Local user',claimed:true,emailVerified:true};
+  const user={whatsAppLinked:true,id:'local-user',name:'Local user',claimed:true,emailVerified:true};
   const friend={id:'local-friend',name:'Ride friend',claimed:true};
   localStorage.setItem('tab-together-session','test-session');
   const originalFetch=globalThis.fetch,requests=[],serverBills=[];let disconnected=false;
   globalThis.fetch=async(path,options)=>{
     requests.push([path,options.method || 'GET']);
+    if(path==='/api/whatsapp/link'){
+      if(options.body){
+        assert.deepEqual(JSON.parse(options.body),{action:'approve',attempt:'pending-attempt'});
+        user.whatsAppLinked=true;
+      }
+      return Response.json(user.whatsAppLinked?{enabled:true,linked:'1234'}:{enabled:true,pending:'1234',pendingId:'pending-attempt'});
+    }
     if(path==='/api/bills/remote/discard'){
       assert.equal(options.method,'POST');
       assert.deepEqual(JSON.parse(options.body),{version:3});
@@ -152,6 +159,17 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     assert.equal(requests.filter(([path])=>path.endsWith('/discard')).length,1);
     assert.deepEqual(await store.list('drafts',user.id),[legacy]);
 
+    // An existing unlinked profile cannot open the ledger, including from its offline cache.
+    cleanup();user.whatsAppLinked=false;render(React.createElement(App));
+    await screen.findByRole('button',{name:'Approve this phone'});
+    assert.equal(screen.queryByRole('button',{name:homeButton}),null);
+    assert.equal(screen.queryByText('Saved drafts'),null);
+    disconnected=true;cleanup();render(React.createElement(App));
+    await screen.findByText(/Connect to the internet to verify/);
+    disconnected=false;click('Try again');
+    fireEvent.click(await screen.findByRole('button',{name:'Approve this phone'}));
+    await screen.findByRole('button',{name:homeButton});
+    assert.deepEqual(await store.list('drafts',user.id),[legacy]);
   }finally{
     store.saveDraft=saveDraft;win.Storage.prototype.setItem=setItem;
     cleanup();await store.close();await vite.close();globalThis.fetch=originalFetch;win.close();

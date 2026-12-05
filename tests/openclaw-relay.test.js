@@ -75,7 +75,7 @@ test('authenticated multipart reaches linked assistant, accepts real Opus, proce
     await client.ack(m,{outcome:'accepted',outbound});return {reply,outbound};
   }
   try{
-    await app.user('alice');await app.user('bob');await app.link('alice','bob');
+    await app.user('alice',{linked:false});await app.user('bob',{linked:false});await app.link('alice','bob');
     const unlinked=m(phones[0],'hello');assert.match(await client.event(unlinked,{}),/link/i);
     await client.ack(unlinked,{outcome:'accepted',outbound:'first'});
     await assert.rejects(backend({...settings,PD_RELAY_KEY:'b'.repeat(64)},fetcher).event(unlinked,{}),{status:401});

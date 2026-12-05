@@ -1,3 +1,4 @@
+import {linkTestProfiles} from './helpers/linked-profiles.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -15,6 +16,7 @@ test('partial and combined repayments are atomic, private, bounded, retry-safe a
   const alice=(await call('/register',null,{name:'Alice',username:'alice'})).data;
   const bob=(await call('/register',null,{name:'Bob',username:'bob'})).data;
   const eve=(await call('/register',null,{name:'Eve',username:'eve'})).data;
+  await linkTestProfiles(db,alice.user.id,bob.user.id,eve.user.id);
   // Synthetic verified users and bills, in an isolated test database only.
   for(const [u,email] of [[alice,'alice@example.test'],[bob,'bob@example.test']]) await db.update('users',{id:u.user.id},{$set:{email,email_verified:true,email_notifications:true}});
   async function debt(id,amount,creditor=bob.user.id,extra={}) {

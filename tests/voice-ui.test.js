@@ -13,7 +13,7 @@ test('Home hold gesture, saved corrections, expense routing and manual entry in 
     indexedDB:new IDBFactory(),HTMLElement:win.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
   Object.defineProperty(globalThis,'navigator',{value:win.navigator,configurable:true});
   win.HTMLDialogElement.prototype.showModal=function(){this.open=true;};win.scrollTo=()=>{};
-  const user={id:'ali',name:'Ali',claimed:true}, sara={id:'sara',name:'Sara',claimed:true};
+  const user={whatsAppLinked:true,id:'ali',name:'Ali',claimed:true}, sara={id:'sara',name:'Sara',claimed:true};
   localStorage.setItem('tab-together-session','test-only');
   const originalFetch=globalThis.fetch,requests=[];
   globalThis.fetch=async(path,options)=>{

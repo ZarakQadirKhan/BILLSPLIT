@@ -1,3 +1,4 @@
+import {linkTestProfiles} from './helpers/linked-profiles.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -17,6 +18,7 @@ test('rejected repayments restore dues and reminders without resetting scoreboar
   const base=`http://127.0.0.1:${server.address().port}/api`;
   async function call(path,user,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{...(user?{Authorization:`Bearer ${user.token}`} :{}),...(body?{'Content-Type':'application/json'}:{})},body:body&&JSON.stringify(body)});return {status:r.status,data:await r.json()};}
   const users=[];for(const name of ['Ali','Sara','Hamza','Stranger'])users.push((await call('/register',null,{name,username:name.toLowerCase()})).data);
+  await linkTestProfiles(db,...users.map(u=>u.user.id));
   const [ali,sara,hamza,stranger]=users;
   for(const user of [sara,hamza]) await db.insert('contacts',{id:`${ali.user.id}:${user.user.id}`,owner_id:ali.user.id,person_id:user.user.id});
   for(const user of [ali,sara,hamza])await db.update('users',{id:user.user.id},{$set:{email:`${user.user.username}@example.test`,email_verified:true,email_notifications:true}});

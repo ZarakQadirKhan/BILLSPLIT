@@ -9,7 +9,7 @@ export function sanitizeState(state){
  if(!state?.user?.id)throw Error('No active profile');
  const person=p=>pick(p,['id','name','username','claimed']);
  const bills=(state.bills||[]).slice(0,100).flatMap(b=>{try{return [{...draftSnapshot(b),publishedAt:b.publishedAt,createdAt:b.createdAt}];}catch{return [];}});
- return {user:person(state.user),guests:(state.guests||[]).map(g=>({...person(g),guest:true})),billGuests:(state.billGuests||[]).map(g=>({...person(g),guest:true})),people:(state.people||[]).map(person),outings:(state.outings||[]).map(o=>({id:o.id,title:o.title,members:[...o.members],creatorId:o.creatorId,version:o.version})),bills,
+ return {user:{...person(state.user),whatsAppLinked:state.user.whatsAppLinked===true},guests:(state.guests||[]).map(g=>({...person(g),guest:true})),billGuests:(state.billGuests||[]).map(g=>({...person(g),guest:true})),people:(state.people||[]).map(person),outings:(state.outings||[]).map(o=>({id:o.id,title:o.title,members:[...o.members],creatorId:o.creatorId,version:o.version})),bills,
   debts:(state.debts||[]).filter(d=>d.debtor_id===state.user.id||d.creditor_id===state.user.id||(state.guests||[]).some(g=>g.id===d.debtor_id)).map(d=>pick(d,['id','bill_id','debtor_id','creditor_id','guest_owner_id','amount','paid_amount','offset_amount','pending_amount','status','assigned_at'])),repayments:[],events:[],scoreboard:[],friendRequests:[],emailDelivery:null};
 }
 export function createOfflineStore({indexedDB=globalThis.indexedDB,name=DB_NAME}={}){
@@ -34,6 +34,14 @@ export function createOfflineStore({indexedDB=globalThis.indexedDB,name=DB_NAME}
  return {open,transaction,get,list,put,key,
   async close(){if(opening)(await opening).close();opening=null;},
   async bind(state,token,isCurrent=()=>true){const snapshot=sanitizeState(state),userId=state.user.id,at=Date.now();await transaction(['auth','meta','cached_state','guest_queue'],async(t,r)=>{for(const guest of snapshot.guests)await r(t('guest_queue').delete(guest.id));if(!isCurrent())throw Error('Session changed');await r(t('auth').put({id:'current',userId,token}));await r(t('meta').put({id:'active',userId}));await r(t('cached_state').put({id:userId,userId,schemaVersion:CACHE_VERSION,state:snapshot,lastSync:at}));if(!isCurrent())throw Error('Session changed');});return at;},
+  async markWhatsAppUnlinked(token){
+   await transaction(['auth','cached_state'],async(t,r)=>{
+    const auth=await r(t('auth').get('current'));
+    if(!token||auth?.token!==token)return;
+    const saved=await r(t('cached_state').get(auth.userId));
+    if(saved)await r(t('cached_state').put({...saved,state:sanitizeState({user:{...saved.state.user,whatsAppLinked:false}})}));
+   });
+  },
   async invalidate(token){await transaction(['auth','meta'],async(t,r)=>{const a=await r(t('auth').get('current'));if(!token||a?.token===token){await r(t('auth').clear());await r(t('meta').delete('active'));}});},
   async cached(token){return transaction(['auth','meta','cached_state'],async(t,r)=>{const a=await r(t('auth').get('current')),active=await r(t('meta').get('active'));if(!token||a?.token!==token||a.userId!==active?.userId)return null;const row=await r(t('cached_state').get(a.userId));return row?.schemaVersion===CACHE_VERSION?row:null;},'readonly');},
   async saveDraft(userId,id,bill){const snapshot=draftSnapshot(bill);await transaction(['drafts','outbox'],async(t,r)=>{if(!bill._queueId&&(await r(t('outbox').index('userId').getAll(userId))).some(x=>x.draftId===id&&x.status!=='cancelled'))return;await r(t('drafts').put({id:key(userId,id),localId:id,userId,schemaVersion:DRAFT_VERSION,bill:snapshot,...bill._draftDefaults?{defaults:draftDefaults(bill._draftDefaults)}:{},queueId:bill._queueId||null,updatedAt:Date.now()}));});},

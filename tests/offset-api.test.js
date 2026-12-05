@@ -1,3 +1,4 @@
+import {linkTestProfiles} from './helpers/linked-profiles.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -15,7 +16,7 @@ async function setup(t){
  const app=express();app.use('/api',api);const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  t.after(async()=>{await new Promise(r=>server.close(r));await db.close();await replica.stop();});
  let seq=0;const base=`http://127.0.0.1:${server.address().port}/api`;
- async function user(){const id=`test-${++seq}`;await db.insert('users',{id,name:id,username:id,claimed:true,email:`${id}@example.test`,email_verified:true});await db.insert('sessions',{id:createHash('sha256').update(id).digest('hex'),user_id:id});return id;}
+ async function user(){const id=`test-${++seq}`;await db.insert('users',{id,name:id,username:id,claimed:true,email:`${id}@example.test`,email_verified:true});await db.insert('sessions',{id:createHash('sha256').update(id).digest('hex'),user_id:id});await linkTestProfiles(db,id);return id;}
  async function call(path,id,body){const r=await fetch(base+path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${id}`,...body?{'Content-Type':'application/json'}:{}},body:body?JSON.stringify(body):undefined});return {status:r.status,data:await r.json()};}
  async function draft(a,b,amount,extra={}){await db.update('contacts',{owner_id:b,person_id:a},{$setOnInsert:{id:`${b}:${a}`,owner_id:b,person_id:a}},{upsert:true});const bill={...newBill(b),title:`Meal ${++seq}`,participants:[a,b],items:[{id:'meal',name:'Food',quantity:1,unitPriceCents:amount,allocations:[{personId:a,quantity:1}]}],...extra};const r=await call('/bills',b,{bill});assert.equal(r.status,201,JSON.stringify(r.data));return r.data;}
  async function publish(a,b,amount,extra){const d=await draft(a,b,amount,extra);const r=await call(`/bills/${d.id}/publish`,b,{version:d.version});assert.equal(r.status,200,JSON.stringify(r.data));return r.data;}

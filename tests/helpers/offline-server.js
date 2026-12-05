@@ -1,3 +1,4 @@
+import {linkTestProfiles} from './linked-profiles.js';
 import express from 'express';
 import {createHash} from 'node:crypto';
 import {MongoMemoryReplSet} from 'mongodb-memory-server-core';
@@ -13,7 +14,7 @@ export async function offlineServer({staticRoot,port=0,voice,assistant,whatsapp,
  async function offline(){const closing=new Promise(r=>server.close(r));server.closeAllConnections();await closing;}
  await online();
  const hash=x=>createHash('sha256').update(x).digest('hex');
- async function user(id){await db.insert('users',{id,name:id==='alice'?'Alice':id==='bob'?'Bob':id,username:id,claimed:true,email:id+'@example.test',email_verified:true,recovery_hash:hash('offline-test-'+id)});await db.insert('sessions',{id:hash(id),user_id:id});return id;}
+ async function user(id,{linked=true}={}){await db.insert('users',{id,name:id==='alice'?'Alice':id==='bob'?'Bob':id,username:id,claimed:true,email:id+'@example.test',email_verified:true,recovery_hash:hash('offline-test-'+id)});await db.insert('sessions',{id:hash(id),user_id:id});if(linked)await linkTestProfiles(db,id);return id;}
  async function link(a,b){for(const [owner_id,person_id] of [[a,b],[b,a]])await db.insert('contacts',{id:owner_id+':'+person_id,owner_id,person_id});}
  async function call(path,user,body){const response=await fetch(base+'/api'+path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${user}`,...body?{'Content-Type':'application/json'}:{}},body:body?JSON.stringify(body):undefined});return {status:response.status,data:await response.json()};}
  const bill=(creator,debtor,amount=50000)=>({...billWithTax(creator),title:'Offline dinner',participants:[creator,debtor],items:[{id:'meal',name:'Dinner',quantity:1,unitPriceCents:amount,allocations:[{personId:debtor,quantity:1}]}]});

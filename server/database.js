@@ -63,7 +63,7 @@ export async function openDatabase(_directory, options = {}) {
     const settings = extra => ({ ...extra, ...(context.getStore() ? { session: context.getStore() } : {}) });
     return {
       kind: 'mongodb',
-      one: (name, filter) => mongo.collection(name).findOne(filter, settings({ projection: { _id: 0 } })),
+      one: (name, filter, extra = {}) => mongo.collection(name).findOne(filter, settings({ projection: { _id: 0 }, ...extra })),
       many: (name, filter = {}, extra = {}) => mongo.collection(name).find(filter, settings({ projection: { _id: 0 }, ...extra })).toArray(),
       insert: (name, doc) => mongo.collection(name).insertOne({ ...doc }, settings()),
       insertMany: (name, docs) => mongo.collection(name).insertMany(docs.map(doc => ({ ...doc })), settings()),

@@ -13,6 +13,8 @@ export async function syncOutbox({store=offlineStore,fetcher=globalThis.fetch,lo
   if(!await store.lease(owner,now()))return;
   try{
    const auth=await store.get('auth','current');if(!auth)return {authRequired:true};
+   const cached=await store.get('cached_state',auth.userId);
+   if(cached?.state?.user?.whatsAppLinked!==true)return;
    await syncGuests(auth,store,fetcher);
    const rows=(await store.list('outbox',auth.userId)).filter(r=>UNSENT.includes(r.status)&&r.status!=='needs_attention'&&r.nextRetryAt<=now()).sort((a,b)=>a.createdAt-b.createdAt||a.operationId.localeCompare(b.operationId));
    for(const candidate of rows){
@@ -38,7 +40,7 @@ export async function syncOutbox({store=offlineStore,fetcher=globalThis.fetch,lo
     }
     async function handle(response){
      if(response.status===401){await update({status:'retrying',lastError:'auth'});await store.invalidate(auth.token);return 'auth';}
-     if([408,429,500,502,503,504].includes(response.status)){await update({status:'retrying',lastError:'temporary',nextRetryAt:now()+retryDelay(row.attemptCount,random,retryAfterMs(response.headers?.get('Retry-After'),now()))});return 'stop';}
+     if([408,428,429,500,502,503,504].includes(response.status)){await update({status:'retrying',lastError:'temporary',nextRetryAt:now()+retryDelay(row.attemptCount,random,retryAfterMs(response.headers?.get('Retry-After'),now()))});return 'stop';}
      let data;try{data=await response.json();}catch{throw Error('network');}
      if(!response.ok||data.status==='rejected'){
       const category=Object.hasOwn(safeErrors,data.code)?data.code:'bill_validation';

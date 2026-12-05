@@ -1,3 +1,4 @@
+import {linkTestProfiles} from './helpers/linked-profiles.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -19,6 +20,7 @@ test('in-app friend requests require consent, keep directory private and allow r
   const ali = (await call('/register', null, { name: 'Ali', username: 'ali' })).data;
   const sara = (await call('/register', null, { name: 'Sara', username: 'sara' })).data;
   const outsider = (await call('/register', null, { name: 'Outsider', username: 'outsider' })).data;
+  await linkTestProfiles(db,ali.user.id,sara.user.id,outsider.user.id);
   await db.update('users', { id: sara.user.id }, { $set: { email: 'private@example.test', payment_details: 'SECRET ACCOUNT' } });
   const old = (await call('/friends', ali.token, { name: 'Old invitation' })).data;
   assert.equal((await call('/people')).status, 401);

@@ -1,3 +1,4 @@
+import {linkTestProfiles} from './helpers/linked-profiles.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -16,6 +17,7 @@ test('MongoDB: settlement, rides, permissions, concurrent actions and durable hi
   const base = `http://127.0.0.1:${server.address().port}/api`;
   async function call(route, token, body, method = body ? 'POST' : 'GET') { const response = await fetch(`${base}${route}`, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type':'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined }); return { status: response.status, data: await response.json() }; }
   const ali = (await call('/register', null, { name: 'Ali', username: 'Ali_123' })).data, stranger = (await call('/register', null, { name: 'Stranger', username: 'stranger' })).data;
+  await linkTestProfiles(db,ali.user.id,stranger.user.id);
   assert.equal((await call('/state')).status, 401);
   const friend = (await call('/friends', ali.token, { name: 'Sara' })).data;
   await call('/profile', ali.token, { name: 'Ali', paymentDetails: 'TEST account — no real transfers' }, 'PATCH');
@@ -25,6 +27,7 @@ test('MongoDB: settlement, rides, permissions, concurrent actions and durable hi
   assert.equal((await call(`/bills/${saved.id}`, stranger.token, { bill:b, version:saved.version }, 'PUT')).status,403);
   assert.equal((await call(`/bills/${saved.id}`, ali.token, { bill:b, version:999 }, 'PUT')).status,409);
   const sara = (await call('/register', null, { name:'Sara', username:'sara', inviteToken:friend.inviteToken })).data;
+  await linkTestProfiles(db,sara.user.id);
   assert.equal((await call('/state', sara.token)).data.bills.length,0, 'other participants cannot see drafts');
   assert.equal((await call('/register', null, { name:'Fake Sara', username:'fake_sara', inviteToken:friend.inviteToken })).status,404);
   const published = await call(`/bills/${saved.id}/publish`, ali.token, { version:saved.version }); assert.equal(published.status,200);

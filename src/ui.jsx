@@ -163,7 +163,7 @@ export function Onboarding({ invite, onSubmit }) {
       <p>
         {recover
           ? "Enter your private recovery code to use your existing profile."
-          : "Choose your name and a unique username. We’ll remember you on this device."}
+          : "Create your profile, then link your approved WhatsApp number to start splitting bills."}
       </p>
       <form
         onSubmit={async (e) => {
@@ -414,7 +414,7 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
           Save profile
         </button>
       </form>
-      {user.whatsAppPilot&&<WhatsAppLink/>}
+      {user.whatsAppPilot&&<WhatsAppLink onLinkChanged={onUpdated}/>}
       <EmailSettings user={user} delivery={emailDelivery} onUpdated={onUpdated} />
       <a href="/privacy.html">Privacy policy and data deletion</a>
       <div className="profile-recovery">

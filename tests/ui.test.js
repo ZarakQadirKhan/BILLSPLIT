@@ -16,7 +16,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
   const { render, screen, fireEvent, cleanup, act, within, waitFor } = await import('@testing-library/react');
   try {
     const { default:BillEditor } = await vite.ssrLoadModule('/src/BillEditor.jsx');
-    const user = { id:'ali',name:'Ali',claimed:true,paymentDetails:'' }, sara = { id:'sara',name:'Sara',claimed:true,paymentDetails:'' };
+    const user = {whatsAppLinked:true, id:'ali',name:'Ali',claimed:true,paymentDetails:'' }, sara = { id:'sara',name:'Sara',claimed:true,paymentDetails:'' };
     const bill = newBill('ali'); bill.title='Dinner'; bill.participants=['ali','sara']; bill.items=[{id:'food',name:'Dinner plates',quantity:2,unitPriceCents:1500000,eligible:true,allocations:[]}]; bill.discount={...bill.discount,type:'percent',rate:50,eligibleCapCents:2000000}; bill.receiptTotalCents=2000000;
     render(React.createElement(BillEditor,{initial:bill,people:[user,sara],user,onAddFriend(){},onProfile(){},onClose(){},onSaved(){},notify(){}}));
     assert.ok(screen.getByText(/10,000.00 saved/));
@@ -507,7 +507,10 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     cleanup();
     history.replaceState(null,"","/");
     const nativeFetch=globalThis.fetch;
-    globalThis.fetch=async url=>({ok:true,json:async()=>String(url).endsWith('/register') ? {token:'synthetic-test-session',recoveryCode:'synthetic-recovery',user} : {user,people:[user],bills:[],debts:[],events:[]}});
+    globalThis.fetch=async url=>({ok:true,json:async()=>String(url).endsWith('/register')
+      ? {token:'synthetic-test-session',recoveryCode:'synthetic-recovery',user}
+      : String(url).endsWith('/whatsapp/link')?{enabled:true}
+      : {user:{...user,whatsAppLinked:false},people:[],bills:[],debts:[],events:[]}});
     try {
       render(React.createElement(App));
       await act(async()=>{});
@@ -515,7 +518,8 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       fireEvent.change(screen.getByLabelText('Username'),{target:{value:'Ali_123'}});
       fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'ali@example.test'}});
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Create my profile'})));
-      assert.ok(screen.getByRole('button',{name:/Split a bill/}));
+      assert.equal(screen.queryByRole('button',{name:/Split a bill/}),null);
+      assert.ok(screen.getByRole('heading',{name:'Link your WhatsApp to continue'}));
       assert.ok(screen.getByRole('heading',{name:'Keep your recovery code safe'}));
       assert.equal(localStorage.getItem('tab-together-session'),'synthetic-test-session');
       cleanup();

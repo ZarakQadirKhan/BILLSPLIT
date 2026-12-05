@@ -1,3 +1,4 @@
+import {linkTestProfiles} from './helpers/linked-profiles.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -32,6 +33,7 @@ test('verified email notifications follow owed → pending approval → confirme
     return { status: response.status, data: await response.json() };
   }
   const a = (await call('/register', null, { name: 'Ali', username: 'ali', email: 'ali@example.test' })).data;
+  await linkTestProfiles(db,a.user.id);
   assert.equal(a.user.emailVerified, false);
   const codeA = sent.at(-1).text.match(/code is (\d{6})/)[1];
   assert.equal((await call('/email/resend', a.token, {})).status, 429, 'resend cooldown prevents mail spam');
@@ -39,6 +41,7 @@ test('verified email notifications follow owed → pending approval → confirme
   assert.equal((await db.one('users', { id: a.user.id })).email_code_attempts, 1, 'invalid attempt is committed');
   assert.equal((await call('/email/verify', a.token, { code: codeA })).data.user.emailVerified, true);
   const b = (await call('/register', null, { name: 'Sara', username: 'sara', email: 'sara@example.test' })).data;
+  await linkTestProfiles(db,b.user.id);
   const codeB = sent.at(-1).text.match(/code is (\d{6})/)[1];
   assert.equal((await call('/email/verify', b.token, { code: codeB })).status, 200);
   const friend = (await call('/friends', a.token, { name: 'Sara' })).data;

@@ -103,10 +103,17 @@ test('signed WhatsApp messages link both identities, attach media, review, publi
     assert.match(await send(incoming(sender,'yes')),/no matching/);
   }
   try{
-    const [a,b]=phones;await app.user('alice');await app.user('bob');await app.link('alice','bob');
+    const [a,b]=phones;await app.user('alice',{linked:false});await app.user('bob',{linked:false});await app.link('alice','bob');
     assert.equal((await app.call('/whatsapp/link','unknown',{action:'issue'})).status,401);
     assert.match(await send(incoming(a,'I owe')),/Generate a code/);assert.equal(ai.length,0);
-    await link('alice',a);await link('bob',b);
+    const setup=(await app.call('/state','alice')).data;
+    assert.equal(setup.user.whatsAppLinked,false);
+    assert.deepEqual(setup.people,[]);
+    assert.equal((await app.call('/bills','alice',{bill:app.bill('alice','bob')})).status,428);
+    await link('alice',a);
+    assert.equal((await app.call('/state','alice')).data.user.whatsAppLinked,true);
+    assert.equal((await app.call('/whatsapp/link','alice')).data.remindersAllowed,false);
+    await link('bob',b);
     assert.match(await send(incoming(a,{type:'image',image:{id:'123',mime_type:'image/jpeg'}})),/Lunch|Karahi/);
     assert.deepEqual(scans,['alice']);
     const review=await send(incoming(a,'Bob ate it and I paid'),false);assert.match(review,/Before Smart Offset/);assert.match(review,/Reply YES/);
@@ -160,6 +167,25 @@ test('signed WhatsApp messages link both identities, attach media, review, publi
     assert.ok(out.every(reply=>phones.includes(reply.to)));
     const beforeUnlink=out.length;
     const staleJob=await webhook(incoming(a,'Outstanding'));await app.call('/whatsapp/link','alice',{action:'unlink'});await app.pilot.processJob(staleJob);
+    assert.equal((await app.call('/state','alice')).data.user.whatsAppLinked,false);
+    assert.equal((await app.call('/offline-publications','alice',{})).status,428);
     assert.equal(out.length,beforeUnlink);assert.match(await send(incoming(a,'Outstanding')),/Generate a code/);
   }finally{await app.close();}
+});
+
+test('registering or recovering a profile cannot skip mandatory phone verification',async t=>{
+  const app=await offlineServer({whatsapp:{config:config()}});
+  t.after(()=>app.close());
+  const created=await app.call('/register',null,{name:'New member',username:'newmember',whatsAppLinked:true});
+  assert.equal(created.status,201);
+  const recovered=await app.call('/recover',null,{code:created.data.recoveryCode});
+  assert.equal(recovered.status,200);
+  for(const session of [created.data.token,recovered.data.token]){
+    const setup=await app.call('/state',session);
+    assert.equal(setup.data.user.whatsAppLinked,false);
+    assert.deepEqual(setup.data.bills,[]);
+    assert.equal((await app.call('/whatsapp/link',session)).data.enabled,true);
+    assert.equal((await app.call('/repayments',session,{})).status,428);
+    assert.equal((await app.call('/admin/history',session)).status,428);
+  }
 });

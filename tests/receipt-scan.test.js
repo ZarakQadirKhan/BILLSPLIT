@@ -1,3 +1,4 @@
+import {linkTestProfiles} from './helpers/linked-profiles.js';
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
@@ -114,6 +115,7 @@ test("authenticated scan route enforces consent, limits, privacy and shared dail
     body: JSON.stringify({ name: "Test", username: "receipt_tester" }),
   });
   const { token, user } = await register.json();
+  await linkTestProfiles(db,user.id);
   const send = (headers = {}, body = photo) =>
     fetch(`${base}/scan-receipt`, {
       method: "POST",

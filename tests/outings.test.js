@@ -1,3 +1,4 @@
+import {linkTestProfiles} from './helpers/linked-profiles.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
@@ -43,10 +44,13 @@ test('outings enforce membership, draft privacy, bill ownership and durable repa
   async function call(path,token,body,method=body?'POST':'GET'){const r=await fetch(base+path,{method,headers:{...(token?{Authorization:`Bearer ${token}`} :{}),...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});return {status:r.status,data:await r.json()};}
   const ali=(await call('/register',null,{name:'Ali',username:'outing_ali'})).data;
   const stranger=(await call('/register',null,{name:'Stranger',username:'outing_stranger'})).data;
+  await linkTestProfiles(db,ali.user.id,stranger.user.id);
   const invitation=(await call('/friends',ali.token,{name:'Sara'})).data;
   const sara=(await call('/register',null,{name:'Sara',username:'outing_sara',inviteToken:invitation.inviteToken})).data;
+  await linkTestProfiles(db,sara.user.id);
   const hamzaInvite=(await call('/friends',ali.token,{name:'Hamza'})).data;
   const hamza=(await call('/register',null,{name:'Hamza',username:'outing_hamza',inviteToken:hamzaInvite.inviteToken})).data;
+  await linkTestProfiles(db,hamza.user.id);
   await call('/profile',ali.token,{name:'Ali',paymentDetails:'TEST account'},'PATCH');
   const members=[ali.user.id,sara.user.id,hamza.user.id];
   assert.equal((await call('/outings',null,{title:'No access',members})).status,401);

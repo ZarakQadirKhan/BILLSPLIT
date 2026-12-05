@@ -24,7 +24,7 @@ test('admin authorization, private ledger, preview, last-minute changes and one-
       'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)});
     return {status:response.status,data:response.headers.get('content-type')?.includes('json')?await response.json():null};
   }
-  for(const id of ['admin','alice','bob','pending','changed','late','off','unlinked','outside','optout'])await app.user(id);
+  for(const id of ['admin','alice','bob','pending','changed','late','off','unlinked','outside','optout'])await app.user(id,{linked:['admin','bob'].includes(id)});
   await db.insert('guests',{id:'guest-private',name:'Visitor',owner_id:'admin'});
   for(const [path,body] of [['/admin/ledger'],['/admin/history'],['/admin/preview',{}],['/admin/batches/test'],['/admin/batches/test/confirm',{}]]){
     assert.equal((await call(path,'bob',body)).status,403);
@@ -47,6 +47,7 @@ test('admin authorization, private ledger, preview, last-minute changes and one-
   assert.equal((await call('/admin/ledger?q=missing','admin')).data.count,0);
 
   for(const [i,id] of ['alice','bob','changed','late','optout','off','outside'].entries()){
+    if(id==='bob')await db.remove('wa_links',{userId:id});
     await db.insert('wa_links',{id:hash(phone(i+1)),userId:id,binding:'binding-'+id,last4:phone(i+1).slice(-4)});
     if(id==='off')continue;
     const profile=(await call('/whatsapp/link',id)).data;

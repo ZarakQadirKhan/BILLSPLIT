@@ -8,7 +8,7 @@ import {loadState} from '../src/offline/client.js';
 import {billWithTax} from './helpers/bills.js';
 import {newRideBill} from '../shared/calculations.js';
 const bill=()=>({...billWithTax('a'),title:'Offline meal',participants:['a','b'],items:[{id:'meal',name:'Meal',quantity:1,unitPriceCents:50000,allocations:[{personId:'b',quantity:1}]}]});
-const state=()=>({user:{id:'a',name:'Ali',claimed:true,recoveryCode:'SECRET',email:'SECRET',paymentDetails:'SECRET'},people:[{id:'a',name:'Ali',claimed:true},{id:'b',name:'B',claimed:true,email:'SECRET',paymentDetails:'SECRET'}],bills:[{...bill(),id:'old',status:'published',photo:'SECRET'}],debts:[{id:'debt',bill_id:'old',amount:100,reference:'SECRET',note:'SECRET'}],outings:[],events:[{message:'SECRET'}],emailDelivery:{body:'SECRET'}});
+const state=()=>({user:{whatsAppLinked:true,id:'a',name:'Ali',claimed:true,recoveryCode:'SECRET',email:'SECRET',paymentDetails:'SECRET'},people:[{id:'a',name:'Ali',claimed:true},{id:'b',name:'B',claimed:true,email:'SECRET',paymentDetails:'SECRET'}],bills:[{...bill(),id:'old',status:'published',photo:'SECRET'}],debts:[{id:'debt',bill_id:'old',amount:100,reference:'SECRET',note:'SECRET'}],outings:[],events:[{message:'SECRET'}],emailDelivery:{body:'SECRET'}});
 async function setup(){const indexedDB=new IDBFactory(),store=createOfflineStore({indexedDB});await store.bind(state(),'test-session');return {store,indexedDB};}
 const response=(status,data,headers={})=>new Response(JSON.stringify(data),{status,headers});
 const success=row=>response(200,{requestId:row.requestId,bill:{id:'published',status:'published'}});
@@ -65,4 +65,31 @@ test('a crash between durable enqueue and editor cleanup cannot resurrect or res
  await store.close();const reopened=createOfflineStore({indexedDB});await reopened.saveDraft('a','source-draft',b);assert.equal((await reopened.list('drafts','a')).length,0);
  const second=await enqueue('a',b,{store:reopened});assert.equal(second.requestId,first.requestId);assert.equal((await reopened.list('outbox','a')).length,1);
  await assert.rejects(enqueue('a',{...b,title:'Changed after queue'},{store:reopened}),/already queued/);await reopened.close();
+});
+
+test('queued bills wait for a verified phone and survive a link being removed',async()=>{
+ const {store}=await setup();
+ try{
+  const row=await enqueue('a',bill(),{store});
+  await store.markWhatsAppUnlinked('different-session');
+  assert.equal((await store.cached('test-session')).state.user.whatsAppLinked,true);
+  await store.markWhatsAppUnlinked('test-session');
+  const locked=(await store.cached('test-session')).state;
+  assert.equal(locked.user.whatsAppLinked,false);
+  assert.deepEqual(locked.bills,[]);
+  for(const user of [{id:'a'}, locked.user]){
+   await store.bind({user},'test-session');
+   let requests=0;
+   await syncOutbox({store,locks:null,fetcher:async()=>{requests++;return success(row);}});
+   assert.equal(requests,0);
+   assert.equal((await store.get('outbox',row.id)).status,'queued');
+  }
+  await store.bind(state(),'test-session');
+  await syncOutbox({store,locks:null,fetcher:async()=>response(428,{code:'whatsapp_link_required'})});
+  assert.equal((await store.get('outbox',row.id)).status,'retrying');
+  assert.ok((await store.get('outbox',row.id)).payload);
+  await retryQueued('a',row.operationId,store);
+  await syncOutbox({store,locks:null,fetcher:async()=>success(row)});
+  assert.equal((await store.get('outbox',row.id)).status,'sent');
+ }finally{await store.close();}
 });

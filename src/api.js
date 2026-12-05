@@ -7,6 +7,11 @@ export async function request(path, options = {}) {
   if(isOffline()&&options.method&&options.method!=='GET'&&!['/recover','/register'].includes(path))throw Error('Connect to the internet to update payments, friends or your profile.');
   let response;try { response = await fetch(`/api${path}`, { ...options, headers, body: options.body && !(options.body instanceof Blob) ? JSON.stringify(options.body) : options.body, cache:'no-store', signal:options.signal||AbortSignal.timeout(12000) }); }catch(error){if(options.signal?.aborted)throw error;setOffline(true);if(typeof window!=='undefined')window.dispatchEvent(new window.Event('paisay-network-lost'));throw Object.assign(Error('You are offline. Your local bills are safe.'),{network:true});}
   if(response.ok)setOffline(false);
+  const unlinked=response.ok&&path==='/whatsapp/link'&&options.body?.action==='unlink';
+  if((response.status===428||unlinked)&&token()===session){
+    await offlineStore.markWhatsAppUnlinked(session).catch(()=>{});
+    if(response.status===428&&typeof window!=='undefined')window.dispatchEvent(new window.Event('paisay-link-required'));
+  }
   if(response.status===401||response.status===403&&path==='/state'){await offlineStore.invalidate(session).catch(()=>{});if(token()===session){localStorage.removeItem('tab-together-session');if(typeof window!=='undefined')window.dispatchEvent(new window.Event('paisay-auth-invalid'));}}
   if (!response.ok) { const data = await response.json().catch(() => ({})); const error = Error(data.error || 'Could not connect. Your unsaved changes are still here.'); error.status = response.status; throw error; }
   return response.json();

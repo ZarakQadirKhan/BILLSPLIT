@@ -750,3 +750,7 @@ h1 {
 .app-shell .mobile-editor-action,.app-shell .toast {bottom:calc(8px + env(safe-area-inset-bottom))}
 .app-shell main {padding-bottom:env(safe-area-inset-bottom)}
 }
+
+.link-onboarding { width:min(100%,34rem); margin:clamp(1rem,8vh,5rem) auto; padding:1rem; }
+.link-onboarding .card { display:grid; gap:1rem; overflow-wrap:anywhere; }
+.link-onboarding .card p { margin:0; line-height:1.5; }

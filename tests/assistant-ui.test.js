@@ -12,7 +12,7 @@ test('obsolete assistant history opens Home and neither Home nor the shared navi
     indexedDB:new IDBFactory(),HTMLElement:win.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true});
   Object.defineProperty(globalThis,'navigator',{value:win.navigator,configurable:true});
   win.HTMLDialogElement.prototype.showModal=function(){this.open=true;};win.scrollTo=()=>{};
-  const user={id:'alice',name:'Alice',claimed:true};
+  const user={whatsAppLinked:true,id:'alice',name:'Alice',claimed:true};
   localStorage.setItem('tab-together-session','fixture');
   win.history.replaceState({paisayNavigation:{stack:'old',key:'chat',index:0}},'','/');
   win.sessionStorage.setItem('paisay-route:alice:chat',JSON.stringify({screen:'assistant'}));

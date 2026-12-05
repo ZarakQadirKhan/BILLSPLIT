@@ -45,6 +45,7 @@ import { draftSnapshot } from '../shared/bill-snapshot.js';
 import {guestLabel,newGuestId} from '../shared/guests.js';
 import {queueGuest,syncGuests} from './offline/guests.js';
 import {offlineStore} from './offline/storage.js';
+import WhatsAppLink from './WhatsAppLink.jsx';
 import AdminDashboard from './AdminDashboard.jsx';
 import BillEditor from "./BillEditor.jsx";
 import BillDetails from "./BillDetails.jsx";
@@ -73,7 +74,8 @@ export default function App({voiceServices}={}) {
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
   const [toast,setToast]=useState('');
-  const nav=useAppNavigation(state,flushEditor,setError);
+  const [signupRecovery,setSignupRecovery]=useState(null);
+  const nav=useAppNavigation(state?.user.whatsAppLinked ? state : null,flushEditor,setError);
   const {route,editor,modal}=nav;
   const view=({outings:'bills',outing:'bills',bill:'bills',editor:'overview'})[route.screen] || route.screen;
   const billSection=['outings','outing'].includes(route.screen)?'outings':'bills';
@@ -99,7 +101,7 @@ export default function App({voiceServices}={}) {
       if(token()!==session)return;
       setOffline(loaded.offline);setConnection(loaded);setState(loaded.state);setError('');
       if(loaded.authRequired){setError('Recover your profile to continue. Unsent bills stay on this device.');return;}
-      if(!loaded.offline&&sync){
+      if(loaded.state?.user.whatsAppLinked&&!loaded.offline&&sync){
         await synchronize();
         if(token()!==session)return;
         const fresh=await loadState({request,token:session,currentToken:token});if(token()!==session)return;setState(fresh.state);setOffline(fresh.offline);setConnection(fresh);
@@ -126,9 +128,12 @@ export default function App({voiceServices}={}) {
     window.addEventListener('online',online);window.addEventListener('paisay-network-lost',lost);window.addEventListener('paisay-auth-invalid',invalid);window.addEventListener('storage',changed);
     const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('paisay-offline-v1'):null;
     if(channel)channel.onmessage=()=>refresh({sync:false});
-    const workerMessage=()=>refresh({sync:false});navigator.serviceWorker?.addEventListener('message',workerMessage);
+    const workerMessage=()=>refresh({sync:false});
+    window.addEventListener('paisay-link-required',workerMessage);
+    navigator.serviceWorker?.addEventListener('message',workerMessage);
     return () => {
       clearInterval(timer);channel?.close();window.removeEventListener('online',online);window.removeEventListener('paisay-network-lost',lost);window.removeEventListener('paisay-auth-invalid',invalid);window.removeEventListener('storage',changed);navigator.serviceWorker?.removeEventListener('message',workerMessage);
+      window.removeEventListener('paisay-link-required',workerMessage);
       document.removeEventListener("visibilitychange", visible);
     };
   }, [refresh, inviteToken]);
@@ -248,7 +253,7 @@ export default function App({voiceServices}={}) {
   };
   useEffect(() => {
     const context = document.modelContext;
-    if (!context?.registerTool || !state) return;
+    if (!context?.registerTool || !state?.user.whatsAppLinked) return;
     const lifecycle = new AbortController();
     Promise.resolve(
       context.registerTool(
@@ -291,10 +296,9 @@ export default function App({voiceServices}={}) {
         ? { code: recovery }
         : { name, username, email, inviteToken },
     });
+    if(data.recoveryCode)setSignupRecovery(data.recoveryCode);
     await saveSession(data.token);
     await refresh();
-    if (data.recoveryCode)
-      setModal({ type: "recovery", code: data.recoveryCode });
     if (!recovery) {
       history.replaceState(history.state, "", location.pathname + location.search);
       setInvite(null);
@@ -336,6 +340,31 @@ export default function App({voiceServices}={}) {
     );
   };
   const detail = bills.find((b) => b.id === detailId);
+  const recoveryCode=signupRecovery || (modal?.type==='recovery' && modal.code);
+  const recoveryDialog=recoveryCode && (
+    <Modal title="Keep your recovery code safe" onClose={()=>signupRecovery?setSignupRecovery(null):setModal(null)}>
+      <p className="muted">Save this private code to reopen your profile on another device. Anyone with it can access your account.</p>
+      <textarea aria-label="Recovery code" readOnly rows={3} value={recoveryCode}/>
+      <button className="button primary full" onClick={async e=>{
+        const field=e.currentTarget.previousElementSibling;
+        try{await navigator.clipboard.writeText(recoveryCode);notify('Recovery code copied.');}
+        catch{field.focus();field.select();}
+      }}><Copy size={17}/> Copy recovery code</button>
+      <small>Creating a new code replaces your previous recovery code.</small>
+    </Modal>
+  );
+  if(user && user.whatsAppLinked!==true)return (
+    <main className="link-onboarding">
+      <section className="card">
+        <h1>Link your WhatsApp to continue</h1>
+        {connection.offline?<p>Connect to the internet to verify your number on this device.</p>:
+          <WhatsAppLink required key={user.id} onLinkChanged={refresh}/>}
+        {error&&<p role="alert">{error}</p>}
+        {connection.offline&&<button className="button" onClick={()=>refresh()}>Try again</button>}
+      </section>
+      {recoveryDialog}
+    </main>
+  );
   return (
     <div className="app-shell">
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
@@ -848,32 +877,7 @@ export default function App({voiceServices}={}) {
           </button>
         </Modal>
       )}
-      {modal?.type === "recovery" && (
-        <Modal
-          title="Keep your recovery code safe"
-          onClose={() => setModal(null)}
-        >
-          <p className="muted">
-            Your device remembers you. Save this private code to reopen your
-            profile on another device. Anyone with it can access your account.
-          </p>
-          <textarea
-            aria-label="Recovery code"
-            readOnly
-            rows={3}
-            value={modal.code}
-          />
-          <button
-            className="button primary full"
-            onClick={() => copy(modal.code)}
-          >
-            <Copy size={17} /> Copy recovery code
-          </button>
-          <small>
-            Creating a new code replaces your previous recovery code.
-          </small>
-        </Modal>
-      )}
+      {recoveryDialog}
       {modal?.type === "copy" && (
         <Modal title="Copy this text" onClose={() => setModal(null)}>
           <textarea

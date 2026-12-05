@@ -110,6 +110,6 @@ Background sending is best effort and may be unavailable on Safari/iOS. Foregrou
 
 Before releasing, run `npm test`, `npm run build`, and the isolated production smoke test documented in README. That harness stops the actual local origin server, verifies reopening from the cached shell, queues a bill, reconnects, and checks exactly-once bill/debt/Smart Offset/events with mocked email. Do not test offline accounting against the production database or use live scan providers. Also check on a physical iPhone; desktop mobile sizing does not prove every Safari lifecycle behavior.
 
-## Optional WhatsApp test-number pilot
+## Required WhatsApp linking
 
-Follow the [pilot setup and phone test](docs/whatsapp-pilot.md) after deployment to connect the Meta test sender.
+Existing and new accounts need a verified phone link to access bills. Before rollout, check that the relay is online and each intended phone is approved on both Vercel and the Windows relay. Unapproved numbers must be added by the organizer. Devices with an older offline cache need one online visit to check their link. Linking leaves payment reminder consent separate. For OpenClaw see [Windows relay setup](docs/openclaw-relay.md). For the Meta test sender see [pilot setup and phone test](docs/whatsapp-pilot.md).

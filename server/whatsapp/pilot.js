@@ -4,7 +4,7 @@ import {inboundContext} from '../assistant-inbound.js';
 import {renderResult} from './render.js';
 
 const DAY=86400000;
-const linkHelp='Open your signed-in Paisay Dou profile → WhatsApp pilot. Generate a code and send the LINK message here.';
+const linkHelp='Open Paisay Dou and sign in. Generate a code on the linking screen and send the LINK message here.';
 const terminal=['sent','uncertain','failed','expired'];
 const safeFail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 const retry=()=>safeFail('WhatsApp job needs another attempt.',503);
@@ -128,7 +128,7 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
       if(link)return single('This number is already linked. You can unlink it in your Paisay Dou profile.');
       const changed=await db.update('wa_codes',{digest:job.input.digest,expiresAt:{$gt:clock()},$or:[{senderId:null},{senderId:job.senderId}]},
         {$set:{senderId:job.senderId,last4:job.sender.slice(-4)}});
-      return single(changed.matchedCount?'Return to your signed-in profile, refresh the linking status, and approve these last four digits: '+job.sender.slice(-4)+'.':'Code expired or unavailable. '+linkHelp);
+      return single(changed.matchedCount?'Return to Paisay Dou, refresh the linking status, and approve these last four digits: '+job.sender.slice(-4)+'.':'Code expired or unavailable. '+linkHelp);
     }
     if(!link||link.binding!==job.binding||job.timestamp+1000<link.linkedAt.getTime())return single(linkHelp);
     const account=await db.one('users',{id:link.userId,claimed:true});

@@ -2,13 +2,14 @@ import {join} from 'node:path';
 import {homedir} from 'node:os';
 import {inbound,allowed,phone,readMedia} from './inbound.js';
 import {Queue} from './queue.js';
+import {outboundReminder} from './reminder.js';
 import {backend,gateway,step} from './worker.js';
 
 const handled=(queued=false)=>({handled:true,queuedFinal:queued,counts:{final:Number(queued),block:0,tool:0}});
 export default {
   id:'paisay-dou-relay',
   register(api){
-    let queue,active;
+    let queue,active,reminding;
     const state=process.env.OPENCLAW_STATE_DIR||join(homedir(),'.openclaw');
     const mediaRoot=join(state,'media','inbound');
     const queueDir=join(state,'paisay-dou-relay');
@@ -40,10 +41,16 @@ export default {
       const client=backend(process.env,fetch,scheduler.signal);
       queue=new Queue(queueDir);
       queue.recover();
+      scheduler.schedule({id:'manual-reminders',delayMs:1000,everyMs:300000,run:()=>{
+        if(reminding)return reminding;
+        reminding=outboundReminder(queue,{api:client,transport:gateway,signal:scheduler.signal,
+          permitted:n=>allowed(config,n)&&selected(n)}).catch(()=>api.logger.info('paisay-relay reminder check deferred')).finally(()=>{reminding=null;});
+        return reminding;
+      }});
       scheduler.schedule({id:'relay-worker',delayMs:0,everyMs:500,run:()=>active=step(queue,{
         api:client,transport:gateway,signal:scheduler.signal,mediaRoot,permitted:n=>allowed(config,n)&&selected(n),
         log:state=>api.logger.info('paisay-relay '+state)
       })});
-    },async stop(){try{await active;}finally{queue?.close();queue=null;}}});
+    },async stop(){try{await Promise.all([active,reminding]);}finally{queue?.close();queue=null;}}});
   }
 };

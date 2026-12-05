@@ -1,4 +1,5 @@
 import {offlineStore} from './storage.js';
+import {withLocalGuests} from './guests.js';
 import {syncOutbox,SYNC_TAG} from './sync.js';
 export const signal=()=>{if(typeof window!=='undefined')window.dispatchEvent(new window.Event('paisay-offline-changed'));};
 let offline=false;
@@ -8,13 +9,13 @@ export async function loadState({request,token,store=offlineStore,currentToken=(
  try{
   const state=await request('/state');if(currentToken()!==token)throw Object.assign(Error('Session changed'),{stale:true});let lastSync=Date.now(),storageError=false;
   try{lastSync=await store.bind(state,token,()=>currentToken()===token);}catch{storageError=true;}
-  return {state,offline:false,lastSync,storageError};
+  return {state:storageError?state:await withLocalGuests(state,store),offline:false,lastSync,storageError};
  }catch(error){
   if([401,403].includes(error.status)){await store.invalidate(token).catch(()=>{});return {state:null,offline:false,authRequired:true};}
   if(currentToken()!==token)throw Object.assign(Error('Session changed'),{stale:true});
   if(!error.network)throw error;
   const cached=await store.cached(token).catch(()=>null);
-  return {state:cached?.state||null,offline:true,lastSync:cached?.lastSync||null,connectOnce:!cached};
+  return {state:await withLocalGuests(cached?.state||null,store),offline:true,lastSync:cached?.lastSync||null,connectOnce:!cached};
  }
 }
 export async function synchronize(){

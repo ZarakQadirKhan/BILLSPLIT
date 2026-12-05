@@ -20,6 +20,7 @@ export const receiptSchema = object({
     minItems: 1,
     maxItems: 200,
     items: object({
+      shareLabel:{type:["string","null"],maxLength:90},
       name: { ...text(200), minLength: 1 },
       quantity: { type: "number", exclusiveMinimum: 0, maximum: 10000 },
       unitPriceCents: amount,
@@ -90,7 +91,7 @@ function check(value, schema, path = "receipt") {
 
 export function normalizeReceipt(value) {
   // Older deployed clients/providers have no paymentOptions field.
-  value={...value,paymentOptions:value.paymentOptions??[]};
+  value={...value,items:value.items?.map(i=>({...i,shareLabel:i.shareLabel??null})),paymentOptions:value.paymentOptions??[]};
   check(value, receiptSchema);
   const warnings = [...value.warnings];
   const items = value.items.map((item) => {
@@ -118,4 +119,13 @@ export function normalizeReceipt(value) {
   )
     warnings.push("Check whether tax applies before or after the discount.");
   return { ...value, items, warnings: warnings.slice(0, 30) };
+}
+
+// A printed diner label must belong to the purchased row. Ignore receipt headers,
+// staff names and text that merely resembles a profile name.
+export function printedDiner(item,title){
+  const match=/^(?:for|diner|ordered by)\s*:\s*([\p{L}][\p{L}\p{M} .’'-]{0,59})$/iu.exec(item.shareLabel?.trim()||'');
+  const name=match?.[1].trim();
+  if(!name||[title,item.name,'me','i','main','maine'].some(v=>v?.trim().toLowerCase()===name.toLowerCase()))return null;
+  return name;
 }

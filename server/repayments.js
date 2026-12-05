@@ -1,5 +1,6 @@
 import { confirmedAmount, pendingAmount, payableAmount, paymentStatus, assertDebtAmounts } from '../shared/payments.js';
 
+import {isGuestId} from '../shared/guests.js';
 import { lockLedgerUsers } from './ledger-locks.js';
 
 const fail=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
@@ -11,22 +12,23 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
     if(!Array.isArray(debtIds)||!debtIds.length||debtIds.length>100||debtIds.some(x=>typeof x!=='string')||new Set(debtIds).size!==debtIds.length) fail('Choose up to 100 unique payments.');
     if(!Number.isSafeInteger(amountCents)||amountCents<=0||amountCents>10000000000) fail('Enter a valid payment amount greater than zero.');
     if(typeof requestId!=='string'||!/^[a-zA-Z0-9-]{8,100}$/.test(requestId)) fail('Refresh the payment form and try again.');
-    const id=`${user.id}:${requestId}`,reference=clean(body.reference,200);
+    const id=`${user.id}:${requestId}`,reference=clean(body.reference,200),note=received?clean(body.note,500):'';
     return db.transaction(async()=>{
       const existing=await db.one('repayments',{id});
       if(existing) {
-        if(existing.amount!==amountCents||JSON.stringify(existing.requestedDebtIds)!==JSON.stringify(debtIds)||existing.reference!==reference||!!existing.recorded_by_creditor!==received) fail('This payment request was already used. Reopen the form.',409);
+        if(existing.amount!==amountCents||JSON.stringify(existing.requestedDebtIds)!==JSON.stringify(debtIds)||existing.reference!==reference||(existing.note||'')!==note&&received||!!(existing.recorded_by_creditor||existing.recorded_by_guest_owner)!==received) fail('This payment request was already used. Reopen the form.',409);
         return existing;
       }
       const requested=await db.many('debts',{id:{$in:debtIds}});
-      if(requested.some(d=>d[received?'creditor_id':'debtor_id']!==user.id))fail('You cannot change these payments.',403);
+      const allowed=d=>d[received?'creditor_id':'debtor_id']===user.id ||
+        (received && isGuestId(d.debtor_id) && d.guest_owner_id===user.id);
+      if(requested.some(d=>!allowed(d)))fail('You cannot change these payments.',403);
       await lockLedgerUsers(db,requested.flatMap(d=>[d.debtor_id,d.creditor_id]));
       const debts=[];
       for(const id of debtIds) {
         const d=await db.one('debts',{id});
-        if(!d||d[received?'creditor_id':'debtor_id']!==user.id) fail(received?'You can only mark payments owed to you as received.':'You can only report your own repayments.',403);
-        const other=received?'debtor_id':'creditor_id';
-        if(debts.length&&d[other]!==debts[0][other]) fail('A combined payment must be between the same two people.');
+        if(!d||!allowed(d)) fail(received?'You can only mark payments owed to you as received.':'You can only report your own repayments.',403);
+        if(debts.length&&(d.debtor_id!==debts[0].debtor_id||d.creditor_id!==debts[0].creditor_id)) fail('A combined payment must be between the same two people.');
         assertDebtAmounts(d);
         debts.push(d);
       }
@@ -37,15 +39,17 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
         const paid=confirmedAmount(d)+(received?amount:0),pending=pendingAmount(d)+(received?0:amount);
         allocations.push({debtId:d.id,billId:d.bill_id,amount}); left-=amount;
         assertDebtAmounts({...d,paid_amount:paid,pending_amount:pending});
-        const changed=await db.update('debts',{id:d.id},{$set:{paid_amount:paid,pending_amount:pending,status:paymentStatus(d.amount,paid,pending),reference,marked_paid_at:now(),updated_at:now(),...(received?{confirmed_at:now()}:{})}});
+        const changed=await db.update('debts',{id:d.id},{$set:{paid_amount:paid,pending_amount:pending,status:paymentStatus(d.amount,paid,pending),reference,...note?{note}:{},marked_paid_at:now(),updated_at:now(),...(received?{confirmed_at:now()}:{})}});
         if(changed.matchedCount!==1)fail('Payment records changed.',409);
       }
-      const payment={id,debtor_id:debts[0].debtor_id,creditor_id:debts[0].creditor_id,amount:amountCents,allocations,requestedDebtIds:debtIds,reference,note:'',status:received?'confirmed':'pending',created_at:now(),...(received?{recorded_by_creditor:true,recorded_by:user.id,reviewed_at:now()}:{})};
+      const payment={id,debtor_id:debts[0].debtor_id,creditor_id:debts[0].creditor_id,amount:amountCents,allocations,requestedDebtIds:debtIds,reference,note,status:received?'confirmed':'pending',created_at:now(),...(received?{recorded_by_creditor:debts[0].creditor_id===user.id,...debts[0].creditor_id!==user.id?{recorded_by_guest_owner:true}:{},recorded_by:user.id,reviewed_at:now()}:{})};
       await db.insert('repayments',payment);
       if(received) {
-        await offset(payment.debtor_id,payment.creditor_id,'payment_received');
-        await event(payment.debtor_id,allocations[0].billId,`${user.name} confirmed receiving your payment. Balances updated.`);
-        await mail.queueRepayment('confirmed',payment,payment.debtor_id);
+        if(!isGuestId(payment.debtor_id)){
+          await offset(payment.debtor_id,payment.creditor_id,'payment_received');
+          await event(payment.debtor_id,allocations[0].billId,`${user.name} confirmed receiving your payment. Balances updated.`);
+          await mail.queueRepayment('confirmed',payment,payment.debtor_id);
+        }
         await mail.queueRepayment('confirmed',payment,payment.creditor_id);
       } else {
         await event(payment.creditor_id,allocations[0].billId,`${user.name} reported a payment. Please confirm the amount received.`);

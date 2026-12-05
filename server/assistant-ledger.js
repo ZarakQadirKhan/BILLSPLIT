@@ -1,3 +1,4 @@
+import {guestLabel,isGuestId} from '../shared/guests.js';
 import {pendingAmount,payableAmount} from '../shared/payments.js';
 import {money} from '../shared/calculations.js';
 
@@ -7,12 +8,14 @@ function select(rows,query,id,labels){
   const q=lower(query);
   const exact=rows.filter(r=>r[id]===query||labels.some(k=>r[k]&&lower(r[k])===q));
   const matches=exact.length?exact:rows.filter(r=>labels.some(k=>r[k]&&lower(r[k]).includes(q)));
-  if(new Set(matches.map(r=>r[id])).size>1)throw Object.assign(Error('More than one match. Choose by '+(id==='personId'?'username':'bill ID')+': '+[...new Set(matches.map(r=>id==='personId'?'@'+r.username:r.title+' ('+r.billId+')'))].join(', ')),{ambiguous:true});
+  if(new Set(matches.map(r=>r[id])).size>1)throw Object.assign(Error('More than one match. Choose by '+(id==='personId'?'username':'bill ID')+': '+[...new Set(matches.map(r=>id==='personId'?(r.username?'@'+r.username:r.person):r.title+' ('+r.billId+')'))].join(', ')),{ambiguous:true});
   return matches;
 }
 export async function ledgerRows(db,userId){
   const debts=await db.many('debts',{$or:[{debtor_id:userId},{creditor_id:userId}]},{sort:{assigned_at:1,id:1}});
   const people=await db.many('users',{id:{$in:debts.map(d=>d.debtor_id===userId?d.creditor_id:d.debtor_id)}},{projection:{id:1,name:1,username:1,_id:0}});
+  const guestIds=debts.map(d=>d.debtor_id).filter(isGuestId);
+  for(const g of await db.many('guests',{id:{$in:guestIds}}))people.push({...g,name:guestLabel(g)});
   const bills=await db.many('bills',{id:{$in:debts.map(d=>d.bill_id)}},{projection:{id:1,'data.title':1,_id:0}});
   return debts.map(d=>{
     const outgoing=d.debtor_id===userId,personId=outgoing?d.creditor_id:d.debtor_id,p=people.find(p=>p.id===personId);

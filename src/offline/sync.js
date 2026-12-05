@@ -1,4 +1,7 @@
 import {offlineStore} from './storage.js';
+import {billAudience} from '../../shared/calculations.js';
+import {isGuestId} from '../../shared/guests.js';
+import {syncGuests} from './guests.js';
 import {safeErrors,UNSENT} from './outbox.js';
 import {publicationPayload,fingerprint,PUBLICATION_VERSION} from '../../shared/publication.js';
 export const SYNC_TAG='paisay-publications-v1';
@@ -10,12 +13,22 @@ export async function syncOutbox({store=offlineStore,fetcher=globalThis.fetch,lo
   if(!await store.lease(owner,now()))return;
   try{
    const auth=await store.get('auth','current');if(!auth)return {authRequired:true};
+   await syncGuests(auth,store,fetcher);
    const rows=(await store.list('outbox',auth.userId)).filter(r=>UNSENT.includes(r.status)&&r.status!=='needs_attention'&&r.nextRetryAt<=now()).sort((a,b)=>a.createdAt-b.createdAt||a.operationId.localeCompare(b.operationId));
    for(const candidate of rows){
+
     if(!await store.lease(owner,now()))break;
     const currentAuth=await store.get('auth','current');if(currentAuth?.token!==auth.token||currentAuth?.userId!==auth.userId)break;
     let row=await store.get('outbox',candidate.id);if(!row||!UNSENT.includes(row.status)||row.status==='needs_attention')continue;
     async function update(fields){await store.transaction(['outbox'],async(t,r)=>{const live=await r(t('outbox').get(row.id));if(live&&live.status!=='sent'&&live.status!=='cancelled'&&live.fingerprint===row.fingerprint)await r(t('outbox').put({...live,...fields,updatedAt:now()}));});await onChange();}
+    // A second tab can queue or edit a bill while the guest uploads are running.
+    // Check the dependencies of this exact fingerprint before freezing it.
+    const guestRows=await Promise.all((row.payload?.bill?billAudience(row.payload.bill):[])
+      .filter(isGuestId).map(id=>store.get('guest_queue',id)));
+    if(guestRows.some(g=>g?.userId===auth.userId&&!g.synced)){
+      if(row.lastError!=='guest_sync')await update({lastError:'guest_sync'});
+      continue;
+    }
     try{
      if(row.schemaVersion!==PUBLICATION_VERSION||await fingerprint(publicationPayload(row.payload.bill,row.payload.base))!==row.fingerprint){await update({status:'needs_attention',lastError:'schema_version'});continue;}
     }catch{await update({status:'needs_attention',lastError:'bill_validation'});continue;}

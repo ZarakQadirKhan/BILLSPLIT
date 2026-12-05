@@ -1,13 +1,21 @@
 import {useCallback,useLayoutEffect,useRef,useState} from 'react';
-import {id} from '../shared/calculations.js';
+import {id,newBill,newRideBill} from '../shared/calculations.js';
 import {deviceDrafts} from './drafts.js';
 import {createNavigation,home} from './navigation.js';
 
-export function useAppNavigation(userId,bills,flushEditor,setError) {
-  const controller=useRef(null), latestBills=useRef(bills), currentEditor=useRef(null);
+export function useAppNavigation(state,flushEditor,setError) {
+  const userId=state?.user?.id;
+  const latest=useRef(state);latest.current=state;
+  const controller=useRef(null), currentEditor=useRef(null);
   const transient=useRef(null), pendingModal=useRef(null);
   const [screen,setScreen]=useState({route:home,editor:null,modal:null});
-  latestBills.current=bills;
+  function freshBill(route){
+    const {user,people,outings=[]}=latest.current;
+    const group=outings.find(o=>o.id===route.outingId);
+    const base=route.kind==='ride'?{...newRideBill(user.id),title:''}:{...newBill(user.id),entryMode:route.kind==='manual'?'manual':'choose'};
+    return {...base,_localDraftId:route.id,outingId:group?.id||null,
+      participants:people.filter(p=>p.claimed&&(!group||group.members.includes(p.id))).map(p=>p.id)};
+  }
 
   const closeOverlay=useCallback(()=>{
     const nav=controller.current;
@@ -54,16 +62,20 @@ export function useAppNavigation(userId,bills,flushEditor,setError) {
         catch {setError('Could not save this draft. Free device storage and try again.');return false;}
       },
       async restore(route) {
+        if(route.screen==='assistant')return {route:home};
         if (route.overlay?.type==='transient' && route.overlay.id!==transient.current?.id) {
           const {overlay,...base}=route;route=base;
         }
         if (route.screen!=='editor') return {route};
         if (currentEditor.current?._localDraftId===route.id) return {route,editor:currentEditor.current};
         const local=(await deviceDrafts(userId)).find(d=>d.id===route.id);
-        const remote=latestBills.current.find(b=>b.id===(local?.bill.id || route.id));
+        const remote=latest.current.bills.find(b=>b.id===(local?.bill.id || route.id));
         if(remote?.status==='published')return {route:{screen:'bill',id:remote.id}};
-        const editor=local?.bill || (remote?.status==='draft' ? {...remote,_localDraftId:route.id} : null);
-        return editor ? {route,editor} : {route:home};
+        let editor=local?.bill || (remote?.status==='draft' ? {...remote,_localDraftId:route.id} : null);
+        if(editor&&!editor.id&&remote?.creatorId===userId)editor={...editor,id:remote.id,version:1};
+        if(editor)return {route,editor};
+        if(route.fresh)return {route,editor:freshBill(route)};
+        return {route:home};
       }
     });
     controller.current=nav;
@@ -76,6 +88,10 @@ export function useAppNavigation(userId,bills,flushEditor,setError) {
     controller.current?.open({screen:'editor',id:editor._localDraftId},{replace,data:{editor,voice}});
   }
   return {...screen,openModal,closeOverlay,openEditor,
+    openFreshEditor(kind,outingId){
+      const route={screen:'editor',id:id(),fresh:true,kind,...outingId?{outingId}:{}};
+      controller.current?.open(route,{data:{editor:freshBill(route)}});
+    },
     open:(route,options)=>controller.current?.open(route,options),
     back:(fallback)=>controller.current?.back(fallback)};
 }

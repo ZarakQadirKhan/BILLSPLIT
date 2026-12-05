@@ -16,6 +16,7 @@ export class Queue {
         seq INTEGER PRIMARY KEY,k TEXT UNIQUE,chat TEXT,created INTEGER,stage TEXT,
         meta TEXT,mime TEXT,file TEXT,data BLOB,reply TEXT,outcome TEXT,outbound TEXT,
         attempts INTEGER DEFAULT 0,due INTEGER DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS reminder_results(id TEXT PRIMARY KEY,receipt TEXT NOT NULL,outcome TEXT NOT NULL,outbound TEXT);
       CREATE INDEX IF NOT EXISTS relay_chat ON jobs(chat,seq);`);
     chmodSync(join(dir,'relay.sqlite'),0o600);
   }
@@ -23,6 +24,17 @@ export class Queue {
     // Only called at exclusive Gateway service startup. Sending may already have succeeded.
     this.db.exec("UPDATE jobs SET stage='ack',outcome='uncertain',reply=NULL WHERE stage='sending'");
   }
+  reminderResult(){
+    return this.db.prepare('SELECT id,receipt,outcome AS status,outbound AS outboundId FROM reminder_results ORDER BY rowid LIMIT 1').get();
+  }
+  reserveReminder(id,receipt){
+    // Persist uncertainty BEFORE crossing the send boundary. On restart we only report the outcome.
+    return this.db.prepare("INSERT OR IGNORE INTO reminder_results VALUES(?,?,'uncertain',NULL)").run(id,receipt).changes===1;
+  }
+  finishReminder(id,status,outbound){
+    this.db.prepare('UPDATE reminder_results SET outcome=?,outbound=? WHERE id=?').run(status,outbound,id);
+  }
+  forgetReminder(id){this.db.prepare('DELETE FROM reminder_results WHERE id=?').run(id);}
   add(record,attachment){
     const {meta,mime,path,invalid}=record;
     const k=messageKey(meta),chat=phone(meta.conversationId),encoded=JSON.stringify(meta);

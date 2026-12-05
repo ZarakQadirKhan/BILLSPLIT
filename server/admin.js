@@ -1,0 +1,230 @@
+import express from 'express';
+import {randomUUID,randomInt} from 'node:crypto';
+import {calculate,money} from '../shared/calculations.js';
+import {confirmedAmount,payableAmount,pendingAmount,offsetAmount} from '../shared/payments.js';
+import {guestLabel} from '../shared/guests.js';
+import {reminderQuote,reminderBalance} from './reminders.js';
+import {reminderQuotes} from './reminder-quotes.js';
+import {lockLedgerUsers} from './ledger-locks.js';
+import {hash} from './whatsapp/meta.js';
+
+const HOUR=3600000, LIMIT=5;
+const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
+export const isAdmin=user=>user?.claimed===true && user.email_verified===true && user.is_admin===true;
+const audit=(db,actor,action,fields={})=>db.insert('admin_audit',{id:randomUUID(),at:new Date(),actor,action,...fields});
+const clean=s=>String(s).replace(/[\p{Cc}\p{Cf}]/gu,' ').trim().slice(0,80);
+const personFields={_id:0,id:1,name:1,username:1,claimed:1};
+async function directory(db){
+  const users=await db.many('users',{},{projection:personFields});
+  const guests=await db.many('guests',{},{projection:{id:1,name:1,_id:0}});
+  return new Map([...users,...guests.map(p=>({...p,guest:true}))].map(p=>[p.id,p]));
+}
+const label=p=>p?.guest?guestLabel(p):p?.username?p.name+' (@'+p.username+')':p?.name||'Unknown participant';
+function totals(debts){
+  return debts.reduce((r,d)=>({payable:r.payable+payableAmount(d),pending:r.pending+pendingAmount(d),
+    settled:r.settled+confirmedAmount(d),offset:r.offset+offsetAmount(d)}),{payable:0,pending:0,settled:0,offset:0});
+}
+async function ledger(db,filters){
+  const people=await directory(db),who=id=>label(people.get(id));
+  const rows=await db.many('bills',['draft','published'].includes(filters.status)?{status:filters.status}:{},{sort:{created_at:-1,id:1}});
+  const byBill=new Map();
+  for(const d of await db.many('debts',{bill_id:{$in:rows.map(b=>b.id)}},{projection:{bill_id:1,debtor_id:1,creditor_id:1,status:1,amount:1,paid_amount:1,offset_amount:1,pending_amount:1,_id:0}})){
+    if(!byBill.has(d.bill_id))byBill.set(d.bill_id,[]);
+    byBill.get(d.bill_id).push(d);
+  }
+  const q=String(filters.q||'').trim().toLowerCase().slice(0,100);
+  const bills=[],pairs=new Map();
+  for(const row of rows){
+    const participants=row.participants.map(who),creator=who(row.creator_id),b=row.data;
+    if(q&&![b.title,b.date,creator,...participants].some(v=>v?.toLowerCase().includes(q)))continue;
+    const debts=byBill.get(row.id)||[],amounts=totals(debts);
+    const state=row.status==='draft'?'draft':amounts.payable?'payable':amounts.pending?'pending':'settled';
+    if(filters.payment && !(filters.payment==='pending'?amounts.pending>0:state===filters.payment))continue;
+    for(const d of debts){
+      const key=JSON.stringify([d.debtor_id,d.creditor_id]);
+      const pair=pairs.get(key)||{from:who(d.debtor_id),to:who(d.creditor_id),...totals([])};
+      pair.payable+=payableAmount(d);
+      pair.pending+=pendingAmount(d);
+      pair.settled+=confirmedAmount(d);
+      pair.offset+=offsetAmount(d);
+      pairs.set(key,pair);
+    }
+    bills.push({id:row.id,title:b.title||'Untitled bill',date:b.date,status:row.status,state,creator,participants,
+      total:calculate(b).total,...amounts,debts:debts.map(d=>({from:who(d.debtor_id),to:who(d.creditor_id),...totals([d])}))});
+  }
+  const page=Math.max(0,Number.parseInt(filters.page,10)||0);
+  const pairPage=Math.max(0,Number.parseInt(filters.pairPage,10)||0);
+  const balances=[...pairs.values()].sort((a,b)=>b.payable-a.payable||a.from.localeCompare(b.from)||a.to.localeCompare(b.to));
+  return {count:bills.length,bills:bills.slice(page*25,(page+1)*25),balanceCount:balances.length,
+    balances:balances.slice(pairPage*25,(pairPage+1)*25)};
+}
+
+export function reminderText(name,total,groups,quote){
+  const head='Hi '+clean(name)+',\n\n'+reminderQuote(quote,clean(name),total)+'\n\nStill to pay: '+money(total)+'\n';
+  const footer='\nAlready transferred money? Open Paisay Dou and tap “I’ve paid” on the bill. Pending payments and settled amounts are excluded.';
+  let text=head,rest=total;
+  for(const [index,g] of groups.entries()){
+    const line='• '+clean(g.name)+': '+money(g.amount)+'\n';
+    if(text.length+line.length+footer.length>3400){
+      text+='• '+(groups.length-index)+' more in Paisay Dou: '+money(rest)+'\n';break;
+    }
+    text+=line;rest-=g.amount;
+  }
+  return text+footer;
+}
+
+export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
+  const timestamp=()=>clock().getTime();
+  const pilotNumbers=new Map((config.recipients||[]).map(n=>[hash(n),n]));
+  function reason(person,link,balance,pending){
+    if(person?.guest)return 'Guest';
+    if(!person?.claimed)return 'Unclaimed profile';
+    if(balance<=0)return pending?'Awaiting payment confirmation':'Nothing payable';
+    if(!link?.binding)return 'WhatsApp is unlinked';
+    if(link.remindersAllowed!==true)return 'WhatsApp reminders are off';
+    if(!enabled||config.transport!=='openclaw'||!pilotNumbers.has(link.id))return 'Outside active relay pilot';
+    return null;
+  }
+  async function preview(actor){
+    if((await db.rateLimit('reminder-preview:'+actor,60000)).count>6)fail(429,'Wait a minute before creating another preview.');
+    return db.transaction(async()=>{
+      const people=await directory(db);
+      const balances=new Map(),links=new Map((await db.many('wa_links',{},{projection:{id:1,binding:1,userId:1,remindersAllowed:1,_id:0}})).map(l=>[l.userId,l]));
+      for(const d of await db.many('debts',{}, {projection:{debtor_id:1,amount:1,status:1,paid_amount:1,pending_amount:1,_id:0}})){
+        const b=balances.get(d.debtor_id)||{total:0,pending:0};b.total+=payableAmount(d);b.pending+=pendingAmount(d);balances.set(d.debtor_id,b);
+      }
+      const recent=new Set((await db.many('reminder_limits',{until:{$gt:timestamp()}})).map(r=>r.id));
+      const rows=[];let eligible=0;
+      for(const [id,p] of people){
+        const {total=0,pending=0}=balances.get(id)||{},link=links.get(id);
+        let skip=reason(p,link,total,pending);
+        if(!skip&&recent.has(id))skip='Already included within 24 hours';
+        if(!skip&&eligible>=LIMIT)skip='Pilot batch limit';
+        if(!skip)eligible++;
+        rows.push({user:id,name:label(p),total,pending,reason:skip,...skip?{}:{binding:link.binding}});
+      }
+      const batch={id:randomUUID(),actor,createdAt:clock(),deleteAfter:new Date(timestamp()+24*HOUR),status:'preview',rows};
+      await db.insert('reminder_batches',batch);
+      return view(batch);
+    });
+  }
+  async function view(batch){
+    const jobs=new Map((await db.many('reminder_jobs',{batch:batch.id})).map(j=>[j.user,j]));
+    const counts={queued:0,dispatching:0,accepted:0,delivered:0,failed:0,uncertain:0,skipped:0,eligible:0};
+    const rows=batch.rows.map(({user,name,total,pending,reason})=>{
+      const j=jobs.get(user),status=j?.status||(reason?'skipped':'eligible');
+      counts[status]++;
+      return {name,total:j?.total??total,pending,reason:j?.reason||reason,status};
+    });
+    return {id:batch.id,createdAt:batch.createdAt,status:batch.status,counts,rows};
+  }
+  async function confirm(actor,id){
+    return db.transaction(async()=>{
+      const b=await db.one('reminder_batches',{id,actor});if(!b)fail(404,'Preview unavailable.');
+      if(b.status==='confirmed')return view(b);
+      if(timestamp()-Number(b.createdAt)>10*60000)fail(409,'Preview expired. Generate a fresh preview.');
+      if(!b.rows.some(r=>!r.reason))fail(409,'There are no eligible recipients.');
+      await db.update('reminder_batches',{id},{$set:{status:'confirmed'},$unset:{deleteAfter:''}});
+      for(const row of b.rows.filter(r=>!r.reason)){
+        const key=hash(JSON.stringify([id,row.user])),prior=await db.one('reminder_limits',{id:row.user});
+        const skip=prior?.until>timestamp();
+        if(!skip)await db.update('reminder_limits',{id:row.user},{$set:{until:timestamp()+24*HOUR}},{upsert:true});
+        await db.insert('reminder_jobs',{id:key,batch:id,user:row.user,binding:row.binding,actor,createdAt:clock(),total:row.total,
+          quote:randomInt(reminderQuotes.length),status:skip?'skipped':'queued',reason:skip?'Already included within 24 hours':null});
+      }
+      await audit(db,actor,'batch confirmed',{batch:id});
+      return view({...b,status:'confirmed'});
+    });
+  }
+  async function expire(){
+    // Past the handoff boundary a crash or timeout may conceal a successful send.
+    for(const [status,filter,next,reason] of [
+      ['dispatching',{started:{$lt:timestamp()-120000}},'uncertain','No Gateway result. Check the private chat before sending another reminder.'],
+      ['queued',{createdAt:{$lt:new Date(timestamp()-HOUR)}},'skipped','Relay did not collect this batch within one hour.']
+    ]){
+      const stale=await db.many('reminder_jobs',{status,...filter},{projection:{id:1,actor:1,batch:1},limit:50});
+      for(const job of stale){
+        await db.transaction(async()=>{
+          const change=await db.update('reminder_jobs',{id:job.id,status,...filter},{$set:{status:next,reason}});
+          if(change.modifiedCount)await audit(db,job.actor,'reminder '+next,{batch:job.batch,job:job.id,reason});
+        });
+      }
+    }
+  }
+  async function next(){
+    await expire();
+    const [j]=await db.many('reminder_jobs',{status:'queued'},{sort:{createdAt:1,id:1},limit:1,projection:{id:1,_id:0}});
+    return {job:j?.id||null};
+  }
+  async function take(id){
+    return db.transaction(async()=>{
+      const job=await db.one('reminder_jobs',{id,status:'queued'});if(!job)return {done:true};
+      // Serialize the final ledger read with publication, repayments and offsets.
+      const actor=await db.one('users',{id:job.actor});
+      const debtor=await db.one('users',{id:job.user});
+      if(!isAdmin(actor)||!debtor?.claimed){
+        const reason=!isAdmin(actor)?'Admin access revoked':'Account unavailable';
+        await db.update('reminder_jobs',{id},{$set:{status:'skipped',reason}});
+        await audit(db,job.actor,'reminder skipped',{batch:job.batch,job:id,reason});
+        return {done:true};
+      }
+      await lockLedgerUsers(db,[job.user,job.actor]);
+      await db.update('wa_links',{userId:job.user,binding:job.binding},{$inc:{reminderChecks:1}});
+      const user=debtor;
+      const link=await db.one('wa_links',{userId:job.user});
+      const {total,groups,pending}=await reminderBalance(db,job.user);
+      let skip=reason(user,link,total,pending);
+      if(!skip && link.binding!==job.binding)skip='WhatsApp link changed';
+      if(!skip && total>job.total)skip='Balance increased. Preview the new amount.';
+      if(!skip && timestamp()-Number(job.createdAt)>HOUR)skip='Batch expired';
+      if(skip){
+        await db.update('reminder_jobs',{id},{$set:{status:'skipped',reason:skip,total}});
+        await audit(db,job.actor,'reminder skipped',{batch:job.batch,job:id,reason:skip});return {done:true};
+      }
+      const creditors=await db.many('users',{id:{$in:[...groups.keys()]}},{projection:personFields});
+      const names=new Map(creditors.map(p=>[p.id,label(p)]));
+      const text=reminderText(user.name,total,[...groups].map(([id,amount])=>({name:names.get(id)||'Bill payer',amount})),job.quote);
+      const receipt=randomUUID();
+      await db.update('reminder_jobs',{id,status:'queued'},{$set:{status:'dispatching',started:timestamp(),receipt,total}});
+      await audit(db,job.actor,'reminder handed to relay',{batch:job.batch,job:id,total});
+      return {id,receipt,to:'+'+pilotNumbers.get(link.id),text,validUntil:timestamp()+15000};
+    });
+  }
+  async function ack(body){
+    const {id,receipt,status,outboundId}=body;
+    if(typeof id!=='string'||typeof receipt!=='string'||!['failed','uncertain','accepted'].includes(status)||
+      (status==='accepted'&&(typeof outboundId!=='string'||!outboundId||outboundId.length>300)))fail(400,'Invalid delivery result.');
+    return db.transaction(async()=>{
+      const j=await db.one('reminder_jobs',{id,receipt});if(!j)fail(404,'Unknown handoff.');
+      if(j.status===status)return;
+      if(!['dispatching','uncertain'].includes(j.status))fail(409,'Delivery result already recorded.');
+      const reason=status==='uncertain'?'Gateway outcome unknown. Inspect the one-to-one WhatsApp chat before any new send.':
+        status==='failed'?'Relay could not send within its local allowlist or Gateway configuration.':null;
+      await db.update('reminder_jobs',{id},{$set:{status,reason,...status==='accepted'?{outboundId}:{}}});
+      await audit(db,j.actor,'relay '+status,{batch:j.batch,job:id});
+    });
+  }
+  async function batch(id){await expire();const b=await db.one('reminder_batches',{id});if(!b)fail(404,'Batch unavailable.');return view(b);}
+  return {preview,confirm,next,take,ack,batch};
+}
+
+export function mountAdmin(api,db,reminders){
+  const router=express.Router();
+  router.use(async(req,res,next)=>{
+    res.set('Cache-Control','private, no-store');
+    const authorized=isAdmin(req.user);
+    const operation=req.path.startsWith('/batches/')?(req.method==='POST'?'confirm batch':'view batch'):
+      ({'/ledger':'view ledger','/preview':'preview batch','/history':'view history'}[req.path]||'unknown operation');
+    await audit(db,req.user.id,authorized?'admin access':'admin access denied',{operation});
+    if(!authorized)return res.status(403).json({error:'Admin access required.'});
+    if((await db.rateLimit('admin:'+req.user.id,60000)).count>60)return res.status(429).json({error:'Too many dashboard requests. Try again in a minute.'});
+    next();
+  });
+  router.get('/ledger',async(req,res)=>res.json(await db.transaction(()=>ledger(db,req.query))));
+  router.post('/preview',async(req,res)=>res.json(await reminders.preview(req.user.id)));
+  router.post('/batches/:id/confirm',async(req,res)=>res.json(await reminders.confirm(req.user.id,req.params.id)));
+  router.get('/batches/:id',async(req,res)=>res.json(await reminders.batch(req.params.id)));
+  router.get('/history',async(req,res)=>res.json({batches:await db.many('reminder_batches',{status:'confirmed'},{sort:{createdAt:-1},limit:30,projection:{id:1,createdAt:1,_id:0}}),
+    audit:await db.many('admin_audit',{},{sort:{at:-1},limit:30,projection:{at:1,actor:1,action:1,operation:1,batch:1,reason:1,subject:1,_id:0}})}));
+  api.use('/admin',router);
+}

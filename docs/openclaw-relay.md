@@ -55,3 +55,7 @@ wsl.exe -d OpenClawGateway -u openclaw -- bash -lc 'systemctl --user restart ope
 ```
 
 Slow startup or maintenance locks can delay channel readiness. Wait for the existing service and linked account. If stopping the pilot, disable the backend transport or deactivate its recipient list, quiesce inbound traffic before disabling the plugin, and restore previous channel and media settings deliberately. The Gateway remains bound to loopback. No inbound Internet port or public callback is required on Windows.
+
+## Admin-initiated payment reminders
+
+The updated worker polls a separate authenticated reminder queue. See [admin setup and delivery results](admin-reminders.md) for consent, deployment and recovery instructions.

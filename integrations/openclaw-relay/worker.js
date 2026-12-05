@@ -40,6 +40,10 @@ export function backend(env,fetcher=fetch,lifetime){
     return result.reply.text;
   }
   return {
+    async reminder(path,data={}){
+      const r=await post('reminders/'+path,JSON.stringify(data),{'content-type':'application/json'});
+      return r.status===204?null:r.json();
+    },
     async event(meta,job){
       const form=new FormData();
       form.append('event',JSON.stringify(meta));

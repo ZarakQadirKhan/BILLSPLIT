@@ -1,3 +1,4 @@
+import {resolveParticipant,CREATE_GUEST} from './guests.js';
 import { id, normalizeBill } from './calculations.js';
 import { separateServings } from './servings.js';
 
@@ -81,13 +82,24 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
   const person=(token,label,fieldKey,allowUnassigned=false)=>{
     const normalized=token.trim().toLowerCase();
     if(['@self','i','me','main','maine'].includes(normalized))return speaker;
-    const matches=people.filter(v=>[v.name,v.username,v.id].some(n=>n?.toLowerCase()===normalized));
-    if(matches.length===1)return matches[0].id;
-    const options=(matches.length?matches:people).map(v=>[v.id,v.username?v.name+' (@'+v.username+')':v.name]);
     const key=fieldKey+'/person';
+    const resolution=resolveParticipant(token,people);
+    const chosen=decisions[key];
+    // Keep an explicit choice if the directory changes before Apply.
+    if(resolution.id){
+      if(chosen==='unassigned:' && allowUnassigned)return null;
+      return people.find(p=>p.id===chosen)?.id || resolution.id;
+    }
+    if(chosen && people.some(v=>v.id===chosen)&&!resolution.options.some(([id])=>id===chosen)){
+      const p=people.find(v=>v.id===chosen);resolution.options.push([p.id,p.name]);
+    }
+    const options=resolution.options;
     if(allowUnassigned)options.push(['unassigned:', 'Leave unassigned']);
     const selected=choose(key,label+' — choose '+token,options);
-    return selected==='unassigned:'?null:selected;
+    if(options.some(([v])=>v===CREATE_GUEST)){
+      controls.find(f=>f.key===key).guestName=token.trim();
+    }
+    return selected==='unassigned:'||selected===CREATE_GUEST?null:selected;
   };
   const number=(key,label,kind)=>{
     const field={key,label,kind}, v=decisions[key], n=Number(v);

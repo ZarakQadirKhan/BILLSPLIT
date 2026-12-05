@@ -21,7 +21,8 @@ test('Home hold gesture, saved corrections, expense routing and manual entry in 
     return {ok:true,json:async()=>({user,people:[user,sara],debts:[],bills:[],outings:[],events:[],repayments:[]})};
   };
   const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
-  const {render,screen,fireEvent,cleanup,act,waitFor,within}=await import('@testing-library/react');
+  const {configure,render,screen,fireEvent,cleanup,act,waitFor,within}=await import('@testing-library/react');
+  configure({asyncUtilTimeout:8000});
   const {offlineStore}=await vite.ssrLoadModule('/src/offline/storage.js');
   const {default:App}=await vite.ssrLoadModule('/src/App.jsx');
   let captures=0,signal,calls=0,denied=false,pendingPermission,resolveClip,body;
@@ -55,13 +56,20 @@ test('Home hold gesture, saved corrections, expense routing and manual entry in 
     let grant;pendingPermission=new Promise(r=>{grant=r;});key('down');key('up');
     await act(async()=>grant());pendingPermission=null;assert.ok(signal.aborted);assert.equal(calls,0);
     pointer('pointerdown');await screen.findByRole('timer');pointer('pointercancel');assert.ok(signal.aborted);assert.equal(calls,0);
+    assert.deepEqual(await offlineStore.list('drafts',user.id),[]);
     await clip({title:'Lunch',items:[row({name:'Karahi',quantity:2,priceCents:100001,servings:[
       [{person:'Sara',quantity:.5},{person:'@self',quantity:.5}],[{person:'@self',quantity:1}]]}),row()],
       discount:{kind:'percent',rate:10,amountCents:null,capCents:null},tax:{kind:'fixed',rate:null,amountCents:0},
       receiptTotalCents:170000,payers:[{person:'Sara',amountCents:null}]},{pointerInput:true});
     away();assert.equal(screen.getByLabelText('Bill name').value,'Lunch');assert.match(screen.getByLabelText('Item 1 name').value,/serving 1/);
     assert.equal(screen.getByLabelText('Item 3 total').value,'450');assert.ok(screen.getByText(/difference$/));
-    const correct=async()=>{fireEvent.click(button('Correct by voice'));await screen.findByRole('button',{name:micLabel});};
+    const correct=async()=>{
+      const title=(screen.queryByLabelText('Ride name')||screen.getByLabelText('Bill name')).value;
+      assert.equal(screen.queryByRole('button',{name:'Correct by voice'}),null);
+      fireEvent.click(button('Back to your space'));
+      await screen.findByRole('button',{name:micLabel});
+      fireEvent.click(await screen.findByRole('button',{name:'Use microphone for '+title}));
+    };
     await correct();assert.ok(screen.getByText(/Correcting Lunch/));
     fireEvent.click(button('Return to draft'));await screen.findByLabelText('Bill name');away();
     await correct();await clip({items:[row({target:'Fries',name:null,quantity:null,priceCents:150000,priceBasis:'unclear'})]});

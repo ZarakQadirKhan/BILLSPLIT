@@ -66,6 +66,7 @@ test('signed WhatsApp messages link both identities, attach media, review, publi
       ai.push({text,speaker:ctx.speaker.id});
       if(providerFailure)throw Error('AI spending limit reached. Continue in the bill editor.');
       if(text==='I paid Alice 200')return {name:'prepare_repayment',args:{recipient:'Alice',amountCents:20000,bills:['Lunch']}};
+      if(text==='Guest ride')return {name:'update_draft',args:{taxBasis:null,patch:proposal({expenseType:'ride',title:'Guest ride',fareCents:60000,passengers:['me','Aaliyah'],payers:[{person:'me',amountCents:null}]})}};
       if(text==='Long dinner')return {name:'update_draft',args:{taxBasis:null,patch:proposal({title:'Long dinner',tax:{kind:'fixed',amountCents:0,rate:null},
         items:Array.from({length:50},(_,i)=>row({name:'Dinner special with salad and freshly baked flatbread for the table '+i,servings:[[{person:'Bob',quantity:1}]]})),payers:[{person:'me',amountCents:null}]})}};
       if(text===transcript)return {name:'update_draft',args:{taxBasis:null,patch:proposal({expenseType:'ride',fareCents:50000,passengers:['me','Alice'],payers:[{person:'me',amountCents:null}]})}};
@@ -142,6 +143,21 @@ test('signed WhatsApp messages link both identities, attach media, review, publi
     time+=601000;
     assert.match(await send(incoming(a,'yes')),/no matching/);
     assert.equal((await app.db.many('debts')).length,1);
+    await send(incoming(a,'new bill'));
+    assert.match(await send(incoming(a,'Guest ride')),/Create guest “Aaliyah”/);
+    assert.equal((await app.db.many('guests')).length,0);
+    const creation=incoming(a,'Create guest Aaliyah');
+    assert.match(await send(creation),/Aaliyah · Guest/);await send(creation);
+    assert.equal((await app.db.many('guests')).length,1);
+    assert.equal((await app.db.many('debts')).length,1);
+    const guestReview=(await app.db.one('wa_links',{id:hash(a)})).shown;
+    const guestYes=incoming(a,'yes',{context:{id:guestReview.outboundId}});
+    assert.match(await send(guestYes),/Bill sent/);await send(guestYes);
+    assert.equal((await app.db.many('debts')).length,2);
+    await send(incoming(a,'new bill'));
+    assert.match(await send(incoming(a,'Guest ride')),/Reply YES to send/);
+    assert.equal((await app.db.many('guests')).length,1);
+    assert.ok(out.every(reply=>phones.includes(reply.to)));
     const beforeUnlink=out.length;
     const staleJob=await webhook(incoming(a,'Outstanding'));await app.call('/whatsapp/link','alice',{action:'unlink'});await app.pilot.processJob(staleJob);
     assert.equal(out.length,beforeUnlink);assert.match(await send(incoming(a,'Outstanding')),/Generate a code/);

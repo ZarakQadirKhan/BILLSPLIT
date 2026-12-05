@@ -1,3 +1,5 @@
+import {CREATE_GUEST,newGuestId,guestLabel} from '../shared/guests.js';
+import {guestProfile,saveGuest} from './guests.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {billAudience,money} from '../shared/calculations.js';
 import {canonical} from '../shared/publication.js';
@@ -30,7 +32,8 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
   const owned=(user,id)=>id?db.one('bills',{id,creator_id:user,status:'draft'}):null;
   async function profiles(user,row){
     const ids=await knownPeople(user);
-    return db.many('users',{id:{$in:[...ids,...(row?.participants||[])]},$or:[{claimed:true},{id:{$in:row?.participants||[]}}]},{projection:{id:1,name:1,username:1,claimed:1,_id:0}});
+    const users=await db.many('users',{id:{$in:[...ids,...(row?.participants||[])]},$or:[{claimed:true},{id:{$in:row?.participants||[]}}]},{projection:{id:1,name:1,username:1,claimed:1,_id:0}});
+    return [...users,...(await db.many('guests',{owner_id:user})).map(guestProfile)];
   }
   function scope(account,conversationId){
     if(!account?.id)fail('Sign in first.',401);
@@ -52,11 +55,21 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
     if(['new','cancel','change','preview'].includes(input.kind))return {name:input.kind,args:{}};
     if(input.kind==='draft'&&safeId(input.id))return {name:'draft',args:{id:input.id}};
     if(input.kind==='answers')return validAssistantCall({name:'answer_fields',args:{answers:input.answers}});
-    const context={speaker:{id:user.id,name:user.name},people:people.slice(0,100).map(({id,name,username})=>({id,name,username})),
+    const context={speaker:{id:user.id,name:user.name},people:people.slice(0,100).map(p=>({id:p.id,name:p.name,username:p.username,...p.guest?{label:guestLabel(p)}:{}})),
       draft:base?voiceContext(base):null,receiptOptions:s.receiptOptions,fields:s.needs,intent:s.intent,lastQuestion:s.last};
     if(input.kind==='text'){
       if(typeof input.text!=='string'||!input.text.trim()||input.text.length>4000)fail('Enter a message of up to 4,000 characters.');
       const text=input.text.trim(),view=shortcuts.find(v=>v.toLowerCase()===text.toLowerCase());
+      const choices=[];
+      for(const need of s.needs.filter(n=>n.key.endsWith('/person'))){
+        for(const [value,label] of need.options||[]){
+          const normalized=text.replace(/[“”"]/g,'').toLowerCase();
+          if(normalized===label.replace(/[“”"]/g,'').toLowerCase())choices.push({key:need.key,value});
+        }
+      }
+      if(choices.length)return {name:'answer_fields',args:{answers:choices[0].value===CREATE_GUEST?choices:[choices[0]]}};
+      const create=/^create guest ["“]?([^"“”\n]{1,60}?)["”]?$/iu.exec(text);
+      if(create)return {name:'create_guest',args:{name:create[1]}};
       if(view)return {name:'balances',args:{view,friend:null,bill:null}};
       if(s.needs.length===1&&['money','quantity'].includes(s.needs[0].kind)&&/^\d[\d,]*(\.\d{1,2})?$/.test(text))
         return {name:'answer_fields',args:{answers:[{key:s.needs[0].key,value:text.replaceAll(',','')}]}};
@@ -96,7 +109,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
     }
     return result;
   }
-  async function execute(call,s,row,people,user){
+  async function execute(call,s,row,people,user,input){
     const {name,args}=call;
     if(['balances','help','ask','find'].includes(name))s.review=null;
     function resetReply(text){s.last=text;return {};}
@@ -118,6 +131,11 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
       row=await owned(user.id,args.id);if(!row)fail('This private draft is unavailable.',404);
       Object.assign(s,fresh(),{draftId:row.id,version:row.version});return reviewDraft();
     }
+    if(name==='create_guest'){
+      const guest=await saveGuest(db,user.id,{id:newGuestId(),name:args.name});
+      s.review=null;
+      return resetReply('Added '+guestLabel(guest)+'. Tell me which item or ride share belongs to them.');
+    }
     if(name==='change'){s.review=null;return resetReply('What would you like to change?');}
     if(name==='preview')return reviewDraft();
     if(name==='balances'){
@@ -131,7 +149,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
     if(name==='find'){
       const query=args.query?.toLowerCase()||'';
       if(args.kind==='friends'){
-        const names=people.filter(p=>(p.name+' '+p.username).toLowerCase().includes(query)).map(p=>p.name+(p.username?' (@'+p.username+')':''));
+        const names=people.filter(p=>(p.name+' '+p.username).toLowerCase().includes(query)).map(p=>personLabel(people,p.id));
         return resetReply(names.join(', ')||'No matching friends.');
       }
       const outings=await db.many('outings',{members:user.id},{projection:{id:1,_id:0}});
@@ -158,7 +176,15 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
       for(const {key,value} of args.answers){
         const need=s.needs.find(n=>n.key===key);
         if(!need||(need.options&&!need.options.some(([v])=>v===value)))fail('Choose an answer from the active question.');
-        job.answers[key]=value;
+        if(value===CREATE_GUEST){
+          const normalized=t=>t?.replace(/[“”"]/g,'').trim().toLowerCase();
+          const explicit=input.kind==='answers'||(input.kind==='text' && normalized(input.text)===normalized('Create guest '+need.guestName));
+          if(!explicit||!need.guestName)fail('To add this guest, choose or type Create guest '+need.guestName+'.');
+          const prior=args.answers.slice(0,args.answers.findIndex(a=>a.key===key)).find(a=>a.value===CREATE_GUEST && s.needs.find(n=>n.key===a.key)?.guestName===need.guestName);
+          if(prior){job.answers[key]=job.answers[prior.key];continue;}
+          const guest=await saveGuest(db,user.id,{id:newGuestId(),name:need.guestName});
+          people.push(guest);job.answers[key]=guest.id;
+        }else job.answers[key]=value;
       }
     }else if(name==='update_draft'){
       if(s.needs.length&&s.clarify)fail('Answer the highlighted questions first, or open the draft in the editor.',409);
@@ -249,7 +275,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
         const s=structuredClone(snapshot);
         const row=await owned(account.id,s.draftId);
         if(!confirmation&&row?.version!==before?.version)fail('The draft changed while processing. Review the latest draft and retry.',409);
-        const extra=confirmation?await confirm(input,s,row,people,account):await execute(call,s,row,people,account);
+        const extra=confirmation?await confirm(input,s,row,people,account):await execute(call,s,row,[...people],account,input);
         const changed=await db.update('assistant_chats',{id,lock},{$set:{state:s},$unset:{lock:'',lease:''}});
         if(changed.matchedCount!==1)fail('This turn expired. Retry the message.',409);
         const durable={};

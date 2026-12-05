@@ -4,6 +4,7 @@ import React from 'react';
 import {JSDOM} from 'jsdom';
 import {IDBFactory} from 'fake-indexeddb';
 import {createServer} from 'vite';
+import {newBill} from '../shared/calculations.js';
 
 test('native Back saves manual, scan and ride drafts; failed writes restore the editor and allow retry',async()=>{
   const dom=new JSDOM('<!DOCTYPE html><html><body></body></html>',{url:'http://localhost/',pretendToBeVisual:true});
@@ -15,14 +16,16 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
   win.scrollTo=()=>{};
   const user={id:'local-user',name:'Local user',claimed:true,emailVerified:true};
   localStorage.setItem('tab-together-session','test-session');
-  const originalFetch=globalThis.fetch,requests=[];
+  const originalFetch=globalThis.fetch,requests=[],serverBills=[];let disconnected=false;
   globalThis.fetch=async(path,options)=>{
     requests.push([path,options.method || 'GET']);
     assert.equal(path,'/api/state');
-    return {ok:true,json:async()=>({user,people:[user],bills:[],debts:[],outings:[],events:[],repayments:[]})};
+    if(disconnected)throw Error('Network offline');
+    return {ok:true,json:async()=>({user,people:[user],bills:serverBills,debts:[],outings:[],events:[],repayments:[]})};
   };
   const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
-  const {render,screen,fireEvent,act,cleanup,waitFor}=await import('@testing-library/react');
+  const {configure,render,screen,fireEvent,act,cleanup,waitFor}=await import('@testing-library/react');
+  configure({asyncUtilTimeout:8000});
   const {offlineStore:store}=await vite.ssrLoadModule('/src/offline/storage.js');
   const saveDraft=store.saveDraft,setItem=win.Storage.prototype.setItem;
   async function go(delta){
@@ -38,14 +41,40 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     const {default:App}=await vite.ssrLoadModule('/src/App.jsx');
     render(React.createElement(App));
     await screen.findByRole('button',{name:homeButton});
+    const noDrafts=async()=>{
+      assert.deepEqual(await store.list('drafts',user.id),[]);
+      assert.deepEqual(await store.list('outbox',user.id),[]);
+      assert.equal(localStorage.getItem('tab-together-drafts:'+user.id),null);
+      assert.equal(screen.queryByText('Saved drafts'),null);
+    };
     for(const mode of ['manual','scan','ride']){
       click(mode==='ride'?/^inDrive ride/:homeButton);
       if(mode!=='ride')click(mode==='manual'?'Enter manually':'Scan a receipt');
+      if(mode==='scan'){
+        fireEvent.change(document.querySelector('input[type=file]'),{target:{files:[new win.File(['invalid'],'invalid.txt',{type:'text/plain'})]}});
+        await screen.findByText(/Receipt scan:/);
+      }
+      const save=screen.queryByRole('button',{name:'Save as draft'});
+      if(save)assert.equal(save.disabled,true);
+      await act(async()=>{win.dispatchEvent(new win.Event('pagehide'));await new Promise(r=>setTimeout(r,360));});
+      await noDrafts();
+      await go(-1);await screen.findByRole('button',{name:homeButton});await noDrafts();
+      await go(1);
+      await screen.findByRole('button',{name:'Back to your space'});
+      cleanup();render(React.createElement(App));
+      await screen.findByRole('button',{name:'Back to your space'});
+      await go(-1);await screen.findByRole('button',{name:homeButton});await noDrafts();
+    }
+    for(const mode of ['manual','ride']){
+      click(mode==='ride'?/^inDrive ride/:homeButton);
+      if(mode!=='ride')click(mode==='manual'?'Enter manually':'Scan a receipt');
       const entry=history.state, label=mode==='ride'?'Ride name':'Bill name';
-      if(mode!=='scan')fireEvent.change(screen.getByLabelText(label),{target:{value:'Private draft '+mode}});
       if(mode==='manual'){
         store.saveDraft=async()=>{throw Error('Storage full');};
         win.Storage.prototype.setItem=()=>{throw Error('Storage full');};
+      }
+      fireEvent.change(screen.getByLabelText(label),{target:{value:'Private draft '+mode}});
+      if(mode==='manual'){
         await go(-1);
         await screen.findByText(/Could not save this draft/);
         await waitFor(()=>assert.deepEqual(history.state,entry));
@@ -57,17 +86,49 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
       await screen.findByRole('button',{name:homeButton});
       const [row]=await store.list('drafts',user.id);
       assert.equal(row.bill.kind==='ride'?'ride':row.bill.entryMode,mode);
-      if(mode!=='scan')assert.equal(row.bill.title,'Private draft '+mode);
+      assert.equal(row.bill.title,'Private draft '+mode);
       await go(1);
-      if(mode==='scan')await screen.findByRole('button',{name:'Scan the bill'});
-      else assert.equal((await screen.findByLabelText(label)).value,'Private draft '+mode);
+      assert.equal((await screen.findByLabelText(label)).value,'Private draft '+mode);
       assert.deepEqual(history.state,entry);
       assert.doesNotMatch(JSON.stringify(history.state),/Private|local-user|test-session/);
       await go(-1);
       fireEvent.click(await screen.findByRole('button',{name:'Discard'}));
       await waitFor(()=>assert.equal(screen.queryAllByRole('button',{name:'Discard'}).length,0));
     }
+    // Resume a real local draft, then revert its sole edit. Merely resuming it
+    // must not update its timestamp or create a second record.
+    click(homeButton);click('Enter manually');
+    fireEvent.change(screen.getByLabelText('Bill name'),{target:{value:'Temporary lunch'}});
+    click('Back to your space');await screen.findByRole('button',{name:'Continue Temporary lunch'});
+    const [before]=await store.list('drafts',user.id);
+    click('Continue Temporary lunch');
+    await screen.findByLabelText('Bill name');
+    await act(async()=>{win.dispatchEvent(new win.Event('pagehide'));await new Promise(r=>setTimeout(r,350));});
+    assert.deepEqual(await store.list('drafts',user.id),[before]);
+    fireEvent.change(screen.getByLabelText('Bill name'),{target:{value:''}});
+    click('Back to your space');await screen.findByRole('button',{name:homeButton});
+    await waitFor(noDrafts);
     assert.equal((await store.list('outbox',user.id)).length,0);
+    // Open from a cached profile without network and reconnect after leaving it.
+    disconnected=true;cleanup();render(React.createElement(App));
+    fireEvent.click(await screen.findByRole('button',{name:homeButton}));
+    click('Enter manually');
+    click('Back to your space');await screen.findByRole('button',{name:homeButton});
+    disconnected=false;await act(async()=>win.dispatchEvent(new win.Event('online')));
+    await noDrafts();
+    // Legacy empty rows survive read-only visits. An online draft stays on the
+    // server, with no local duplicate even after an editor remount.
+    await store.saveDraft(user.id,'legacy-empty',{...newBill(user.id),entryMode:'manual'});
+    const [legacy]=await store.list('drafts',user.id);
+    serverBills.push({...newBill(user.id),id:'remote',version:3,creatorId:user.id,status:'draft',title:'Remote dinner'});
+    cleanup();render(React.createElement(App));
+    fireEvent.click(await screen.findByRole('button',{name:'Continue untitled bill'}));
+    fireEvent.click(await screen.findByRole('button',{name:'Back to your space'}));
+    fireEvent.click(await screen.findByRole('button',{name:'Continue Remote dinner'}));
+    await screen.findByRole('button',{name:'Back to your space'});
+    await go(-1);await screen.findByRole('button',{name:homeButton});
+    assert.deepEqual(await store.list('drafts',user.id),[legacy]);
+    assert.equal(serverBills.length,1);
     assert.ok(requests.every(([path,method])=>path==='/api/state' && method==='GET'));
   }finally{
     store.saveDraft=saveDraft;win.Storage.prototype.setItem=setItem;

@@ -21,8 +21,7 @@ import {
   MapPin,
 } from "lucide-react";
 import {
-  calculate,
-  newBill,
+  calculate, billAudience,
   newRideBill,
   money,
   id,
@@ -39,13 +38,17 @@ import {
   PaymentModal,
   shortDate,
 } from "./ui.jsx";
+import {draftDefaults} from './draft-work.js';
 import SpeakBill from './SpeakBill.jsx';
 import { previewVoiceBill, proposalForEditor } from '../shared/voice-bill.js';
 import { draftSnapshot } from '../shared/bill-snapshot.js';
+import {guestLabel,newGuestId} from '../shared/guests.js';
+import {queueGuest,syncGuests} from './offline/guests.js';
+import {offlineStore} from './offline/storage.js';
+import AdminDashboard from './AdminDashboard.jsx';
 import BillEditor from "./BillEditor.jsx";
 import BillDetails from "./BillDetails.jsx";
 import RideEditor from "./RideEditor.jsx";
-import BillAssistant from "./BillAssistant.jsx";
 import HomeOverview from "./HomeOverview.jsx";
 import { payableAmount, remainingAmount } from "../shared/payments.js";
 import { deviceDrafts, deleteDeviceDraft } from './drafts.js';
@@ -70,7 +73,7 @@ export default function App({voiceServices}={}) {
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
   const [toast,setToast]=useState('');
-  const nav=useAppNavigation(state?.user?.id,state?.bills || [],flushEditor,setError);
+  const nav=useAppNavigation(state,flushEditor,setError);
   const {route,editor,modal}=nav;
   const view=({outings:'bills',outing:'bills',bill:'bills',editor:'overview'})[route.screen] || route.screen;
   const billSection=['outings','outing'].includes(route.screen)?'outings':'bills';
@@ -152,12 +155,26 @@ export default function App({voiceServices}={}) {
   const [localDrafts,setLocalDrafts]=useState([]);
   useEffect(()=>{
     if(!user)return;
-    let active=true;const update=()=>deviceDrafts(user.id).then(rows=>{if(active)setLocalDrafts(rows);});update();
+    let active=true,revision=0;
+    const update=async()=>{const current=++revision;const rows=await deviceDrafts(user.id);if(active&&current===revision)setLocalDrafts(rows);};
+    update();
     window.addEventListener('tab-drafts-changed',update);window.addEventListener('paisay-offline-changed',update);window.addEventListener('storage',update);
     return()=>{active=false;window.removeEventListener('paisay-offline-changed',update);window.removeEventListener('tab-drafts-changed',update);window.removeEventListener('storage',update);};
   },[user?.id]);
+  const guestView=g=>({...g,rawName:g.name,name:guestLabel(g)});
+  const ownGuests=(state?.guests||[]).map(guestView);
+  const editorPeople=[...people,...ownGuests];
+  async function addGuest(name){
+    const guest=connection.storageError&&!connection.offline?
+      await request('/guests',{method:'POST',body:{id:newGuestId(),name}}):await queueGuest(user.id,name);
+    setState(s=>s?.user.id===user.id?{...s,guests:[...(s.guests||[]).filter(p=>p.id!==guest.id),guest]}:s);
+    void scheduleSync();
+    if(!connection.offline)void refresh();
+    return guest;
+  }
+  const visiblePeople=[...editorPeople,...(state?.billGuests||[]).map(guestView)];
   const person = (personId) =>
-    people.find((p) => p.id === personId) || { name: "Friend", id: personId };
+    visiblePeople.find((p) => p.id === personId) || { name: "Friend", id: personId };
   const outstanding = debts.filter((d) => d.status !== "confirmed");
   const owe = outstanding
     .filter((d) => d.debtor_id === user?.id)
@@ -169,36 +186,36 @@ export default function App({voiceServices}={}) {
   const startBill = () => setModal({ type: "billType",outingId:outing?.id });
   const startSelectedBill = (kind) => {
 
-    const group=outings.find(o=>o.id===modal?.outingId);
-    const fresh=kind === "ride" ? {...newRideBill(user.id),title:""} : { ...newBill(user.id), entryMode: kind === "manual" ? "manual" : "choose" };
-    const eligible = people.filter(p => p.claimed && (!group || group.members.includes(p.id)));
-    nav.openEditor({...fresh, participants:eligible.map(p=>p.id), outingId:group?.id || null});
+    nav.openFreshEditor(kind,modal?.outingId);
   };
-  const correction=localDrafts.find(row=>row.id===route.correctDraftId)?.bill;
+  const localServerIds=new Set(localDrafts.map(d=>d.bill.id||d.id));
+  const homeDrafts=[...localDrafts,...bills.filter(b=>b.status==='draft'&&b.creatorId===user?.id&&!localServerIds.has(b.id))
+    .map(b=>({id:b.id,bill:{...b,_localDraftId:b.id},serverOnly:true}))];
+  const correction=homeDrafts.find(row=>row.id===route.correctDraftId)?.bill;
   const knownBills=useRef(bills);
   knownBills.current=bills;
-  async function openVoiceResult(proposal,type,original,signal){
+  async function openVoiceResult(proposal,type,original,signal,draftId){
     let base=original;
     let stale=false;
     if(original._localDraftId){
       const rows=await deviceDrafts(user.id);
       const saved=rows.find(row=>row.id===original._localDraftId);
       const remote=knownBills.current.find(b=>b.id===original.id);
-      if(!saved || remote?.status==='published')throw Error('This draft is no longer editable. Open your bills to see its current status.');
-      if(remote && remote.version!==saved.bill.version)throw Error('The online bill changed. Open the latest bill before correcting it.');
-      base=saved.bill;
+      if((!saved&&!remote)||remote?.status==='published')throw Error('This draft is no longer editable. Open your bills to see its current status.');
+      if(remote && remote.version!==original.version)throw Error('The online bill changed. Open the latest bill before correcting it.');
+      base=saved?.bill||{...remote,_localDraftId:original._localDraftId};
       stale=JSON.stringify(draftSnapshot(base))!==JSON.stringify(draftSnapshot(original)) || base._queueId!==original._queueId;
     }else if(type==='ride'){
       base={...newRideBill(user.id),participants:[],paidBy:'',fareCents:null,items:[],title:''};
     }
     signal.throwIfAborted();
     const patch=proposalForEditor(proposal,type,!!original._localDraftId);
-    const eligible=people.filter(p=>(p.claimed||base.participants.includes(p.id))&&
+    const eligible=editorPeople.filter(p=>p.guest||(p.claimed||base.participants.includes(p.id))&&
       (!base.outingId||outings.find(o=>o.id===base.outingId)?.members.includes(p.id)));
     const preview=previewVoiceBill(base,patch,eligible,user.id,{},original);
     const review=stale||preview.needs.length?{proposal:patch,original,stale}:null;
     const next=review?base:preview.bill;
-    nav.openEditor({...next,entryMode:'manual',waitingForScan:false},{
+    nav.openEditor({...next,...!original._localDraftId?{_draftDefaults:draftDefaults(original)}:{},_localDraftId:draftId,entryMode:'manual',waitingForScan:false},{
       replace:!!original._localDraftId,voice:{review,notes:review?[]:patch.questions},
     });
   }
@@ -286,7 +303,7 @@ export default function App({voiceServices}={}) {
     let result;
     try {result=await request(type==='received'?'/repayments/received':type==='paid'?'/repayments':debt.repaymentId?`/repayments/${encodeURIComponent(debt.repaymentId)}/action`:`/debts/${debt.id}/action`, {
       method: "POST",
-      body: ['paid','received'].includes(type)?{debtIds:fields.debtIds||[debt.id],amountCents:fields.amountCents??payableAmount(debt),requestId:fields.requestId||id(),reference:fields.reference}:{ action: type, ...fields },
+      body: ['paid','received'].includes(type)?{debtIds:fields.debtIds||[debt.id],amountCents:fields.amountCents??payableAmount(debt),requestId:fields.requestId||id(),reference:fields.reference,note:fields.note}:{ action: type, ...fields },
     });}catch(error){if(type==='paid')celebrationAudio.stop();throw error;}
     if(type==='paid')setModal({type:'celebration',payment:{id:result.id,amount:result.amount,recipient:person(debt.creditor_id).name}});
     else setModal(null);
@@ -304,7 +321,7 @@ export default function App({voiceServices}={}) {
       {modal?.type==='celebration'&&<PaymentCelebration key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
       {modal?.type==='navigation' && <Modal title="Menu" onClose={()=>setModal(null)}>
         <nav className="app-menu" aria-label="Destinations">
-          {[[ 'overview','Home',LayoutDashboard ],['bills','Your bills',Receipt],['payments','Your payments',Wallet],['friends','Friends',Users],['outings','Outings & trips',MapPin],['activity','Activity',Bell]].map(([key,label,Icon])=>(
+          {[[ 'overview','Home',LayoutDashboard ],['bills','Your bills',Receipt],['payments','Your payments',Wallet],['friends','Friends',Users],['outings','Outings & trips',MapPin],['activity','Activity',Bell],...(user?.isAdmin&&!connection.offline?[['admin','Admin dashboard',ShieldCheck]]:[])].map(([key,label,Icon])=>(
             <button className={key==='activity'?'mobile-activity':''} key={key} onClick={()=>navigate(key)}><Icon size={19}/>{label}</button>
           ))}
         </nav>
@@ -324,7 +341,7 @@ export default function App({voiceServices}={}) {
                     bills: billSection==="outings"?"Outings & trips":"Your bills",
                     payments: "Your payments",
                     friends: "Friends",
-                    activity: "Activity",
+                    activity: "Activity", admin:"Admin dashboard",
                   }[view]}
           </span>
           <div className="top-actions">
@@ -350,7 +367,7 @@ export default function App({voiceServices}={}) {
         </header>
         <main>
           {!user&&!loading&&<p className="notice">Connect and sign in once on this device before using Paisay Dou offline.</p>}
-          {user&&<OfflinePanel user={user} people={people} connection={connection} onSync={()=>refresh()} onOpen={openBill} onClear={all=>{if(all)setLocalDrafts([]);setConnection(c=>({...c,lastSync:null}));if(all){setState(null);setError('Offline data cleared. Connect to load this profile again.');}}} onEdit={(row,copy=false)=>{const b={...row.payload.bill,...row.payload.base?{id:row.payload.base.id,version:row.payload.base.version}:{}};if(copy){delete b.id;delete b.version;}nav.openEditor({...b,entryMode:'manual',...copy?{}:{_queueId:row.operationId},_localDraftId:id()});}}/>}
+          {user&&<OfflinePanel user={user} people={editorPeople} connection={connection} onSync={()=>refresh()} onOpen={openBill} onClear={all=>{if(all)setLocalDrafts([]);setConnection(c=>({...c,lastSync:null}));if(all){setState(null);setError('Offline data cleared. Connect to load this profile again.');}}} onEdit={(row,copy=false)=>{const b={...row.payload.bill,...row.payload.base?{id:row.payload.base.id,version:row.payload.base.version}:{}};if(copy){delete b.id;delete b.version;}nav.openEditor({...b,entryMode:'manual',...copy?{}:{_queueId:row.operationId},_localDraftId:id()});}}/>}
           {error && (
             <div className="notice error" role="alert">
               <AlertCircle size={18} />
@@ -391,7 +408,21 @@ export default function App({voiceServices}={}) {
               </button>
             </div>
           )}
-          {user&&!editor&&!detail&&!outing&&localDrafts.length>0&&<section className="resume-drafts"><strong>Saved drafts</strong>{localDrafts.map(d=><div className="draft-row" key={d.id}><button className="button" onClick={()=>{const remote=bills.find(b=>b.id===d.bill.id);if(remote?.status==='published'){deleteDeviceDraft(user.id,d.id);openBill(remote.id);return;}nav.openEditor(d.bill);}}>Continue {d.bill.title||'untitled bill'}</button><button className="text-button" onClick={()=>{run(async()=>{await deleteDeviceDraft(user.id,d.id);notify('Device draft discarded.');});}}>Discard</button></div>)}</section>}
+          {user&&!loading&&!editor&&!detail&&!outing&&homeDrafts.length>0&&<section className="resume-drafts">
+            <strong>Saved drafts</strong>
+            {homeDrafts.map(d=><div className="draft-row" key={d.id}>
+              <button className="button" onClick={()=>{
+                const remote=bills.find(b=>b.id===(d.bill.id||d.id));
+                if(remote?.status==='published'){void deleteDeviceDraft(user.id,d.id);openBill(remote.id);return;}
+                nav.openEditor(!d.bill.id&&remote?.creatorId===user.id?{...d.bill,id:remote.id,version:1}:d.bill);
+              }}>Continue {d.bill.title||'untitled bill'}</button>
+              {route.screen==='overview'&&!connection.offline&&<button className="text-button" aria-label={'Use microphone for '+(d.bill.title||'untitled bill')}
+                onClick={()=>nav.open({screen:'overview',correctDraftId:d.id})}>Use Home mic</button>}
+              {!d.serverOnly&&<button className="text-button" onClick={()=>run(async()=>{
+                await deleteDeviceDraft(user.id,d.id);notify('Device draft discarded.');
+              })}>Discard</button>}
+            </div>)}
+          </section>}
           {loading ? (
             <div className="loading">
               <Loader2 className="spin" /> Opening your tab…
@@ -414,19 +445,24 @@ export default function App({voiceServices}={}) {
             <Editor
               key={editor._localDraftId||editor.id||'new'}
               offline={connection.offline}
+              onAddGuest={addGuest}
               onPersist={async(bill,publish)=>{
                 if(publish){const row=bill._queueId?await editQueued(user.id,bill._queueId,bill):await enqueue(user.id,bill,{queuedOffline:connection.offline});signal();await scheduleSync();return {_queued:true,id:row.operationId};}
                 if(connection.offline)return {_local:true};
-                return request(bill.id?`/bills/${bill.id}`:'/bills',{method:bill.id?'PUT':'POST',body:{bill,version:bill.version}});
+                if(billAudience(bill).some(id=>ownGuests.some(g=>g.id===id&&g.pending))){
+                  const pending=await syncGuests({userId:user.id,token:token()},offlineStore);
+                  if(billAudience(bill).some(id=>pending.has(id)))return {_local:true};
+                }
+                const {_savedOnDevice,_draftDefaults,...serverBill}=bill;
+                return request(bill.id?`/bills/${bill.id}`:'/bills',{method:bill.id?'PUT':'POST',body:{bill:serverBill,version:bill.version,...!bill.id?{draftKey:bill._localDraftId}:{}}});
               }}
               scanConsentOpen={modal?.type==='scanConsent'}
               onScanConsent={open=>open ? nav.openModal({type:'scanConsent'}) : nav.closeOverlay()}
               flushRef={flushEditor}
               initial={editor}
               initialVoice={nav.voice}
-              onCorrect={()=>nav.open({screen:'overview',correctDraftId:editor._localDraftId},{replace:true})}
               outings={outings}
-              people={people.filter(p=>(!editor.outingId||outings.find(o=>o.id===editor.outingId)?.members.includes(p.id))&& (p.claimed||editor.participants.includes(p.id)))}
+              people={editorPeople.filter(p=>p.guest||(!editor.outingId||outings.find(o=>o.id===editor.outingId)?.members.includes(p.id))&& (p.claimed||editor.participants.includes(p.id)))}
               user={user}
               onAddFriend={() => setModal({ type: "addFriend" })}
               onProfile={() => setModal({ type: "profile" })}
@@ -457,7 +493,11 @@ export default function App({voiceServices}={}) {
               outing={outings.find(o=>o.id===detail.outingId)}
               onOpenOuting={()=>openOuting(detail.outingId)}
               onMoveOuting={()=>setModal({type:'moveOuting',bill:detail})}
-              onRepeat={()=>{nav.openEditor(repeatBill(detail));notify('New draft ready. Review the amount and payer before sending.');}}
+              onRepeat={()=>{
+                const foreign=billAudience(detail).filter(id=>state.billGuests?.some(g=>g.id===id));
+                nav.openEditor(repeatBill(detail,foreign));
+                notify(foreign.length?'Choose your own guests and review the open shares and payers.':'New draft ready. Review the amount and payer before sending.');
+              }}
               debts={debts.filter((d) => d.bill_id === detail.id)}
               person={person}
               user={user}
@@ -498,13 +538,12 @@ export default function App({voiceServices}={}) {
                   </button>
                 </div>
               )}
-              {view!=='overview' && view!=='assistant' && <div className="page-heading"><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
+              {view==='admin'&&user.isAdmin&&!connection.offline&&<AdminDashboard key={user.id}/>}
+              {view!=='admin'&&view!=='overview' && <div className="page-heading"><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
                 {view==='friends' && <button className="button" onClick={()=>setModal({type:'addFriend'})}>Add a friend</button>}
                 {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
               </div>}
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
-              {view==='overview'&&<button className="button" onClick={()=>navigate('assistant')}>Open bill assistant</button>}
-              {view==='assistant'&&<BillAssistant key={user.id} offline={connection.offline} onEdit={b=>nav.openEditor(b)} onOpen={openBill} onRefresh={refresh} onPayments={()=>navigate('payments','pending')}/>}
               {["overview","payments"].includes(view) && <HomeOverview key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
               {route.screen==='overview' && !modal && (!route.correctDraftId||correction) &&
                 <SpeakBill key={user.id+':'+(route.correctDraftId||'new')} user={user} correction={correction} offline={connection.offline}

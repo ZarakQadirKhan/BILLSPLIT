@@ -11,7 +11,7 @@ function phone(value){
     ? value.replace(/^whatsapp:/,'').replace(/^\+/,'').replace(/@s\.whatsapp\.net$/,'') : null;
 }
 
-export function relayRouter(pilot,config){
+export function relayRouter(pilot,config,reminders){
   const router=express.Router();
   router.use((req,res,next)=>{
     if(config.transport!=='openclaw'||!pilot.enabled)return res.sendStatus(404);
@@ -20,6 +20,18 @@ export function relayRouter(pilot,config){
     next();
   });
   router.get('/health',(_req,res)=>res.json({transport:'openclaw'}));
+  if(reminders){
+    const outbound=express.Router();
+    outbound.use(express.json({limit:'2kb'}));
+    outbound.use((_req,res,next)=>{res.set('Cache-Control','no-store');next();});
+    outbound.post('/next',async(_req,res)=>res.json(await reminders.next()));
+    outbound.post('/take',async(req,res)=>{
+      if(typeof req.body?.id!=='string'||!/^[0-9a-f]{64}$/.test(req.body.id))fail(400,'Invalid reminder job.');
+      res.json(await reminders.take(req.body.id));
+    });
+    outbound.post('/result',async(req,res)=>{await reminders.ack(req.body||{});res.sendStatus(204);});
+    router.use('/reminders',outbound);
+  }
   function identity(m){
     const sender=phone(m?.sender);
     if(m?.accountId!=='default'||!sender||phone(m.conversationId)!==sender||!config.recipients.includes(sender))fail(403,'Unapproved conversation.');

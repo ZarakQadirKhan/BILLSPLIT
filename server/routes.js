@@ -1,4 +1,6 @@
 import {relayRouter} from './whatsapp/relay.js';
+import {isGuestId,guestCreditorMessage} from '../shared/guests.js';
+import {saveGuest,guestProfile} from './guests.js';
 import express from 'express';
 import {createPilot,pilotConfig} from './whatsapp/pilot.js';
 import {webhook} from './whatsapp/webhook.js';
@@ -18,7 +20,7 @@ import { createOffsetService } from './mutual-offsets.js';
 import { lockLedgerUsers } from './ledger-locks.js';
 import { mountOffsetRoutes } from './offset-routes.js';
 import { payableAmount } from '../shared/payments.js';
-import { queueDailyReminders, validCronSecret } from './reminders.js';
+import {mountAdmin,createAdminReminders,isAdmin} from './admin.js';
 import { mountFriends, pendingFriendRequests } from './friends.js';
 import { readScoreboard } from './scoreboard.js';
 
@@ -39,7 +41,7 @@ export async function createApi(dataDirectory, options = {}) {
   // One read-only SMTP handshake per server instance. No test messages are sent.
   if (options.background && mail.enabled) options.background(mail.verifySender());
   const getUser = id => db.one('users', { id });
-  const selfUser = row => ({ ...publicUser(row), email: row.email || '', emailVerified: !!row.email_verified, emailNotifications: row.email_notifications !== false, emailConfigured: mail.enabled, whatsAppPilot:pilot.enabled });
+  const selfUser = row => ({ ...publicUser(row), isAdmin:isAdmin(row), email: row.email || '', emailVerified: !!row.email_verified, emailNotifications: row.email_notifications !== false, emailConfigured: mail.enabled, whatsAppPilot:pilot.enabled });
   async function deliver() {
     const task = mail.flush().catch(() => { console.error('Email delivery deferred; notifications remain in the outbox.'); });
     if (options.background) options.background(task); else await task;
@@ -67,13 +69,18 @@ export async function createApi(dataDirectory, options = {}) {
     const contacts = await db.many('contacts', { owner_id: userId });
     const bills = await db.many('bills', { participants: userId, status: 'published' });
     const outings=await db.many('outings',{members:userId});
-    return new Set([userId, ...contacts.map(row => row.person_id), ...bills.flatMap(row => row.participants),...outings.flatMap(o=>o.members)]);
+    return new Set([userId, ...contacts.map(row => row.person_id), ...bills.flatMap(row => row.participants).filter(id=>!isGuestId(id)),...outings.flatMap(o=>o.members)]);
+  }
+  async function knownBillPeople(owner){
+    const known=await knownPeople(owner);
+    for(const guest of await db.many('guests',{owner_id:owner}))known.add(guest.id);
+    return known;
   }
   async function checkOuting(outingId,userId,participants) {
     if(outingId==null)return;
     const outing=await db.one('outings',{id:outingId,members:userId});
     if(!outing)fail('This outing is not available to your profile.',403);
-    if(participants.some(id=>!outing.members.includes(id)))fail('Everyone on this bill must be in the outing. Choose another outing or keep this bill separate.');
+    if(participants.some(id=>!isGuestId(id)&&!outing.members.includes(id)))fail('Everyone on this bill must be in the outing. Choose another outing or keep this bill separate.');
   }
   async function claim(token, existingId) {
     const invitation = await db.one('invitations', { id: hash(token) });
@@ -123,20 +130,14 @@ export async function createApi(dataDirectory, options = {}) {
     model:options.assistant?.model??createAssistantModel(db),scanPhoto:options.assistant?.scanPhoto??createOpenAIReceiptScanner(db,{...options.openaiScanner,purpose:'assistant'})});
   const config=options.whatsapp?.config??pilotConfig();
   const pilot=createPilot({db,assistant,clock:options.clock,...options.whatsapp,config});
-  api.use('/whatsapp/relay',relayRouter(pilot,config));
+  const reminders=createAdminReminders(db,config,pilot.enabled,options.clock);
+  api.use('/whatsapp/relay',relayRouter(pilot,config,reminders));
   api.all('/whatsapp/webhook',express.raw({type:'application/json',limit:'1mb',inflate:false}),async(req,res)=>{
     const response=await webhook({method:req.method,query:new URLSearchParams(req.query),bytes:req.body,signature:req.get('x-hub-signature-256')},config,pilot.accept,pilot.delivery);
     res.status(response.status).type('text/plain').send(await response.text());
   });
   api.use(express.json({ limit: '1mb' }));
-  api.get('/cron/reminders',async(req,res)=>{
-    if(req.method!=='GET'||!validCronSecret(req.get('authorization'),options.cronSecret??process.env.CRON_SECRET))return res.status(401).json({error:'Unauthorized'});
-    if(req.query.dryRun==='1')return res.json({ok:true,configured:mail.enabled,schedule:'0 19 * * *',timezone:'Asia/Karachi',dryRun:true});
-    if(!mail.enabled)return res.status(503).json({error:'Email sender is not configured.'});
-    const result=await queueDailyReminders(db,{now:options.clock?.()??new Date()});
-    await mail.flush({limit:100});
-    res.json({ok:true,...result});
-  });
+  api.all('/cron/reminders',(_req,res)=>res.sendStatus(410));
   api.use(async (req, res, next) => {
     const token = req.get('authorization')?.replace(/^Bearer /, '');
     if (token) {
@@ -181,6 +182,8 @@ export async function createApi(dataDirectory, options = {}) {
     res.json({ token: await issueSession(user.id), user: selfUser(user) });
   });
   api.use(requireUser);
+  mountAdmin(api,db,reminders);
+  api.post('/guests', async(req,res)=>res.json(await saveGuest(db,req.user.id,req.body)));
   api.get('/whatsapp/link',async(req,res)=>res.json(await pilot.profile(req.user.id)));
   api.post('/whatsapp/link',async(req,res)=>res.json(await pilot.linkAction(req.user.id,req.body?.action,req.body?.attempt)));
   api.use('/assistant',(req,res,next)=>String(req.body?.conversationId||req.path.slice(1)).startsWith('wa-')?res.sendStatus(403):next());
@@ -200,6 +203,7 @@ export async function createApi(dataDirectory, options = {}) {
     if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string'||id.length>100)) fail('Choose up to 100 people for voice processing.');
     const known=await knownPeople(req.user.id);
     const people=await db.many('users',{id:{$in:ids.filter(id=>known.has(id))}});
+    people.push(...(await db.many('guests',{owner_id:req.user.id,id:{$in:ids}})).map(guestProfile));
     const controller=new AbortController();
     const disconnect=()=>controller.abort();
     res.once('close',disconnect);
@@ -230,12 +234,14 @@ export async function createApi(dataDirectory, options = {}) {
       for (const row of rows) { visible.add(row.creator_id); for (const p of row.participants) visible.add(p); }
       for(const outing of outings)for(const id of outing.members)visible.add(id);
       const people = await db.many('users', { id: { $in: [...visible] } });
+      const guests=await db.many('guests',{owner_id:userId});
+      const billGuests=await db.many('guests',{id:{$in:[...visible].filter(isGuestId)},owner_id:{$ne:userId}});
       const debts = await db.many('debts', { bill_id: { $in: rows.map(row => row.id) } });
       const repayments = await db.many('repayments', { $or: [{ debtor_id: userId }, { creditor_id: userId }] }, { sort: { created_at: -1 } });
       const events = await db.many('events', { user_id: userId }, { sort: { created_at: -1 }, limit: 200 });
       const scoreboard = await readScoreboard(db, people, rows, debts, (options.clock?.() ?? new Date()).getTime());
-      const emailQueue = await db.many('email_outbox', { user_id: userId, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } });
-      return { user: selfUser(await getUser(userId)), people: people.map(publicUser), scoreboard, friendRequests, outings, bills: rows.map(billResult), debts: debts.map(debtResult), repayments, events, emailDelivery: { queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null } };
+      const emailQueue = await db.many('email_outbox', { user_id: userId, kind: { $ne:'reminder' }, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } });
+      return { user: selfUser(await getUser(userId)), people: people.map(publicUser), guests:guests.map(guestProfile),billGuests:billGuests.map(guestProfile), scoreboard, friendRequests, outings, bills: rows.map(billResult), debts: debts.map(debtResult), repayments, events, emailDelivery: { queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null } };
     });
     res.json(state);
   });
@@ -284,7 +290,7 @@ export async function createApi(dataDirectory, options = {}) {
     await deliver(); res.json(result);
   });
   api.post('/email/retry', limited, async (req, res) => {
-    await db.updateMany('email_outbox', { user_id: req.user.id, status: 'failed' }, { $set: { status: 'pending', attempts: 0, retry_at: new Date() } });
+    await db.updateMany('email_outbox', { user_id: req.user.id, kind: { $ne:'reminder' }, status: 'failed' }, { $set: { status: 'pending', attempts: 0, retry_at: new Date() } });
     await deliver(); res.json({ ok: true });
   });
   api.post('/recovery-code', async (req, res) => {
@@ -347,21 +353,32 @@ export async function createApi(dataDirectory, options = {}) {
   async function saveBill(req, existingId) {
     // Rebuild rides on the server so a modified client cannot create unequal fares.
     const bill = validateBill(req.body?.bill);
+    const draftKey = !existingId && req.body?.draftKey;
+    if(draftKey && !validRequestId(draftKey))fail('Invalid device draft identifier.');
     return db.transaction(async () => {
+      if(draftKey){
+        // Serialize retries from two tabs before the first insert is visible.
+        await db.update('users',{id:req.user.id},{$inc:{bill_revision:1}});
+        const saved=await db.one('bills',{id:draftKey});
+        if(saved){
+          if(saved.creator_id===req.user.id && saved.status==='draft' && saved.version===1 && saved.draft_fingerprint===hash(canonical(bill)))return billResult(saved);
+          fail('A saved bill already uses this draft identifier. Reopen the latest bill before saving.',409);
+        }
+      }
       const existing = existingId ? await db.one('bills', { id: existingId }) : null;
       if (existingId && !existing) fail('Bill not found.', 404);
       if (existing && existing.creator_id !== req.user.id) fail('Only the creator can edit this bill.', 403);
       if (existing && existing.status !== 'draft') fail('Published bills are locked. Create a corrected bill instead.', 409);
       if (existing && req.body.version !== existing.version) fail('This bill changed on another device. Reopen it to load the latest version.', 409);
-      const known = await knownPeople(req.user.id), priorParticipants = existing?.participants || [];
+      const known = await knownBillPeople(req.user.id), priorParticipants = existing?.participants || [];
       const audience = billAudience(bill);
       await checkOuting(bill.outingId,req.user.id,audience);
       for (const p of audience) if (!known.has(p) && !priorParticipants.includes(p)) fail('Choose people from your friends list.');
       const people = await db.updateMany('users', { id: { $in: audience } }, { $inc: { bill_revision: 1 } });
-      if (people.matchedCount !== audience.length) fail('A participant changed their profile. Refresh your friends list.', 409);
-      const billId = existing?.id || randomUUID();
+      if (people.matchedCount !== audience.filter(id=>!isGuestId(id)).length) fail('A participant changed their profile. Refresh your friends list.', 409);
+      const billId = existing?.id || draftKey || randomUUID();
       if (existing) await db.update('bills', { id: billId }, { $set: { data: bill, participants: billAudience(bill) }, $inc: { version: 1 } });
-      else await db.insert('bills', { id: billId, creator_id: req.user.id, status: 'draft', data: bill, participants: billAudience(bill), version: 1, created_at: now() });
+      else await db.insert('bills', { id: billId, ...(draftKey?{draft_fingerprint:hash(canonical(bill))}:{}), creator_id: req.user.id, status: 'draft', data: bill, participants: billAudience(bill), version: 1, created_at: now() });
       return billResult(await db.one('bills', { id: billId }));
     });
   }
@@ -369,10 +386,14 @@ export async function createApi(dataDirectory, options = {}) {
   api.put('/bills/:id', async (req, res) => res.json(await saveBill(req, req.params.id)));
   async function validatePublication(row,userId) {
     const bill = validateBill(row.data), result = calculate(bill);
+    const guestIds=billAudience(bill).filter(isGuestId);
+    if(guestIds.length && (await db.many('guests',{owner_id:userId,id:{$in:guestIds}})).length!==guestIds.length)
+      fail('Choose guests from your own guest list.',403);
     await checkOuting(bill.outingId,userId,billAudience(bill));
     if (result.taxMissing) fail('Enter tax before sending. Enter 0 if there was no tax.');
     if (!result.complete) fail('Assign every item, make payer contributions match the total, and resolve calculation differences before sending.');
     for (const receiver of new Set(result.transfers.map(t => t.creditorId))) {
+      if(isGuestId(receiver))fail(guestCreditorMessage);
       const payer = await getUser(receiver);
       if (!payer?.claimed) fail('Everyone receiving repayments needs to join the app first. Payment details are optional.');
     }
@@ -389,11 +410,11 @@ export async function createApi(dataDirectory, options = {}) {
       const publishedAt = (options.clock?.() ?? new Date()).toISOString();
       const published=await db.update('bills', { id: row.id, status:'draft', version:row.version }, { $set: { status: 'published', published_at: publishedAt }, $inc: { version: 1 } });
       if(published.matchedCount!==1)fail('Bill changed. Refresh and try again.',409);
-      for (const transfer of result.transfers) await db.insert('debts', { id: randomUUID(), bill_id: row.id, debtor_id: transfer.debtorId, creditor_id: transfer.creditorId, amount: transfer.amount, status: 'assigned', reference: '', note: '', assigned_at: publishedAt, updated_at: publishedAt });
-      const pairs=new Map(result.transfers.map(t=>[JSON.stringify([t.debtorId,t.creditorId].sort()),[t.debtorId,t.creditorId]]));
+      for (const transfer of result.transfers) await db.insert('debts', { id: randomUUID(), bill_id: row.id, debtor_id: transfer.debtorId, ...(isGuestId(transfer.debtorId)?{guest_owner_id:userId}:{}), creditor_id: transfer.creditorId, amount: transfer.amount, status: 'assigned', reference: '', note: '', assigned_at: publishedAt, updated_at: publishedAt });
+      const pairs=new Map(result.transfers.filter(t=>!isGuestId(t.debtorId)).map(t=>[JSON.stringify([t.debtorId,t.creditorId].sort()),[t.debtorId,t.creditorId]]));
       for(const key of [...pairs.keys()].sort())await offsets.apply(...pairs.get(key),'bill_published');
-      for (const p of billAudience(bill)) await event(p, row.id, `${bill.title}: review your share and repayments.`);
-      for (const debt of await db.many('debts', { bill_id: row.id })) await mail.queueDebt('owed', debt, debt.debtor_id);
+      for (const p of billAudience(bill).filter(id=>!isGuestId(id))) await event(p, row.id, `${bill.title}: review your share and repayments.`);
+      for (const debt of await db.many('debts', { bill_id: row.id })) if(!isGuestId(debt.debtor_id)) await mail.queueDebt('owed', debt, debt.debtor_id);
       return billResult(await db.one('bills', { id: row.id }));
     });
   }
@@ -432,11 +453,12 @@ export async function createApi(dataDirectory, options = {}) {
         await lockLedgerUsers(db,[req.user.id,...billAudience(payload.bill)]);
         const key=operationId(req.user.id,req.body.requestId),prior=await db.one('offline_publications',{id:key});
         if(prior){if(prior.fingerprint!==digest)throw Object.assign(Error('Conflict'),{status:409,category:'payload_conflict'});return publicationResult(prior);}
-        const known=await knownPeople(req.user.id);
+        const known=await knownBillPeople(req.user.id);
         if(billAudience(payload.bill).some(id=>!known.has(id)))throw Object.assign(Error('Friend changed'),{status:422,category:'friend_changed'});
         try{await checkOuting(payload.bill.outingId,req.user.id,billAudience(payload.bill));}catch{throw Object.assign(Error('Outing changed'),{status:422,category:'outing_changed'});}
         if(payload.base){const base=await db.one('bills',{id:payload.base.id,creator_id:req.user.id});if(!base||base.status!=='draft'||base.version!==payload.base.version)throw Object.assign(Error('Draft changed'),{status:409,category:'draft_conflict'});}
         const receivers=calculate(payload.bill).transfers.map(t=>t.creditorId);
+        if(receivers.some(isGuestId))throw Object.assign(Error(guestCreditorMessage),{status:422,category:'guest_creditor'});
         const joined=await db.many('users',{id:{$in:[...new Set(receivers)]},claimed:true});
         if(joined.length!==new Set(receivers).size)throw Object.assign(Error('Recipient not joined'),{status:422,category:'recipient_unjoined'});
         const saved=await saveBill({user:req.user,body:{bill:payload.bill,version:payload.base?.version}},payload.base?.id);

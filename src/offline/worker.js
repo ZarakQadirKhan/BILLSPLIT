@@ -22,6 +22,7 @@ self.addEventListener('fetch',event=>{
 async function synchronize(){
  await syncOutbox({onChange:async()=>{for(const client of await self.clients.matchAll({type:'window'}))client.postMessage({type:'offline-queue-changed'});}});
  const auth=await offlineStore.get('auth','current');
+ if(auth&&(await offlineStore.list('guest_queue',auth.userId)).some(g=>!g.synced))throw Error('Guest sync pending');
  if(auth&&(await offlineStore.list('outbox',auth.userId)).some(r=>['retrying','syncing','queued'].includes(r.status)))throw Error('Queued bills await connectivity');
 }
 self.addEventListener('sync',event=>{if(event.tag===SYNC_TAG)event.waitUntil(synchronize());});

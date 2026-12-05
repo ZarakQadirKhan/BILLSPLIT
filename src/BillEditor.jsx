@@ -24,6 +24,9 @@ import ItemAssignments from "./ItemAssignments.jsx";
 import { PayerPicker, TransferSummary, receiversReady } from "./Payers.jsx";
 import { assignedQuantity, equalAllocations } from "../shared/allocations.js";
 import { useDraftAutosave } from './drafts.js';
+import {printedDiner} from '../shared/receipt-schema.js';
+import {resolveParticipant} from '../shared/guests.js';
+import AddGuest from './AddGuest.jsx';
 import VoiceReview from './VoiceReview.jsx';
 import ReceiptQuestions from './ReceiptQuestions.jsx';
 
@@ -32,7 +35,7 @@ import './tax-entry.css';
 
 export default function BillEditor({
   initial,
-  people,
+  people, onAddGuest,
   user,
   onAddFriend,
   onProfile,
@@ -40,7 +43,7 @@ export default function BillEditor({
   onSaved,
   notify,
   outings = [],
-  initialVoice, onCorrect, onPersist, flushRef, offline=false, onScanConsent, scanConsentOpen,
+  initialVoice, onPersist, flushRef, offline=false, onScanConsent, scanConsentOpen,
 }) {
   const [bill, setBill] = useState(() => structuredClone(initial)),
     [step, setStep] = useState("review"),
@@ -67,7 +70,7 @@ export default function BillEditor({
   },[focusTax,step]);
 
   const draft=useMemo(()=>({...bill,entryMode,waitingForScan}),[bill,entryMode,waitingForScan]);
-  const autosave=useDraftAutosave(user.id,draft);
+  const autosave=useDraftAutosave(user.id,draft,{prepared:!!initialVoice&&!initialVoice.review});
   useEffect(()=>{if(flushRef){flushRef.current=autosave.flush;return ()=>{flushRef.current=null;};}});
   const leave = async () => {
     try { await autosave.flush(); onClose(); }
@@ -135,11 +138,19 @@ export default function BillEditor({
     setWaitingForScan(false);
     setError('');
     const { charges } = parsed;
-    setWarnings(parsed.warnings);
+    const items=parsed.items.map(item=>{
+      const name=printedDiner(item,parsed.title);
+      if(!name)return item;
+      const match=resolveParticipant(name,people);
+      if(match.id)return {...item,allocations:[{personId:match.id,quantity:item.quantity}]};
+      return {...item,voiceField:'assignment',voiceQuestion:'Printed for '+name+'. Choose a participant or add a guest.'};
+    });
+    setWarnings([...parsed.warnings,...items.every(i=>!printedDiner(i,parsed.title))?['Who shared this bill? Choose the people and assign their items.']:[]]);
     setBill((current) => ({
       ...current,
       title: current.title,
-      items: parsed.items,
+      items,
+      participants:[...new Set([...current.participants,...items.flatMap(i=>i.allocations.map(a=>a.personId))])],
       receiptTotalCents: null,
       receiptReview: {options: [], selectedOption: "manual", needsTotal: false},
       discount: {
@@ -178,6 +189,8 @@ export default function BillEditor({
     )
       return;
     setError("");
+    // Checkpoint existing edits when a photo is submitted. The image stays transient.
+    void autosave.flush().catch(()=>{});
     setScanSource("");
     setProgress({ status: "Preparing your receipt", progress: 0 });
     try {
@@ -237,7 +250,7 @@ export default function BillEditor({
     } else change({ participants: [...bill.participants, personId] });
   };
   const save = async (publish) => {
-    if (busy) return;
+    if (busy || (!publish && !autosave.canSave)) return;
     setBusy(true);
     setError("");
     try {
@@ -389,9 +402,8 @@ export default function BillEditor({
       >
         <ArrowLeft size={16} /> Back to your space
       </button>
-      {onCorrect&&<button type="button" className="text-button" disabled={offline||busy||!!progress||!!review} onClick={onCorrect}>Correct by voice</button>}
       {initialVoice?.notes?.map((note,i)=><p key={i} className="notice">{note}</p>)}
-      {review&&<VoiceReview review={review} bill={bill} user={user} people={people} onDismiss={()=>setReview(null)}
+      {review&&<VoiceReview onAddGuest={onAddGuest} review={review} bill={bill} user={user} people={people} onDismiss={()=>setReview(null)}
         onApply={next=>{setBill(next);setStep('review');setEntryMode('manual');setReview(null);}}/>}
       {choosing ? <section className="card entry-start">
         <h1>Split a bill</h1>
@@ -413,12 +425,12 @@ export default function BillEditor({
         <button
           className="button"
           onClick={() => save(false)}
-          disabled={busy || !!progress}
+          disabled={busy || !!progress || !autosave.canSave}
         >
           <Save size={17} /> Save draft
         </button>
       </div>
-      <p className="draft-save-status" role="status">{autosave.message}. Photos are not saved.</p>
+      {autosave.message&&<p className="draft-save-status" role="status">{autosave.message}</p>}
       {offline&&<p className="notice">Estimated shares. Final balances and Smart Offset will be calculated after synchronization.</p>}
       {bill._repeatTitle&&<p className="notice repeat-notice">New draft based on “{bill._repeatTitle}”. Review today’s prices, people and who paid before sending.</p>}
       {bill.outingId && <p>Outing: {outings.find(o=>o.id===bill.outingId)?.title || "Assigned outing"}</p>}
@@ -896,6 +908,7 @@ export default function BillEditor({
                     <Plus size={16} /> Add a friend
                   </button>
                 </div>
+                <AddGuest onCreate={onAddGuest} onSelect={id=>setBill(b=>({...b,participants:[...new Set([...b.participants,id])]}))}/>
                 <div className="participant-picker">
                   {people.map((p, i) => (
                     <button
@@ -1147,7 +1160,7 @@ export default function BillEditor({
             <button
               className="button full"
               onClick={() => save(false)}
-              disabled={busy || !!progress}
+              disabled={busy || !!progress || !autosave.canSave}
             >
               <Save size={16} /> Save as draft
             </button>

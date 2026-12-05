@@ -5,7 +5,7 @@ import { MongoMemoryReplSet } from 'mongodb-memory-server-core';
 import { createApi } from '../server/api.js';
 import { billWithTax as newBill } from './helpers/bills.js';
 import { payableAmount } from '../shared/payments.js';
-import { reminderBalance, queueDailyReminders, reminderContent } from '../server/reminders.js';
+import { reminderBalance, queueDailyReminders } from '../server/reminders.js';
 
 test('rejected repayments restore dues and reminders without resetting scoreboard time or leaking private bills', async t => {
   const replica=await MongoMemoryReplSet.create({replSet:{count:1}}),sent=[];
@@ -33,10 +33,7 @@ test('rejected repayments restore dues and reminders without resetting scoreboar
   const restored=await db.one('debts',{id:toAli.id});assert.equal(payableAmount(restored),70000);assert.equal(restored.assigned_at,start);assert.ok(restored.last_rejected_at);
   assert.equal((await reminderBalance(db,sara.user.id)).total,120000);
   assert.ok(sent.some(m=>m.to==='sara@example.test'&&/not received|not confirm/i.test(m.text)),'rejection email delivered through mock transport');
-  const midnight=new Date('2026-11-05T19:00:00Z');
-  assert.equal((await queueDailyReminders(db,{now:midnight,choose:()=>0})).queued,1,'rejected balance remains eligible for nightly reminders');
-  const reminder=await db.one('email_outbox',{kind:'reminder',user_id:sara.user.id});
-  assert.match((await reminderContent(db,reminder,await db.one('users',{id:sara.user.id}),midnight)).text,/1,200.00/);
+  assert.equal((await queueDailyReminders(db)).queued,0);
   let scoreboard=(await call('/state',sara)).data.scoreboard.find(r=>r.personId===sara.user.id);
   assert.equal(scoreboard.averageMs,null);assert.equal(scoreboard.openBills,1);assert.equal(scoreboard.oldestOpenAt,start);
   tick(3);const goodAli=await report(toAli,'report-ali-good');
@@ -47,7 +44,6 @@ test('rejected repayments restore dues and reminders without resetting scoreboar
   scoreboard=(await call('/state',sara)).data.scoreboard.find(r=>r.personId===sara.user.id);
   assert.equal(scoreboard.completedBills,1);assert.equal(scoreboard.averageMs,4*hour,'last confirmed report time, not latest approval or first rejected report');assert.equal(scoreboard.openBills,0);
   assert.equal((await reminderBalance(db,sara.user.id)).total,0);
-  assert.equal(await reminderContent(db,reminder,await db.one('users',{id:sara.user.id}),midnight),null,'queued reminder cancels after confirmed settlement');
   assert.deepEqual((await call('/state',stranger)).data.scoreboard.map(r=>r.personId),[stranger.user.id]);
   assert.equal((await call('/state',hamza)).data.repayments.length,1,'scoreboard does not expose another creditor’s repayment records');
   // Historical assignment events provide a reliable baseline for pre-scoreboard bills.

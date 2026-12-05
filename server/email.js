@@ -1,9 +1,9 @@
+import {isGuestId} from '../shared/guests.js';
 import nodemailer from 'nodemailer';
 import { randomUUID } from 'node:crypto';
 import { money } from '../shared/calculations.js';
 import { offsetRelationship } from '../shared/offsets.js';
 import { remainingAmount, payableAmount } from '../shared/payments.js';
-import { reminderContent } from './reminders.js';
 
 // Never serialize an SMTP error: its message/response can contain private data.
 export function emailDiagnostic(error) {
@@ -19,8 +19,7 @@ export function createEmailService(db, options = {}) {
   const password = process.env.GMAIL_APP_PASSWORD;
   const baseUrl = options.baseUrl ?? process.env.APP_BASE_URL;
   const enabled = options.enabled ?? !!(from && (options.transport || password) && baseUrl);
-  const clock=options.clock||(()=>new Date());
-  let transport, running;
+  let transport, running, retiredRemindersCleared=false;
   const report = options.report || ((event, diagnostic) => console.info('Email diagnostic:', JSON.stringify({ event, ...diagnostic })));
   if (enabled) {
     const url = new URL(baseUrl);
@@ -30,7 +29,7 @@ export function createEmailService(db, options = {}) {
   const link = billId => `${baseUrl || ''}/#${billId ? `bill=${encodeURIComponent(billId)}` : 'profile=1'}`;
   const queue = doc => db.insert('email_outbox', { id: randomUUID(), ...doc, status: 'pending', attempts: 0, created_at: new Date(), retry_at: new Date() });
   async function queueDebt(kind, debt, recipientId) {
-    if(kind==='owed'&&payableAmount(debt)<=0)return;
+    if(isGuestId(recipientId)||kind==='owed'&&payableAmount(debt)<=0)return;
     const recipient = await db.one('users', { id: recipientId });
     if (!recipient?.email_verified || !recipient.email || recipient.email_notifications === false) return;
     const row = await db.one('bills', { id: debt.bill_id });
@@ -45,9 +44,10 @@ export function createEmailService(db, options = {}) {
     await queue({ kind, user_id: recipientId, to: recipient.email, debt_id: debt.id, bill_id: debt.bill_id, subject: content[0], text: content[1], expected_status: kind === 'owed' ? ['assigned','accepted','disputed'] : kind === 'approval' ? ['marked_paid'] : kind === 'confirmed' ? ['confirmed'] : ['accepted'] });
   }
   async function queueRepayment(kind,payment,recipientId) {
+    if(isGuestId(recipientId))return;
     const recipient=await db.one('users',{id:recipientId});
     if(!recipient?.email_verified||!recipient.email||recipient.email_notifications===false) return;
-    const debtor=await db.one('users',{id:payment.debtor_id}),creditor=await db.one('users',{id:payment.creditor_id});
+    const debtor=await db.one(isGuestId(payment.debtor_id)?'guests':'users',{id:payment.debtor_id}),creditor=await db.one('users',{id:payment.creditor_id});
     const lines=[];
     for(const a of payment.allocations) {
       const bill=await db.one('bills',{id:a.billId}),debt=await db.one('debts',{id:a.debtId});
@@ -56,7 +56,7 @@ export function createEmailService(db, options = {}) {
     const amount=money(payment.amount);
     const content={
       approval:['Payment reported — please confirm receipt',`${debtor.name} says they paid you ${amount}. Check your bank, wallet or cash before confirming this complete payment report. It is pending approval.`],
-      confirmed:['Payment confirmed',`${creditor.name} confirmed receiving ${amount} from ${debtor.name}. Only this amount is confirmed; any remaining balance is still owed.`],
+      confirmed:['Payment confirmed',`${payment.recorded_by_guest_owner?'The bill creator recorded that '+creditor.name+' received':creditor.name+' confirmed receiving'} ${amount} from ${debtor.name}. Only this amount is confirmed; any remaining balance is still owed.`],
       rejected:['Payment not yet confirmed',`${creditor.name} could not confirm the ${amount} payment. The pending reservation was released. Check the updated balance before paying again; Smart Offset may have reduced it. Note: ${payment.note||'Check with the recipient.'}`],
     }[kind];
     await queue({kind,user_id:recipientId,to:recipient.email,repayment_id:payment.id,bill_id:payment.allocations[0].billId,subject:content[0],text:`${content[1]}\n\n${lines.join('\n')}`,expected_status:[kind==='approval'?'pending':kind==='confirmed'?'confirmed':'rejected']});
@@ -85,23 +85,21 @@ export function createEmailService(db, options = {}) {
     if (!enabled) return;
     if (running) return running;
     running = (async () => {
+      if(!retiredRemindersCleared){
+        await db.updateMany('email_outbox',{kind:'reminder',status:{$in:['pending','failed','sending']}},{$set:{status:'canceled',delete_after:new Date(Date.now()+86400000)},$unset:{text:''}});
+        retiredRemindersCleared=true;
+      }
       const deadline = Date.now() + 240000;
       for (let i = 0; i < limit && Date.now() < deadline; i++) {
         const message = await db.claimEmail();
         if (!message) break;
         const recipient = await db.one('users', { id: message.user_id });
-        const valid = recipient?.email === message.to && (message.kind==='reminder'
-          ? recipient?.claimed&&recipient.email_verified&&recipient.email_notifications!==false
-          : message.kind === 'offset'
+        const valid = recipient?.email === message.to && (message.kind === 'reminder' ? false : message.kind === 'offset'
           ? recipient?.claimed&&recipient.email_verified&&recipient.email_notifications!==false&&!!(await db.one('mutual_offsets',{id:message.offset_id,$or:[{user_a_id:recipient.id},{user_b_id:recipient.id}]}))
           : message.kind === 'verification'
           ? !recipient.email_verified && recipient.email_code_hash === message.code_hash && new Date(recipient.email_code_expires) > new Date()
           : recipient.email_verified && recipient.email_notifications !== false && message.expected_status.includes((await db.one(message.repayment_id?'repayments':'debts', { id: message.repayment_id||message.debt_id }))?.status));
         if (!valid) { await db.update('email_outbox', { id: message.id }, { $set: { status: 'canceled', delete_after: new Date(Date.now() + 86400000) }, $unset: { text: '' } }); continue; }
-        if(message.kind==='reminder'&&!await reminderContent(db,message,recipient,clock())) {
-          await db.update('email_outbox',{id:message.id},{$set:{status:'canceled',delete_after:new Date(Date.now()+86400000)}});
-          continue;
-        }
         // Conservative cap below Gmail's published personal-account limit. Never buy overages.
         if (!await db.reserveEmailAttempt(100)) {
           await db.update('email_outbox', { id: message.id }, { $set: { status: 'pending', retry_at: new Date(Date.now() + 3600000) } });
@@ -109,9 +107,9 @@ export function createEmailService(db, options = {}) {
         }
         try {
           const current=await db.one('email_outbox',{id:message.id});
-          const content=current?.status!=='sending'?null:message.kind==='owed'?await owedContent(message):message.kind==='reminder'?await reminderContent(db,message,await db.one('users',{id:message.user_id}),clock()):message;
+          const content=current?.status!=='sending'?null:message.kind==='owed'?await owedContent(message):message;
           if(!content){await db.update('email_outbox',{id:message.id},{$set:{status:'canceled',delete_after:new Date(Date.now()+86400000)},$unset:{text:''}});continue;}
-          await transport.sendMail({ from: { name: 'Paisay dou $', address: from }, to: message.to, subject: `Paisay dou $: ${content.subject}`, messageId: `<${message.id}@${new URL(baseUrl).hostname}>`, text: `${content.text}\n\nOpen Paisay dou $: ${message.kind==='offset'?`${baseUrl}/#offset=${encodeURIComponent(message.offset_id)}`:message.kind==='reminder'?`${baseUrl}/`:link(message.bill_id)}\n\nNo money moves through this app. External payments require recipient confirmation; Smart Offset settles mutual debts automatically. Manage email notifications in Your profile.` });
+          await transport.sendMail({ from: { name: 'Paisay dou $', address: from }, to: message.to, subject: `Paisay dou $: ${content.subject}`, messageId: `<${message.id}@${new URL(baseUrl).hostname}>`, text: `${content.text}\n\nOpen Paisay dou $: ${message.kind==='offset'?`${baseUrl}/#offset=${encodeURIComponent(message.offset_id)}`:link(message.bill_id)}\n\nNo money moves through this app. External payments require recipient confirmation; Smart Offset settles mutual debts automatically. Manage email notifications in Your profile.` });
           await db.update('email_outbox', { id: message.id }, { $set: { status: 'sent', sent_at: new Date(), delete_after: new Date(Date.now() + 7 * 86400000) }, $unset: { text: '', code_hash: '', last_error: '' } });
         } catch (error) {
           const diagnostic = emailDiagnostic(error);

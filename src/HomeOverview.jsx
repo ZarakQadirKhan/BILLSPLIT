@@ -1,9 +1,16 @@
 import React, { useState } from 'react';
 import { ArrowRight, ArrowUpRight, ArrowDownLeft, CheckCheck, ChevronRight, Receipt, Car } from 'lucide-react';
-import { money } from '../shared/calculations.js';
+import { calculate,money } from '../shared/calculations.js';
 import { payableAmount, pendingAmount, externalConfirmedAmount, offsetAmount, repaymentCard } from '../shared/payments.js';
 import OffsetHistory, {OffsetSummary} from './SmartOffset.jsx';
 import { Avatar, Badge, Empty } from './ui.jsx';
+
+function GuestShare({debt,bills}){
+  const bill=bills.find(b=>b.id===debt.bill_id);
+  if(!debt.guest_owner_id||!bill)return null;
+  const share=calculate(bill).shares[debt.debtor_id];
+  return share?<small>Bill share {money(share.total)}</small>:null;
+}
 
 export default function HomeOverview({ debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, onChangeFilter, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
   const [localFilter,setLocalFilter]=useState(initialFilter);
@@ -31,6 +38,10 @@ export default function HomeOverview({ debts, repayments=[], user, person, bills
     <section className="card payment-list-card">
       <div className="tabs payment-tabs" role="group" aria-label="Filter balances">{[['owe','You owe'],['owed','Owed to you'],['pending','Pending'],['paid','Settled']].map(([key,label])=><button key={key} aria-pressed={filter===key} className={filter===key?'active':''} onClick={()=>setFilter(key)}>{label}</button>)}</div>
       {['owe','owed'].includes(filter)?<GroupedBalances offline={offline} debts={mine} user={user} person={person} bills={bills} filter={filter} onOpen={onOpen} onPaid={d=>onAction(d,'paid')} onReceived={d=>onAction(d,'received')} onOffsets={onOffsets}/>:<BalanceList offline={offline} debts={filter==='pending'?waiting:history} user={user} person={person} bills={bills} filter="all" paidHistory={filter==='paid'} pendingHistory={filter==='pending'} onOpen={onOpen}/>}
+      {filter==='owed'&&debts.filter(d=>d.guest_owner_id===user.id&&d.creditor_id!==user.id&&payableAmount(d)>0).map(d=><div className="balance-entry" key={d.id}>
+        <GuestShare debt={d} bills={bills}/><strong>{person(d.debtor_id).name} owes {person(d.creditor_id).name} {money(payableAmount(d))}</strong>
+        <button className="text-button" onClick={()=>onOpen(d.bill_id)}>{bills.find(b=>b.id===d.bill_id)?.title}</button>
+        <button className="button" disabled={offline} onClick={()=>onAction(d,'received')}>Mark as paid</button></div>)}
       {filter==='paid'&&!offline&&<><h3>Smart Offset history</h3><OffsetHistory user={user} person={person} onBill={onOpen}/></>}
     </section>
     </>}
@@ -51,7 +62,7 @@ export function GroupedBalances({debts,user,person,bills,filter,onOpen,onPaid,on
       <div className="share-preview"><Avatar name={person(other).name}/><div className="row-description"><strong>{person(other).name}</strong><small>{incoming?'Owes you':'You owe'} · {new Set(rows.map(d=>d.bill_id)).size} bills</small></div><strong>{money(amount)}</strong></div>
       {onOffsets&&debts.some(d=>d.debtor_id===user.id&&d.creditor_id===other&&offsetAmount(d)>0)&&<p className="offset-note">{money(debts.filter(d=>d.debtor_id===user.id&&d.creditor_id===other).reduce((s,d)=>s+offsetAmount(d),0))} automatically cleared against what you owed {person(other).name}. <button className="text-button" onClick={()=>onOffsets({friend:other})}>View breakdown</button></p>}
       {rows.some(d => d.last_rejected_at) && <p className="notice">A payment wasn’t confirmed. The unpaid amount is back here; its original clock continues.</p>}
-      <details><summary>Choose bills & see breakdown</summary>{rows.map(d=><button className="balance-row" key={d.id} onClick={()=>onOpen(d.bill_id)}><span>{bills.find(b=>b.id===d.bill_id)?.title||'Shared bill'}</span><strong>{money(payableAmount(d))}</strong><ChevronRight size={15}/></button>)}<small>You can select which bills to include in the payment form.</small></details>
+      <details><summary>Choose bills & see breakdown</summary>{rows.map(d=><button className="balance-row" key={d.id} onClick={()=>onOpen(d.bill_id)}><span>{bills.find(b=>b.id===d.bill_id)?.title||'Shared bill'}<GuestShare debt={d} bills={bills}/></span><strong>{money(payableAmount(d))}</strong><ChevronRight size={15}/></button>)}<small>You can select which bills to include in the payment form.</small></details>
       {(!incoming||onReceived)&&<button className="button primary" disabled={offline} title={offline?"Connect to update payments":undefined} onClick={()=>(incoming?onReceived:onPaid)({...rows[0],id:`group-${other}`,debts:rows.map(d=>({...d,billTitle:bills.find(b=>b.id===d.bill_id)?.title||'Shared bill'})),amount,paid_amount:0,offset_amount:0,pending_amount:0,status:'assigned'})}>{incoming?'Mark as paid':'I’ve paid'}</button>}
     </section>;
   })}</div>;

@@ -1,9 +1,11 @@
+import {CREATE_GUEST} from '../shared/guests.js';
 import React,{useMemo,useState} from 'react';
 import { calculate,money } from '../shared/calculations.js';
 import { previewVoiceBill } from '../shared/voice-bill.js';
 
-export default function VoiceReview({review,bill,user,people,onApply,onDismiss}){
+export default function VoiceReview({review,bill,user,people,onAddGuest,onApply,onDismiss}){
   const [answers,setAnswers]=useState({});
+  const [creating,setCreating]=useState(false),[error,setError]=useState('');
   const preview=useMemo(()=>{
     try{return previewVoiceBill(bill,review.proposal,people,user.id,answers,review.original);}
     catch(error){return {error:error.message};}
@@ -13,6 +15,7 @@ export default function VoiceReview({review,bill,user,people,onApply,onDismiss})
   return <section className="card voice-review" aria-label="Review voice changes">
     <h2>Review voice changes</h2>
     {review.stale&&<p className="notice">This draft changed during recording. Check these edits against the latest saved version.</p>}
+    {error&&<p role="alert">{error}</p>}
     {preview.error?<p role="alert">{preview.error}</p>:<>
       {review.proposal.title&&<p>Bill name · {preview.bill.title}</p>}
       {preview.bill.items.filter(i=>JSON.stringify(i)!==JSON.stringify(bill.items.find(old=>old.id===i.id))).map(i=>
@@ -26,10 +29,16 @@ export default function VoiceReview({review,bill,user,people,onApply,onDismiss})
       {result.receiptDifference!==0&&<p className="notice">Spoken total {money(preview.bill.receiptTotalCents)} · difference {money(Math.abs(result.receiptDifference))}</p>}
       {preview.notes.map((text,i)=><p className="notice" key={i}>{text}</p>)}
       {preview.controls.map(field=><label key={field.key}>{field.label}
-        {field.options?<select value={answers[field.key]||''} onChange={e=>change(field.key,e.target.value)}>
+        {field.options?<select value={answers[field.key]||''} disabled={creating} onChange={async e=>{
+          const v=e.target.value;
+          if(v!==CREATE_GUEST){change(field.key,v);return;}
+          setCreating(true);setError('');
+          try{const guest=await onAddGuest(field.guestName);change(field.key,guest.id);}
+          catch(e){setError(e.message);}finally{setCreating(false);}
+        }}>
           <option value="">Choose…</option>{field.options.map(([v,label])=><option key={v} value={v}>{label}</option>)}</select>:
           <input type={field.kind==='text'?'text':'number'} min="0" step="any" value={answers[field.key]??''} onChange={e=>change(field.key,e.target.value)}/>}</label>)}
-      <button type="button" className="button primary" disabled={!!preview.needs.length} onClick={()=>onApply(preview.bill)}>Apply to draft</button>
+      <button type="button" className="button primary" disabled={creating||!!preview.needs.length} onClick={()=>onApply(preview.bill)}>Apply to draft</button>
     </>}
     <button type="button" className="text-button" onClick={onDismiss}>Discard suggestion</button>
   </section>;

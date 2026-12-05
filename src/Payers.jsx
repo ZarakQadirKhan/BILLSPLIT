@@ -1,3 +1,4 @@
+import {guestCreditorMessage,isGuestId} from '../shared/guests.js';
 import React from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { money, distribute } from '../shared/calculations.js';
@@ -34,7 +35,7 @@ export function PayerPicker({ bill, result, people, change, onProfile }) {
       <p className={result.paymentDifference ? 'notice' : 'footnote'} role="status">{result.paymentDifference > 0 ? `${money(result.paymentDifference)} still to account for` : result.paymentDifference < 0 ? `${money(-result.paymentDifference)} more than the bill total` : 'Contributions match the bill total.'}</p>
     </>}
     <small>Each person’s own share is deducted from what they paid. We calculate the remaining transfers.</small>
-    {!receiversReady(result, people) && <p className="notice">Everyone receiving money needs to join the app first. Payment details are optional.</p>}
+    {!receiversReady(result, people) && <p className="notice">{result.transfers.some(t=>isGuestId(t.creditorId))?guestCreditorMessage:'Everyone receiving money needs to join the app first. Payment details are optional.'}</p>}
   </div>;
 }
 

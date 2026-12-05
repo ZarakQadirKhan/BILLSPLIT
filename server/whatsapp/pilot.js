@@ -65,7 +65,7 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
   async function profile(userId){
     if(!enabled)return {enabled:false};
     const link=await linkFor(userId),pending=await db.one('wa_codes',{id:userId,expiresAt:{$gt:clock()}});
-    return {enabled,linked:link?.last4||null,pending:pending?.last4||null,pendingId:pending?.last4?pending.attempt:null,lastIssue:link?.issue||null};
+    return {enabled,reminderBinding:link?.binding||null,remindersAllowed:link?.remindersAllowed===true,linked:link?.last4||null,pending:pending?.last4||null,pendingId:pending?.last4?pending.attempt:null,lastIssue:link?.issue||null};
   }
   async function linkAction(userId,action,attempt){
     if(!enabled)safeFail('The WhatsApp pilot is not configured.',503);
@@ -76,7 +76,11 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
       return {code};
     }
     return db.transaction(async()=>{
-      if(action==='unlink'){
+      if(['allow-reminders','stop-reminders'].includes(action)){
+        if(typeof attempt!=='string')safeFail('Refresh the link before changing reminders.',409);
+        const changed=await db.update('wa_links',{userId,binding:attempt},{$set:{remindersAllowed:action==='allow-reminders'}});
+        if(!changed.matchedCount)safeFail('Link your WhatsApp number first.',409);
+      }else if(action==='unlink'){
         await db.remove('wa_links',{userId});await db.remove('wa_codes',{id:userId});
       }else if(action==='approve'){
         const pending=await db.one('wa_codes',{id:userId,expiresAt:{$gt:clock()}});

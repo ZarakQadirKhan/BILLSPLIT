@@ -1,10 +1,13 @@
+import {guestLabel,isGuestId,guestCreditorMessage} from '../shared/guests.js';
 import {newBill,newRideBill,normalizeBill,calculate,validateBill,UNASSIGNED,money} from '../shared/calculations.js';
 import {previewVoiceBill,proposalForEditor} from '../shared/voice-bill.js';
+import {printedDiner} from '../shared/receipt-schema.js';
 import {canonical} from '../shared/publication.js';
 
 export function personLabel(people,id){
   const person=people.find(p=>p.id===id);
   if(!person)return id;
+  if(person.guest)return guestLabel(person);
   return people.some(p=>p.id!==id&&p.name.toLowerCase()===person.name.toLowerCase())?
     person.name+' (@'+(person.username||id)+')':person.name;
 }
@@ -18,7 +21,7 @@ export function receiptPatch(receipt,bill,expenseType='itemized'){
     title:receipt.title||null,items:receipt.items.map(i=>({
       target:bill?.items.some(old=>old.name.toLowerCase()===i.name.toLowerCase())?i.name:null,name:i.name,
       quantity:i.quantity,priceCents:i.priceMissing?null:i.lineTotalCents??i.unitPriceCents,
-      priceBasis:i.lineTotalCents!=null?'line':'unit',eligible:i.eligible,servings:null,
+      priceBasis:i.lineTotalCents!=null?'line':'unit',eligible:i.eligible,servings:printedDiner(i,receipt.title)?[[{person:printedDiner(i,receipt.title),quantity:i.quantity}]]:null,
       question:i.uncertain?'Please check this receipt row.':null,reviewField:i.uncertain?'price':null})),
     discount,tax:alternatives?null:c.taxCents!=null?{kind:'fixed',amountCents:c.taxCents,rate:null}:
       c.taxRate!=null?{kind:'percent',rate:c.taxRate,amountCents:null}:null,
@@ -116,7 +119,8 @@ export function billReview(row,people,needs=[],notes=[]){
   if(!issues.length){
     try{validateBill(b);}catch(e){issues.push(e.message);}
     if(!r.complete)issues.push('Check the quantities, prices and payer contributions in the editor.');
-    if(r.transfers.some(t=>!people.find(p=>p.id===t.creditorId)?.claimed))issues.push('Everyone receiving repayments must join first.');
+    if(r.transfers.some(t=>isGuestId(t.creditorId)))issues.push(guestCreditorMessage);
+    else if(r.transfers.some(t=>!people.find(p=>p.id===t.creditorId)?.claimed))issues.push('Everyone receiving repayments must join first.');
   }
   const summary={billId:row.id,version:row.version,title:b.title,date:b.date,
     items:b.items.map(i=>({name:i.name,quantity:i.quantity,total:i.lineTotalCents??Math.round(i.quantity*i.unitPriceCents),

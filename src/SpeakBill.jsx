@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import { Mic } from 'lucide-react';
-import { newBill } from '../shared/calculations.js';
+import { id,newBill } from '../shared/calculations.js';
 import { validateVoiceProposal, voiceContext } from '../shared/voice-bill.js';
 import { clipBase64,recordVoice } from './voice-recording.js';
 import { request } from './api.js';
@@ -52,12 +52,16 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
     session.current=s;setPhase('permission');
     try{
       s.recorder=await capture(s.controller.signal,error=>{if(session.current===s)reset(error);});
-      if(session.current===s){s.started=performance.now();setSeconds(0);setPhase('recording');}
+      if(session.current===s){
+        // Reserve a single draft identity when capture really starts. An interrupted
+        // clip has no editable bill data and leaves nothing in device storage.
+        s.draftId=correction?._localDraftId||id();
+        s.started=performance.now();setSeconds(0);setPhase('recording');}
     }catch(e){if(session.current===s)reset(e.message);}
   }
   async function open(s,kind){
     setPhase('processing');
-    await onResult(s.proposal,kind,s.original,s.controller.signal);
+    await onResult(s.proposal,kind,s.original,s.controller.signal,s.draftId);
     if(session.current===s)reset();
   }
   async function release(owner){

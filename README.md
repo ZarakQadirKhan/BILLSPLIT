@@ -41,7 +41,7 @@ Recipients can also choose **Mark as paid** under **Owed to you**, on a bill, or
 
 9. Overview groups outstanding bills by friend. **Still to pay** excludes both confirmed and pending amounts; **Pending** shows money already reported, with a warning not to pay again. Recipients see approval cards. Confirmed transfers appear under **Paid**, including partial payments. Activity contains persistent notifications, refreshed every 30 seconds while the app is visible.
 
-Unfinished food and ride bills autosave on the current device. Resume them from **Pick up where you left off**. This works for incomplete fields, saves on backgrounding/leaving, and never stores photos, raw OCR text or model transcripts. Clearing browser storage removes these local drafts; **Save draft** explicitly saves a validated draft to MongoDB for access from another device.
+Food and ride bills autosave on this device once you edit bill details. Opening an editor or choosing an entry method leaves the draft list alone. Resume a bill under **Saved drafts** on Home, or select **Use Home mic** there to correct it. This works for incomplete fields, saves on backgrounding/leaving, and never stores photos, raw OCR text or model transcripts. Clearing browser storage removes these local drafts; **Save draft** explicitly saves a validated draft to MongoDB for access from another device.
 
 Assignment controls include **Only show unassigned items**, a sticky remaining count, collapsed completed items, **Split all items equally**, and one-step **Undo assignment**. Undo restores quantities assigned to people while preserving later price edits.
 
@@ -55,9 +55,7 @@ For example, Rs 1,200 shared by four passengers is Rs 300 each. The payer sees R
 
 ## Email notifications and payment approval
 
-Daily reminder emails use one random quote from the 100 owner-supplied templates. Each message includes the recipient's actual display name, their current still-payable total, and a per-friend breakdown. Confirmed amounts and payments awaiting confirmation are excluded. Balances are checked before queueing and rebuilt immediately before every delivery attempt; reminders are canceled when nothing is payable, email is unverified/disabled/changed, or the daily message has expired. Each recipient/day has a unique outbox ID to prevent duplicate scheduler invocations from generating extra reminders.
-
-Vercel's free daily cron is configured as `0 19 * * *` (00:00 Asia/Karachi). **Hobby scheduling can run any time during 00:00–00:59; exact midnight is not guaranteed.** The scheduler does not require anyone to keep the app open. Set a private random `CRON_SECRET` of at least 32 characters in Production. `/api/cron/reminders` accepts only GET requests bearing that secret; `?dryRun=1` checks configuration without queueing or sending messages. The existing shared 100-attempt daily mail cap remains in force; throttling or sender failures can delay or prevent delivery. Users can turn off notification emails in Profile. No new paid service or LLM calls are used for reminders.
+Payment reminders are sent manually in **Menu → Admin dashboard**. Each linked debtor can opt in under **Profile → WhatsApp pilot**. The admin previews the batch and the relay checks the latest payable balance before sending. See the [admin and delivery guide](docs/admin-reminders.md).
 
 Add an email address during signup or in Profile, then enter the emailed six-digit verification code. Codes expire after 15 minutes and lock after five incorrect attempts. Email addresses remain private to their owner; they are not included in friends' profiles. Users can disable notification emails in Profile.
 
@@ -162,7 +160,7 @@ In **Who paid? → Multiple people**, add each payer and enter their actual cont
 
 **Friends → The payback scoreboard** ranks average repayment duration for completed shared bills visible to the current viewer. One person's whole bill counts once, including all partial payments and creditors. Time starts at server-recorded publication and ends at the latest payment-report timestamp among confirmed payments needed to settle the bill, excluding approval delays. Open and pending bills are displayed separately. No-repayment bills do not count as instant payments. Historical assignment notifications supply the baseline where available; incomplete historical timing is excluded rather than estimated from an editable bill date.
 
-Rejecting a payment restores its payable amount, keeps the original publication/assignment time, sends the existing rejection email, and resumes eligibility for the daily reminder schedule (for verified emails with notifications enabled). Confirmation removes only the amount confirmed; fully cleared or pending-only balances do not receive daily reminders. No new paid services are used.
+Rejecting a payment restores its payable amount, keeps the original assignment time and sends the existing rejection email. The restored amount becomes eligible for the next manual reminder. Confirmed payments, Smart Offsets and amounts awaiting approval are excluded.
 
 ## Smart Offset
 

@@ -1,3 +1,4 @@
+import {isGuestId} from '../shared/guests.js';
 import React,{useState} from 'react';
 import {ArrowLeft,ChevronRight,MapPin,Plus,Receipt,CheckCheck,Pencil} from 'lucide-react';
 import {money,billAudience,calculate} from '../shared/calculations.js';
@@ -7,7 +8,7 @@ import {Modal,Avatar,shortDate} from './ui.jsx';
 import {GroupedBalances} from './HomeOverview.jsx';
 
 export function OutingPicker({value,outings=[],participants=[],onChange}) {
-  const selected=outings.find(o=>o.id===value),mismatch=selected&&participants.some(id=>!selected.members.includes(id));
+  const selected=outings.find(o=>o.id===value),mismatch=selected&&participants.some(id=>!isGuestId(id)&&!selected.members.includes(id));
   return <div className="outing-picker"><label>Outing or trip (optional)<select value={value||''} onChange={e=>onChange(e.target.value||null)}><option value="">Separate bill</option>{outings.map(o=><option value={o.id} key={o.id}>{o.title}</option>)}{value&&!selected&&<option value={value}>Unavailable outing — choose another</option>}</select></label>{value&&<p className={mismatch||!selected?'notice error':'muted'}>{mismatch?'Some people on this bill aren’t in this outing. Choose another outing or keep it separate.':!selected?'This outing is no longer available. Choose another or keep the bill separate.':'Publishing shares this bill with everyone in the outing. Drafts stay private.'}</p>}</div>;
 }
 
@@ -31,7 +32,7 @@ export function MoveBillOuting({bill,outings,onClose,onSubmit}) {
 }
 
 export function AddExistingBill({outing,bills,user,onClose,onSubmit}) {
-  const choices=bills.filter(b=>b.creatorId===user.id&&b.outingId!==outing.id&&billAudience(b).every(id=>outing.members.includes(id)));
+  const choices=bills.filter(b=>b.creatorId===user.id&&b.outingId!==outing.id&&billAudience(b).every(id=>isGuestId(id)||outing.members.includes(id)));
   const [billId,setBillId]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   return <Modal title={`Add a bill to ${outing.title}`} onClose={()=>!busy&&onClose()}><form onSubmit={async e=>{e.preventDefault();if(busy)return;const bill=choices.find(b=>b.id===billId);if(!bill)return;setBusy(true);try{await onSubmit(bill);}catch(e){setError(e.message);}finally{setBusy(false);}}}>
     <p className="muted">Choose a bill you created. Everyone on the bill must be in this outing. Published bills will be visible to the whole outing.</p>
@@ -57,7 +58,7 @@ export function OutingDetails({outing,bills,debts,user,person,onBack,onOpen,onCr
     <section className="card"><h2>{tab==='owe'?'Your repayments for this outing':'Repayments coming to you'}</h2><GroupedBalances offline={offline} debts={s.debts} bills={s.published} user={user} person={person} filter={tab} onOpen={onOpen} onPaid={onPaid} onReceived={onReceived} onOffsets={onOffsets}/>
       {pending.length>0&&<details className="outing-pending"><summary>Payments awaiting confirmation ({pending.length})</summary><p className="muted">Open the bill to review the payment report. Don’t pay the pending amount again.</p>{pending.map(d=><button className="balance-row" key={d.id} onClick={()=>onOpen(d.bill_id)}><span className="row-description"><strong>{person(d.debtor_id).name} → {person(d.creditor_id).name}</strong><small>{s.published.find(b=>b.id===d.bill_id)?.title}</small></span><strong>{money(pendingAmount(d))}</strong><ChevronRight size={16}/></button>)}</details>}
     </section>
-    <section className="card"><h2>Who paid for the outing?</h2><p className="muted">Original bill payments and each person’s share, before repayments.</p><div className="outing-contributions"><div className="outing-contribution outing-table-head"><span>Friend</span><span>Paid</span><span>Share</span></div>{outing.members.map(id=><div className="outing-contribution" key={id}><strong>{person(id).name}</strong><span>{money(s.people[id]?.paid||0)}</span><span>{money(s.people[id]?.share||0)}</span></div>)}</div></section>
+    <section className="card"><h2>Who paid for the outing?</h2><p className="muted">Original bill payments and each person’s share, before repayments.</p><div className="outing-contributions"><div className="outing-contribution outing-table-head"><span>Friend</span><span>Paid</span><span>Share</span></div>{[...new Set([...outing.members,...Object.keys(s.people).filter(isGuestId)])].map(id=><div className="outing-contribution" key={id}><strong>{person(id).name}</strong><span>{money(s.people[id]?.paid||0)}</span><span>{money(s.people[id]?.share||0)}</span></div>)}</div></section>
     <section className="card"><h2>Expenses</h2>{!s.bills.length?<p className="muted">Add the first meal, ride or other expense.</p>:s.bills.map(b=><button className="bill-row" key={b.id} onClick={()=>onOpen(b.id)}><span className="bill-icon"><Receipt size={18}/></span><span className="row-description"><strong>{b.title}</strong><small>{shortDate(b.date)} · {b.status==='draft'?'Private draft':`Paid by ${calculate(b).payments.map(p=>person(p.personId).name).join(' & ')}`}</small></span><strong>{money(calculate(b).total)}</strong><ChevronRight size={16}/></button>)}</section>
   </div>;
 }

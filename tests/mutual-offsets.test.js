@@ -5,7 +5,7 @@ import {openDatabase} from '../server/database.js';
 import {applyMutualOffset} from '../server/mutual-offsets.js';
 import {createEmailService} from '../server/email.js';
 import {confirmedAmount,offsetAmount,externalConfirmedAmount,payableAmount,pendingAmount,validDebtAmounts} from '../shared/payments.js';
-import {queueDailyReminders,reminderContent,reminderBalance} from '../server/reminders.js';
+import {queueDailyReminders,reminderBalance} from '../server/reminders.js';
 import {backfillMutualOffsets} from '../scripts/backfill-mutual-offsets.mjs';
 
 const clock=()=>new Date('2026-11-14T19:00:00Z');
@@ -38,12 +38,12 @@ test('Smart Offset exact example, immutable audit, fresh emails and reminders',a
  await assert.rejects(async()=>db.update('mutual_offsets',{id:row.id},{$set:{amount:1}}),/immutable/);
  await assert.rejects(async()=>db.remove('mutual_offsets',{id:row.id}),/immutable/);
  assert.equal((await reminderBalance(db,a)).total,30000);assert.equal((await reminderBalance(db,b)).total,0);
- const rem=await db.one('email_outbox',{kind:'reminder',user_id:b});assert.equal(await reminderContent(db,rem,await db.one('users',{id:b}),clock()),null);
+ const rem=await db.one('email_outbox',{kind:'reminder',user_id:b});assert.equal(rem,null);
  await db.updateMany('email_outbox',{kind:'reminder'},{$set:{retry_at:new Date(0)}});
  await mail.flush();
  const owed=sent.filter(m=>m.subject.includes('new bill share'));assert.equal(owed.length,1);assert.match(owed[0].text,/300\.00/);assert.doesNotMatch(owed[0].text,/500\.00/);
  const emails=sent.filter(m=>m.subject.includes('Smart Offset'));assert.equal(emails.length,2);assert.ok(emails.every(m=>m.text.includes('No money was transferred')&&m.text.includes(first.bill_id)&&m.text.includes('Other outing')));
- assert.equal(sent.filter(m=>/still to pay/.test(m.subject)).length,1);
+ assert.equal(sent.filter(m=>/still to pay/.test(m.subject)).length,0);
  assert.ok((await db.many('email_outbox',{kind:'owed',user_id:b})).every(m=>m.status==='canceled'));
 });
 

@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import {JSDOM} from 'jsdom';
+import {createServer} from 'vite';
+import {newRideBill} from '../shared/calculations.js';
+import {newGuestId,guestLabel,CREATE_GUEST} from '../shared/guests.js';
+import {billWithTax} from './helpers/bills.js';
+import {proposal,row} from './helpers/voice.js';
+
+test('both editors immediately select a new guest, and voice review requires an explicit identity choice',async()=>{
+  const dom=new JSDOM('<body></body>',{url:'http://localhost',pretendToBeVisual:true});
+  const win=dom.window;win.scrollTo=()=>{};
+  Object.assign(globalThis,{window:win,document:win.document,HTMLElement:win.HTMLElement,localStorage:win.localStorage,IS_REACT_ACT_ENVIRONMENT:true});
+  Object.defineProperty(globalThis,'navigator',{value:win.navigator,configurable:true});
+  const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
+  const {render,screen,fireEvent,cleanup,waitFor}=await import('@testing-library/react');
+  const user={id:'owner',name:'Owner',claimed:true}, friend={id:'sara',name:'Sara',claimed:true};
+  let created=0;
+  try{
+    for(const ride of [false,true]){
+      const {default:Editor}=await vite.ssrLoadModule(ride?'/src/RideEditor.jsx':'/src/BillEditor.jsx');
+      const initial=ride?{...newRideBill(user.id),fareCents:30000}:{...billWithTax(user.id),title:'Dinner',entryMode:'manual',
+        items:[{id:'tea',name:'Tea',quantity:1,unitPriceCents:30000,eligible:true,allocations:[]}]};
+      function Host(){
+        const [people,setPeople]=React.useState([user,friend]);
+        return React.createElement(Editor,{user,initial,people,offline:true,onAddGuest:async name=>{
+          const guest={id:newGuestId(),name,guest:true};created++;
+          setPeople(p=>[...p,{...guest,rawName:name,name:guestLabel(guest)}]);return guest;
+        }});
+      }
+      render(React.createElement(Host));
+      if(!ride)fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));
+      fireEvent.click(screen.getByRole('button',{name:'Add guest'}));
+      fireEvent.change(screen.getByLabelText('Guest name'),{target:{value:'Ali'}});
+      fireEvent.click(screen.getByRole('button',{name:'Add to this bill'}));
+      const chip=await screen.findByRole('button',{name:/Ali · Guest/,pressed:true});
+      assert.equal(chip.getAttribute('aria-pressed'),'true');
+      if(!ride)fireEvent.click(screen.getByRole('button',{name:/Assign Tea to Ali · Guest/}));
+      assert.equal(screen.getByRole('button',{name:ride?'Send ride shares':'Send everyone their share'}).disabled,false);
+      cleanup();
+    }
+    const {default:Review}=await vite.ssrLoadModule('/src/VoiceReview.jsx');
+    let applied;
+    function ReviewHost(){
+      const [people,setPeople]=React.useState([user,friend]);
+      const bill=billWithTax(user.id);
+      return React.createElement(Review,{bill,user,people,review:{original:bill,proposal:proposal({items:[row({servings:[[{person:'Sarah',quantity:1}]]})]})},
+        onApply:b=>{applied=b;},onAddGuest:async name=>{
+          const guest={id:newGuestId(),name,guest:true};created++;
+          setPeople(list=>[...list,{...guest,rawName:name,name:guestLabel(guest)}]);return guest;
+        }});
+    }
+    render(React.createElement(ReviewHost));
+    assert.equal(created,2);assert.equal(screen.getByRole('button',{name:'Apply to draft'}).disabled,true);
+    assert.ok(screen.getByRole('option',{name:'Sara'}));
+    fireEvent.change(screen.getByRole('combobox'),{target:{value:CREATE_GUEST}});
+    await waitFor(()=>assert.equal(screen.getByRole('button',{name:'Apply to draft'}).disabled,false));
+    fireEvent.click(screen.getByRole('button',{name:'Apply to draft'}));
+    assert.equal(created,3);assert.match(applied.items[0].allocations[0].personId,/^guest-/);
+  }finally{cleanup();await vite.close();win.close();}
+});

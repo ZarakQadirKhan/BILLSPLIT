@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { MongoClient } from 'mongodb';
 
-export const collections = ['users', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage', 'assistant_chats', 'assistant_messages', 'wa_links', 'wa_codes', 'wa_inbox', 'wa_streams', 'wa_receipts'];
+export const collections = ['users', 'guests', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage', 'assistant_chats', 'assistant_messages', 'wa_links', 'wa_codes', 'wa_inbox', 'wa_streams', 'wa_receipts','admin_audit','reminder_batches','reminder_jobs','reminder_limits'];
 
 export async function openDatabase(_directory, options = {}) {
   const uri = options.uri ?? process.env.MONGODB_URI;
@@ -14,6 +14,7 @@ export async function openDatabase(_directory, options = {}) {
     for (const name of collections) await mongo.collection(name).createIndex({ id: 1 }, { unique: true });
     await mongo.collection('users').createIndex({ username: 1 }, { unique: true, partialFilterExpression: { username: { $type: 'string' } } });
     await mongo.collection('users').createIndex({ recovery_hash: 1 }, { unique: true, partialFilterExpression: { recovery_hash: { $type: 'string' } } });
+    await mongo.collection('guests').createIndex({owner_id:1});
     await mongo.collection('contacts').createIndex({ owner_id: 1, person_id: 1 }, { unique: true });
     await mongo.collection('friend_requests').createIndex({ recipient_id: 1, status: 1 });
     await mongo.collection('friend_requests').createIndex({ sender_id: 1, status: 1 });
@@ -38,6 +39,11 @@ export async function openDatabase(_directory, options = {}) {
     }
     await mongo.collection('mutual_offsets').createIndex({ created_at: -1, id: -1 });
     await mongo.collection('offline_publications').createIndex({creator_id:1,request_id:1},{unique:true});
+    await mongo.collection('reminder_jobs').createIndex({status:1,createdAt:1});
+    await mongo.collection('reminder_jobs').createIndex({batch:1});
+    await mongo.collection('reminder_batches').createIndex({createdAt:-1});
+    await mongo.collection('reminder_batches').createIndex({deleteAfter:1},{expireAfterSeconds:0});
+    await mongo.collection('admin_audit').createIndex({at:-1});
     await mongo.collection('wa_links').createIndex({userId:1},{unique:true});
     await mongo.collection('wa_codes').createIndex({digest:1},{unique:true});
     for(const name of ['wa_codes','wa_inbox','wa_receipts','wa_streams'])await mongo.collection(name).createIndex({expiresAt:1},{expireAfterSeconds:0});
@@ -85,7 +91,7 @@ export async function openDatabase(_directory, options = {}) {
           await this.update('ai_budget', { id: 'openai-lifetime' }, { $inc: { chargedNano: chargedNano - row.reservedNano } });
         });
       },
-      claimEmail: () => mongo.collection('email_outbox').findOneAndUpdate({ $or: [{ status: 'pending', retry_at: { $lte: new Date() } }, { status: 'sending', lease_until: { $lt: new Date() } }] }, { $set: { status: 'sending', lease_until: new Date(Date.now() + 60000) }, $inc: { attempts: 1 } }, { returnDocument: 'after', sort: { created_at: 1 }, projection: { _id: 0 } }),
+      claimEmail: () => mongo.collection('email_outbox').findOneAndUpdate({ kind: { $ne: 'reminder' }, $or: [{ status: 'pending', retry_at: { $lte: new Date() } }, { status: 'sending', lease_until: { $lt: new Date() } }] }, { $set: { status: 'sending', lease_until: new Date(Date.now() + 60000) }, $inc: { attempts: 1 } }, { returnDocument: 'after', sort: { created_at: 1 }, projection: { _id: 0 } }),
       async reserveEmailAttempt(limit) {
         const cutoff = new Date(Date.now() - 86400000);
         const row = await mongo.collection('mail_control').findOneAndUpdate({ _id: 'budget' }, [

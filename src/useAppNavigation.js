@@ -14,7 +14,8 @@ export function useAppNavigation(state,flushEditor,setError) {
     const group=outings.find(o=>o.id===route.outingId);
     const base=route.kind==='ride'?{...newRideBill(user.id),title:''}:{...newBill(user.id),entryMode:route.kind==='manual'?'manual':'choose'};
     return {...base,_localDraftId:route.id,outingId:group?.id||null,
-      participants:people.filter(p=>p.claimed&&(!group||group.members.includes(p.id))).map(p=>p.id)};
+      participants:route.kind==='ride' ? base.participants
+        : people.filter(p=>p.claimed&&(!group||group.members.includes(p.id))).map(p=>p.id)};
   }
 
   const closeOverlay=useCallback(()=>{

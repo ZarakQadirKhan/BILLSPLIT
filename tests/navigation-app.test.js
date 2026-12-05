@@ -15,6 +15,7 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
   win.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   win.scrollTo=()=>{};
   const user={id:'local-user',name:'Local user',claimed:true,emailVerified:true};
+  const friend={id:'local-friend',name:'Ride friend',claimed:true};
   localStorage.setItem('tab-together-session','test-session');
   const originalFetch=globalThis.fetch,requests=[],serverBills=[];let disconnected=false;
   globalThis.fetch=async(path,options)=>{
@@ -27,7 +28,7 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     }
     assert.equal(path,'/api/state');
     if(disconnected)throw Error('Network offline');
-    return {ok:true,json:async()=>({user,people:[user],bills:serverBills,debts:[],outings:[],events:[],repayments:[]})};
+    return {ok:true,json:async()=>({user,people:[user,friend],bills:serverBills,debts:[],outings:[],events:[],repayments:[]})};
   };
   const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
   const {configure,render,screen,fireEvent,act,cleanup,waitFor,within}=await import('@testing-library/react');
@@ -55,6 +56,10 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     };
     for(const mode of ['manual','scan','ride']){
       click(mode==='ride'?/^inDrive ride/:homeButton);
+      if(mode==='ride'){
+        assert.ok(screen.getByRole('button',{name:/Local user.*you/,pressed:true}));
+        assert.ok(screen.getByRole('button',{name:/Ride friend/,pressed:false}));
+      }
       if(mode!=='ride')click(mode==='manual'?'Enter manually':'Scan a receipt');
       if(mode==='scan'){
         fireEvent.change(document.querySelector('input[type=file]'),{target:{files:[new win.File(['invalid'],'invalid.txt',{type:'text/plain'})]}});

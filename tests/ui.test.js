@@ -438,6 +438,10 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       fireEvent.click(screen.getByRole('button',{name:/inDrive ride.*Choose the passengers/}));
       assert.equal(screen.getByLabelText('Outing or trip (optional)').value,'outing-one');
       assert.equal(screen.getByLabelText('Total ride fare').value,'0');
+      assert.ok(screen.getByText('Split equally · 1 person'));
+      const passenger=screen.getByRole('button',{name:/Sara/,pressed:false});
+      assert.ok(screen.getByRole('button',{name:/Ali.*you/,pressed:true}));
+      fireEvent.click(passenger);
       assert.ok(screen.getByText('Split equally · 2 people'));
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Back to your space'})));
       fireEvent.click(await screen.findByRole('button',{name:/Old ride.*1 Jan/}));

@@ -13,8 +13,10 @@ export async function loadState({request,token,store=offlineStore,currentToken=(
  }catch(error){
   if([401,403].includes(error.status)){await store.invalidate(token).catch(()=>{});return {state:null,offline:false,authRequired:true};}
   if(currentToken()!==token)throw Object.assign(Error('Session changed'),{stale:true});
-  if(!error.network)throw error;
+  const unavailable=[502,503,504].includes(error.status);
+  if(!error.network&&!unavailable)throw error;
   const cached=await store.cached(token).catch(()=>null);
+  if(unavailable&&!cached)throw error;
   return {state:await withLocalGuests(cached?.state||null,store),offline:true,lastSync:cached?.lastSync||null,connectOnce:!cached};
  }
 }

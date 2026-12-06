@@ -8,6 +8,7 @@ export const SYNC_TAG='paisay-publications-v1';
 export const retryDelay=(attempt,random=Math.random,retryAfter=0)=>Math.max(Math.min(3600000,retryAfter),Math.min(300000,2000*2**Math.min(attempt,8))*(0.75+random()*0.5));
 export function retryAfterMs(value,now=Date.now()){const n=Number(value);return !value?0:Math.min(3600000,Math.max(0,Number.isFinite(n)?n*1000:Date.parse(value)-now||0));}
 export async function syncOutbox({store=offlineStore,fetcher=globalThis.fetch,locks=globalThis.navigator?.locks,now=Date.now,random=Math.random,onChange=()=>{}}={}){
+ if(globalThis.navigator?.onLine===false)return;
  const owner=globalThis.crypto.randomUUID();
  async function work(){
   if(!await store.lease(owner,now()))return;
@@ -19,7 +20,8 @@ export async function syncOutbox({store=offlineStore,fetcher=globalThis.fetch,lo
    const rows=(await store.list('outbox',auth.userId)).filter(r=>UNSENT.includes(r.status)&&r.status!=='needs_attention'&&r.nextRetryAt<=now()).sort((a,b)=>a.createdAt-b.createdAt||a.operationId.localeCompare(b.operationId));
    for(const candidate of rows){
 
-    if(!await store.lease(owner,now()))break;
+    // A reconciliation read and a publish may run back to back on browsers without Web Locks.
+    if(!await store.lease(owner,now(),90000))break;
     const currentAuth=await store.get('auth','current');if(currentAuth?.token!==auth.token||currentAuth?.userId!==auth.userId)break;
     let row=await store.get('outbox',candidate.id);if(!row||!UNSENT.includes(row.status)||row.status==='needs_attention')continue;
     async function update(fields){await store.transaction(['outbox'],async(t,r)=>{const live=await r(t('outbox').get(row.id));if(live&&live.status!=='sent'&&live.status!=='cancelled'&&live.fingerprint===row.fingerprint)await r(t('outbox').put({...live,...fields,updatedAt:now()}));});await onChange();}
@@ -35,12 +37,21 @@ export async function syncOutbox({store=offlineStore,fetcher=globalThis.fetch,lo
      if(row.schemaVersion!==PUBLICATION_VERSION||await fingerprint(publicationPayload(row.payload.bill,row.payload.base))!==row.fingerprint){await update({status:'needs_attention',lastError:'schema_version'});continue;}
     }catch{await update({status:'needs_attention',lastError:'bill_validation'});continue;}
     async function send(path,body){
-     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),body?55000:20000);
      try{return await fetcher('/api/offline-publications'+path,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${auth.token}`,...body?{'Content-Type':'application/json'}:{}},body:body?JSON.stringify(body):undefined,cache:'no-store',signal:controller.signal});}finally{clearTimeout(timer);}
     }
     async function handle(response){
      if(response.status===401){await update({status:'retrying',lastError:'auth'});await store.invalidate(auth.token);return 'auth';}
-     if([408,428,429,500,502,503,504].includes(response.status)){await update({status:'retrying',lastError:'temporary',nextRetryAt:now()+retryDelay(row.attemptCount,random,retryAfterMs(response.headers?.get('Retry-After'),now()))});return 'stop';}
+     if(response.status===428){
+      await store.markWhatsAppUnlinked(auth.token);
+      await update({status:'retrying',lastError:'whatsapp_link_required',nextRetryAt:0});
+      return 'stop';
+     }
+     if([408,429,500,502,503,504].includes(response.status)){
+      const delay=retryAfterMs(response.headers?.get('Retry-After'),now());
+      await update({status:'retrying',lastError:'temporary',retryNotBefore:now()+delay,nextRetryAt:now()+retryDelay(row.attemptCount,random,delay)});
+      return 'stop';
+     }
      let data;try{data=await response.json();}catch{throw Error('network');}
      if(!response.ok||data.status==='rejected'){
       const category=Object.hasOwn(safeErrors,data.code)?data.code:'bill_validation';

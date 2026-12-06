@@ -111,11 +111,11 @@ export async function openDatabase(_directory, options = {}) {
           return mongo.collection('rate_limits').findOneAndUpdate({ id }, { $inc: { count: 1 } }, { returnDocument: 'after' });
         }
       },
-      async transaction(fn) {
+      async transaction(fn, {timeoutMS = 15000} = {}) {
         if (context.getStore()) return fn();
         const session = client.startSession();
         try {
-          return await session.withTransaction(() => context.run(session, fn), { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary', timeoutMS: 15000 });
+          return await session.withTransaction(() => context.run(session, fn), { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary', timeoutMS });
         } finally { await session.endSession(); }
       },
       health: () => mongo.command({ ping: 1 }),

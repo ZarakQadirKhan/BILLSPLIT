@@ -122,17 +122,17 @@ export default function App({voiceServices}={}) {
       if (document.visibilityState === "visible") refresh();
     };
     document.addEventListener("visibilitychange", visible);
-    const online=()=>refresh(),lost=()=>setConnection(c=>({...c,offline:true}));
+    const online=()=>refresh(),lost=()=>{setOffline(true);setConnection(c=>({...c,offline:true}));};
     const invalid=()=>{setState(null);setError('Recover your profile to continue. Unsent bills have been preserved.');};
     const changed=e=>{if(e.key==='tab-together-session'){setState(null);refresh();}};
-    window.addEventListener('online',online);window.addEventListener('paisay-network-lost',lost);window.addEventListener('paisay-auth-invalid',invalid);window.addEventListener('storage',changed);
+    window.addEventListener('offline',lost);window.addEventListener('online',online);window.addEventListener('paisay-network-lost',lost);window.addEventListener('paisay-auth-invalid',invalid);window.addEventListener('storage',changed);
     const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('paisay-offline-v1'):null;
     if(channel)channel.onmessage=()=>refresh({sync:false});
     const workerMessage=()=>refresh({sync:false});
     window.addEventListener('paisay-link-required',workerMessage);
     navigator.serviceWorker?.addEventListener('message',workerMessage);
     return () => {
-      clearInterval(timer);channel?.close();window.removeEventListener('online',online);window.removeEventListener('paisay-network-lost',lost);window.removeEventListener('paisay-auth-invalid',invalid);window.removeEventListener('storage',changed);navigator.serviceWorker?.removeEventListener('message',workerMessage);
+      clearInterval(timer);channel?.close();window.removeEventListener('offline',lost);window.removeEventListener('online',online);window.removeEventListener('paisay-network-lost',lost);window.removeEventListener('paisay-auth-invalid',invalid);window.removeEventListener('storage',changed);navigator.serviceWorker?.removeEventListener('message',workerMessage);
       window.removeEventListener('paisay-link-required',workerMessage);
       document.removeEventListener("visibilitychange", visible);
     };

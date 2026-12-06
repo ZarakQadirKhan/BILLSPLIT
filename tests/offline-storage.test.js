@@ -17,7 +17,9 @@ test('offline snapshots isolate accounts, sanitize private values and never fall
  const {store}=await setup();assert.ok(!JSON.stringify(sanitizeState(state())).includes('SECRET'));
  assert.equal((await store.cached('test-session')).state.user.id,'a');assert.equal(await store.cached('another-session'),null);
  const offline=await loadState({store,token:'test-session',request:async()=>{throw {network:true};}});assert.equal(offline.state.user.id,'a');
- await assert.rejects(loadState({store,token:'test-session',request:async()=>{throw {status:503};}}));
+ const unavailable=await loadState({store,token:'test-session',request:async()=>{throw {status:503};}});
+ assert.equal(unavailable.offline,true);assert.equal(unavailable.state.user.id,'a');
+ await assert.rejects(loadState({store,token:'unknown-session',request:async()=>{throw {status:503};}}));
  for(const status of [401,403]){await store.bind(state(),'test-session');const result=await loadState({store,token:'test-session',request:async()=>{throw {status};}});assert.equal(result.state,null);assert.equal(result.authRequired,true);assert.equal(await store.cached('test-session'),null);}
  const fresh=await loadState({store,token:'new',request:async()=>{throw {network:true};}});assert.equal(fresh.connectOnce,true);
  await store.bind({...state(),user:{id:'b',name:'B',claimed:true}},'other');assert.equal(await store.cached('test-session'),null);assert.equal((await store.cached('other')).state.user.id,'b');await store.close();
@@ -52,8 +54,9 @@ test('sync handles concurrent tabs, expired leases, stable order, bounded backof
  const fetcher=async()=>{sends++;await new Promise(r=>setTimeout(r,10));return success(row);};await Promise.all([syncOutbox({store,fetcher,locks:null}),syncOutbox({store:second,fetcher,locks:null})]);assert.equal(sends,1);
  await store.lease('crashed',0,1);const next=await enqueue('a',bill(),{store});await syncOutbox({store,locks:null,fetcher:async()=>response(429,{private:'SECRET'},{'Retry-After':'12'})});const pending=await store.get('outbox',next.id);assert.equal(pending.lastError,'temporary');assert.ok(pending.nextRetryAt>Date.now()+10000);
  assert.ok(retryDelay(99,()=>1)<=375000);assert.equal(retryAfterMs('999999999'),3600000);
- await retryQueued('a',next.operationId,store);await syncOutbox({store,locks:null,fetcher:async()=>response(401,{private:'SECRET'})});assert.equal(await store.get('auth','current'),undefined);assert.equal((await store.get('outbox',next.id)).lastError,'auth');assert.ok((await store.get('outbox',next.id)).payload);
- await store.bind(state(),'test-session');await retryQueued('a',next.operationId,store);await syncOutbox({store,locks:null,fetcher:async()=>response(200,{status:'rejected',code:'outing_changed'})});assert.equal((await store.get('outbox',next.id)).status,'needs_attention');assert.equal((await store.get('outbox',next.id)).definitelyRejected,true);
+ await retryQueued('a',next.operationId,store);assert.equal((await store.get('outbox',next.id)).nextRetryAt,pending.nextRetryAt);
+ await syncOutbox({store,locks:null,now:()=>pending.nextRetryAt+1,fetcher:async()=>response(401,{private:'SECRET'})});assert.equal(await store.get('auth','current'),undefined);assert.equal((await store.get('outbox',next.id)).lastError,'auth');assert.ok((await store.get('outbox',next.id)).payload);
+ await store.bind(state(),'test-session');await syncOutbox({store,locks:null,now:()=>pending.nextRetryAt+1,fetcher:async()=>response(200,{status:'rejected',code:'outing_changed'})});assert.equal((await store.get('outbox',next.id)).status,'needs_attention');assert.equal((await store.get('outbox',next.id)).definitelyRejected,true);
  let repeated=0;await syncOutbox({store,locks:null,fetcher:async()=>{repeated++;}});assert.equal(repeated,0);
  await store.clear('a');assert.ok(await store.get('outbox',next.id));await store.clear('a',true);assert.equal((await store.list('outbox','a')).length,0);assert.equal(await store.get('auth','current'),undefined);
  await second.close();await store.close();
@@ -88,7 +91,10 @@ test('queued bills wait for a verified phone and survive a link being removed',a
   await syncOutbox({store,locks:null,fetcher:async()=>response(428,{code:'whatsapp_link_required'})});
   assert.equal((await store.get('outbox',row.id)).status,'retrying');
   assert.ok((await store.get('outbox',row.id)).payload);
-  await retryQueued('a',row.operationId,store);
+  assert.equal((await store.get('outbox',row.id)).lastError,'whatsapp_link_required');
+  assert.equal((await store.cached('test-session')).state.user.whatsAppLinked,false);
+  await syncOutbox({store,locks:null,fetcher:()=>assert.fail('Wait for verified linking')});
+  await store.bind(state(),'test-session');
   await syncOutbox({store,locks:null,fetcher:async()=>success(row)});
   assert.equal((await store.get('outbox',row.id)).status,'sent');
  }finally{await store.close();}

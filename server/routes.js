@@ -435,11 +435,22 @@ export async function createApi(dataDirectory, options = {}) {
       const publishedAt = (options.clock?.() ?? new Date()).toISOString();
       const published=await db.update('bills', { id: row.id, status:'draft', version:row.version }, { $set: { status: 'published', published_at: publishedAt }, $inc: { version: 1 } });
       if(published.matchedCount!==1)fail('Bill changed. Refresh and try again.',409);
-      for (const transfer of result.transfers) await db.insert('debts', { id: randomUUID(), bill_id: row.id, debtor_id: transfer.debtorId, ...(isGuestId(transfer.debtorId)?{guest_owner_id:userId}:{}), creditor_id: transfer.creditorId, amount: transfer.amount, status: 'assigned', reference: '', note: '', assigned_at: publishedAt, updated_at: publishedAt });
+      const newDebts = result.transfers.map(transfer => ({ id: randomUUID(), bill_id: row.id, debtor_id: transfer.debtorId, ...(isGuestId(transfer.debtorId)?{guest_owner_id:userId}:{}), creditor_id: transfer.creditorId, amount: transfer.amount, status: 'assigned', reference: '', note: '', assigned_at: publishedAt, updated_at: publishedAt }));
+      if (newDebts.length) await db.insertMany('debts', newDebts);
       const pairs=new Map(result.transfers.filter(t=>!isGuestId(t.debtorId)).map(t=>[JSON.stringify([t.debtorId,t.creditorId].sort()),[t.debtorId,t.creditorId]]));
-      for(const key of [...pairs.keys()].sort())await offsets.apply(...pairs.get(key),'bill_published');
-      for (const p of billAudience(bill).filter(id=>!isGuestId(id))) await event(p, row.id, `${bill.title}: review your share and repayments.`);
-      for (const debt of await db.many('debts', { bill_id: row.id })) if(!isGuestId(debt.debtor_id)) await mail.queueDebt('owed', debt, debt.debtor_id);
+      if (pairs.size) {
+        // All participants are locked in this transaction. Only a reverse debt can produce an offset.
+        const reverse = await db.many('debts', {$or: [...pairs.values()].map(([debtor,creditor]) =>
+          ({debtor_id:creditor, creditor_id:debtor, status:{$in:['assigned','accepted']}}))},
+          {projection:{debtor_id:1,creditor_id:1}});
+        const candidates = new Set(reverse.map(d=>JSON.stringify([d.debtor_id,d.creditor_id].sort())));
+        for (const key of [...candidates].sort()) await offsets.apply(...pairs.get(key),'bill_published');
+      }
+      const notices = billAudience(bill).filter(id=>!isGuestId(id)).map(user_id => ({
+        id:randomUUID(), user_id, bill_id:row.id, message:`${bill.title}: review your share and repayments.`, is_read:false, created_at:publishedAt
+      }));
+      if (notices.length) await db.insertMany('events', notices);
+      await mail.queueBillShares(await db.many('debts', { bill_id: row.id }));
       return billResult(await db.one('bills', { id: row.id }));
     });
   }
@@ -490,7 +501,7 @@ export async function createApi(dataDirectory, options = {}) {
         await publishSavedBill(req.user.id,saved.id,saved.version);
         const row={id:key,creator_id:req.user.id,request_id:req.body.requestId,schema_version:PUBLICATION_VERSION,fingerprint:digest,bill_id:saved.id,created_at:now()};
         await db.insert('offline_publications',row);return publicationResult(row);
-      });
+      }, {timeoutMS: 45000});
       await deliver();res.status(result.statusCode||200).json(result);
     }catch(error){
       if(error.name?.startsWith('Mongo')||error.code)throw error;
@@ -553,7 +564,7 @@ export async function createApi(dataDirectory, options = {}) {
     if ((req.path === '/voice-bill'||req.path.startsWith('/assistant/')) && error.type === 'entity.parse.failed') return res.status(400).json({error:'Invalid recording request.'});
     if (error.code === 11000) return res.status(409).json({ error: error.keyPattern?.username ? 'That username is already taken. Choose another.' : 'This record changed or already exists. Refresh and try again.' });
     const databaseFailure = error.name?.startsWith('Mongo') || (!!error.code && !error.status);
-    if (databaseFailure) console.error('Database request failed:', error.code);
+    if (databaseFailure) console.error('Database request failed:', error.name, error.code ?? '');
     res.status(error.status || (databaseFailure ? 503 : 400)).json({ error: error.type === 'entity.too.large' ? 'This request is too large.' : databaseFailure ? 'The database is temporarily unavailable. Your unsaved changes are still here.' : error.message || 'Something went wrong. Please try again.' });
   });
   return { api, db, mail, pilot };

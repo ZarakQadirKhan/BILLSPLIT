@@ -27,7 +27,20 @@ export function createEmailService(db, options = {}) {
     transport = options.transport || nodemailer.createTransport({ host: 'smtp.gmail.com', port: 465, secure: true, auth: { user: from, pass: password }, connectionTimeout: 5000, greetingTimeout: 5000, socketTimeout: 8000, dnsTimeout: 5000, disableFileAccess: true, disableUrlAccess: true });
   }
   const link = billId => `${baseUrl || ''}/#${billId ? `bill=${encodeURIComponent(billId)}` : 'profile=1'}`;
-  const queue = doc => db.insert('email_outbox', { id: randomUUID(), ...doc, status: 'pending', attempts: 0, created_at: new Date(), retry_at: new Date() });
+  const queuedMessage = doc => ({ id: randomUUID(), ...doc, status: 'pending', attempts: 0, created_at: new Date(), retry_at: new Date() });
+  const queue = doc => db.insert('email_outbox', queuedMessage(doc));
+  // Owed email text is generated from the current balance immediately before delivery.
+  async function queueBillShares(debts) {
+    const payable = debts.filter(d => !isGuestId(d.debtor_id) && payableAmount(d) > 0);
+    if (!payable.length) return;
+    const recipients = await db.many('users', {id: {$in: payable.map(d => d.debtor_id)}, email_verified: true, email_notifications: {$ne:false}}, {projection:{id:1,email:1}});
+    const addresses = new Map(recipients.map(r => [r.id, r.email]));
+    const messages = payable.filter(d => addresses.get(d.debtor_id)).map(d => queuedMessage({
+      kind:'owed', user_id:d.debtor_id, to:addresses.get(d.debtor_id), debt_id:d.id, bill_id:d.bill_id,
+      expected_status:['assigned','accepted','disputed']
+    }));
+    if (messages.length) await db.insertMany('email_outbox', messages);
+  }
   async function queueDebt(kind, debt, recipientId) {
     if(isGuestId(recipientId)||kind==='owed'&&payableAmount(debt)<=0)return;
     const recipient = await db.one('users', { id: recipientId });
@@ -128,6 +141,7 @@ export function createEmailService(db, options = {}) {
       catch (error) { report('sender_check_failed', emailDiagnostic(error)); }
     },
     queueOffset,
+    queueBillShares,
     queueDebt,
     queueRepayment,
     queueVerification: (user, code, codeHash) => queue({ kind: 'verification', user_id: user.id, to: user.email, code_hash: codeHash, subject: 'Verify your email address', text: `Your verification code is ${code}. It expires in 15 minutes. Enter it in Your profile. If you did not request this, ignore this email.`, delete_after: new Date(Date.now() + 86400000) }),

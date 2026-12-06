@@ -32,7 +32,9 @@ test('offline editors persist food and ride drafts, retain tax/multiple payers, 
   saved=null;render(React.createElement(Food,{...props,initial:food}));assert.equal(screen.getByRole('button',{name:'Scan a receipt'}).disabled,true);await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save as draft'})));await waitFor(()=>assert.equal(saved?._local,true));cleanup();
   drafts=await store.list('drafts','a');assert.equal(drafts.length,1);assert.equal(calculate(drafts[0].bill).total,110000);assert.equal(drafts[0].bill.items[0].allocations[1].quantity,1.5);
   let cleared=false,warning='';dom.window.confirm=text=>{warning=text;return false;};
-  render(React.createElement(Panel,{user,people,connection:{offline:true,lastSync:1},onSync(){},onEdit(){},onOpen(){},onClear(){cleared=true;}}));await act(async()=>{await new Promise(r=>setTimeout(r,20));});
+  let syncs=0;
+  const panelProps={user,people,onSync(){syncs++;},onEdit(){},onOpen(){},onClear(){cleared=true;}};
+  const panel=render(React.createElement(Panel,{...panelProps,connection:{offline:true,lastSync:1}}));await act(async()=>{await new Promise(r=>setTimeout(r,20));});
   const queued=(await store.list('outbox','a'))[0];
   const showQueueRow=async patch=>{
     await act(async()=>{
@@ -40,6 +42,14 @@ test('offline editors persist food and ride drafts, retain tax/multiple payers, 
       window.dispatchEvent(new window.Event('paisay-offline-changed'));
     });
   };
+  await showQueueRow({status:'retrying',lastError:'network',transmissionStarted:true,nextRetryAt:Date.now()+60000});
+  await screen.findByText('Saved on this device — delivery unconfirmed');
+  assert.equal(screen.getByRole('button',{name:'Sync now'}).disabled,true);
+  panel.rerender(React.createElement(Panel,{...panelProps,connection:{offline:false,lastSync:1}}));
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Sync now'})));
+  await waitFor(()=>assert.equal(syncs,1));
+  assert.equal((await store.get('outbox',queued.id)).nextRetryAt,0);
+  panel.rerender(React.createElement(Panel,{...panelProps,connection:{offline:true,lastSync:1}}));
   await showQueueRow({status:'needs_attention',lastError:'friend_changed'});
   await waitFor(()=>assert.ok(screen.getByText('Needs attention',{exact:true})));
   await showQueueRow({status:'sent'});

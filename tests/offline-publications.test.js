@@ -83,3 +83,30 @@ test('a creator paying for a friend has access and receives repayment without a 
   assert.equal(carol.debts.find(d=>d.bill_id===otherPayer.data.bill.id).creditor_id,'carol');
   assert.equal((await state('stranger')).bills.length,0);
 });
+
+test('a six-person bill survives an unavailable server and reconnects with one share per friend',async t=>{
+  const s=await fixture(t);
+  const friends=['bob','cara','dani','emil','farah'];
+  for(const friend of friends.slice(1)){await s.user(friend,{linked:false});await s.link('alice',friend);}
+  const participants=['alice',...friends];
+  const bill=s.bill('alice','bob');
+  bill.participants=participants;
+  bill.items[0]={...bill.items[0],quantity:6,allocations:participants.map(personId=>({personId,quantity:1}))};
+  const store=createOfflineStore({indexedDB:new IDBFactory()});
+  t.after(()=>store.close());
+  await store.bind((await s.call('/state','alice')).data,'alice');
+  const row=await enqueue('alice',bill,{store});
+  await syncOutbox({store,locks:null,fetcher:async()=>new Response(null,{status:503})});
+  assert.ok((await store.get('outbox',row.id)).payload);
+  const methods=[];
+  await retryQueued('alice',row.operationId,store);
+  await syncOutbox({store,locks:null,fetcher:(path,opts)=>{
+    methods.push(opts.method);
+    return fetch(s.base+path,opts);
+  }});
+  assert.deepEqual(methods,['GET','POST']);
+  assert.equal((await store.get('outbox',row.id)).status,'sent');
+  assert.equal((await s.db.many('bills',{status:'published'})).length,1);
+  assert.deepEqual((await s.db.many('debts')).map(d=>d.debtor_id).sort(),friends);
+  assert.deepEqual((await s.db.many('email_outbox',{kind:'owed',status:'sent'})).map(m=>m.user_id).sort(),friends);
+});

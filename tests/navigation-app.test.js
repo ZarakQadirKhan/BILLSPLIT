@@ -64,8 +64,9 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     for(const mode of ['manual','scan','ride']){
       click(mode==='ride'?/^inDrive ride/:homeButton);
       if(mode==='ride'){
-        assert.ok(screen.getByRole('button',{name:/Local user.*you/,pressed:true}));
-        assert.ok(screen.getByRole('button',{name:/Ride friend/,pressed:false}));
+        const passengers=within(document.querySelector('.participant-picker'));
+        assert.ok(passengers.getByRole('button',{name:/Local user.*you/,pressed:true}));
+        assert.ok(passengers.getByRole('button',{name:/Ride friend/,pressed:false}));
       }
       if(mode!=='ride')click(mode==='manual'?'Enter manually':'Scan a receipt');
       if(mode==='scan'){

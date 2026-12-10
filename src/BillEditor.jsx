@@ -917,7 +917,7 @@ export default function BillEditor({
                       aria-pressed={bill.participants.includes(p.id)}
                       onClick={() => toggleParticipant(p.id)}
                     >
-                      <Avatar name={p.name} small index={i} />
+                      <Avatar person={p} small index={i} />
                       {p.id === user.id ? `${p.name} (you)` : p.name}
                       {p.username && <small>@{p.username}</small>}
                       {bill.participants.includes(p.id) && <Check size={15} />}
@@ -1012,7 +1012,7 @@ export default function BillEditor({
                   const share = result.shares[p.id];
                   return (
                     <div className="share-preview" key={p.id}>
-                      <Avatar name={p.name} index={i} />
+                      <Avatar person={p} index={i} />
                       <div className="row-description">
                         <strong>
                           {p.name}

@@ -10,6 +10,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import WhatsAppLink from "./WhatsAppLink.jsx";
+import ProfilePhotoEditor from "./ProfilePhotoEditor.jsx";
 import EmailSettings from "./EmailSettings.jsx";
 import NumberInput from "./NumberInput.jsx";
 export { NumberInput };
@@ -30,16 +31,7 @@ export const shortDate = (date) =>
     day: "numeric",
     month: "short",
   });
-export const Avatar = ({ name, index = 0, small = false }) => (
-  <span aria-hidden="true" className={`avatar color-${index % 5} ${small ? "small" : ""}`}>
-    {(name || "?")
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((s) => s[0])
-      .join("")
-      .toUpperCase()}
-  </span>
-);
+export { Avatar } from './Avatar.jsx';
 export const Badge = ({ status }) => (
   <span className={`badge status-${status}`}>
     {statuses[status] ||
@@ -327,6 +319,7 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
     [busy, setBusy] = useState(false);
   return (
     <Modal title="Your profile" onClose={onClose}>
+      <ProfilePhotoEditor person={user} path="/profile/photo" onSaved={()=>onUpdated?.()}/>
       <form
         className="form-stack"
         onSubmit={async (e) => {

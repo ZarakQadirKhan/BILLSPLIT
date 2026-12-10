@@ -411,7 +411,7 @@ export default function App({voiceServices}={}) {
               disabled={connection.offline} title={connection.offline?"Connect to edit your profile":undefined} aria-label="Edit your profile"
               onClick={() => user && setModal({ type: "profile" })}
             >
-              <Avatar name={user?.name || "You"} small />
+              <Avatar person={user} name={user?.name || "You"} small />
             </button>
           </div>
         </header>
@@ -595,7 +595,7 @@ export default function App({voiceServices}={}) {
                   </button>
                 </div>
               )}
-              {view==='admin'&&user.isAdmin&&!connection.offline&&<AdminDashboard key={user.id}/>}
+              {view==='admin'&&user.isAdmin&&!connection.offline&&<AdminDashboard key={user.id} onUpdated={()=>refresh({sync:false})}/>}
               {view!=='admin'&&view!=='overview' && <div className="page-heading"><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
                 {view==='friends' && <button className="button" onClick={()=>setModal({type:'addFriend'})}>Add a friend</button>}
                 {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
@@ -685,7 +685,7 @@ export default function App({voiceServices}={}) {
                       return (
                         <section className="card friend-card" key={p.id}>
                           <div className="friend-top">
-                            <Avatar name={p.name} index={i} />
+                            <Avatar person={p} index={i} />
                             <span
                               className={`badge ${p.claimed ? "status-confirmed" : ""}`}
                             >
@@ -847,7 +847,7 @@ export default function App({voiceServices}={}) {
         />
       )}
       {modal?.type === "addFriend" && (
-        <FindFriends requests={state.friendRequests} userId={user.id} onChanged={refresh} onClose={() => setModal(null)}/>
+        <FindFriends visiblePeople={people} requests={state.friendRequests} userId={user.id} onChanged={refresh} onClose={() => setModal(null)}/>
       )}
       {modal?.type === "invite" && (
         <Modal title={`Invite ${modal.name}`} onClose={() => setModal(null)}>

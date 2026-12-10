@@ -67,7 +67,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     assert.equal(screen.getByRole('button',{name:'Send everyone their share'}).disabled,true);
     fireEvent.click(screen.getByRole('button',{name:'Add another payer'}));
     assert.equal(screen.getByLabelText('Payer 2 amount').value,'8000');
-    assert.ok(screen.getByText('Sara → Ali'));
+    assert.deepEqual([...document.querySelectorAll('.transfer-summary .person-name')].map(node=>node.lastChild.textContent),['Sara','Ali']);
     assert.equal(screen.getByRole('button',{name:'Send everyone their share'}).disabled,false);
     fireEvent.click(screen.getByRole('button',{name:'One person'}));
     assert.equal(screen.queryByLabelText('Payer 2 amount'),null);
@@ -268,12 +268,13 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     render(React.createElement(RideEditor,{initial:newRideBill('ali'),people:[user,sara],user,onAddFriend(){},onProfile(){},onClose(){},onSaved(){}}));
     fireEvent.change(screen.getByLabelText('Total ride fare'),{target:{value:'1200'}});
     assert.match(screen.getByTestId('ride-to-collect').textContent,/0.00/);
-    fireEvent.click(screen.getByRole('button',{name:/Sara/}));
+    fireEvent.click(within(document.querySelector('.participant-picker')).getByRole('button',{name:/Sara/}));
     assert.match(screen.getByTestId('ride-to-collect').textContent,/600.00/);
     assert.equal(screen.getByRole('button',{name:'Send ride shares'}).disabled,false);
-    fireEvent.change(screen.getByLabelText('Who paid the original bill?'),{target:{value:'sara'}});
+    fireEvent.click(screen.getByLabelText('Who paid the original bill?'));
+    fireEvent.click(within(screen.getByLabelText('Who paid the original bill?').parentElement).getByRole('button',{name:/^Sara(?: \(|$)/i}));
     assert.equal(screen.getByRole('button',{name:'Send ride shares'}).disabled,false,'joined payer needs no payment details');
-    fireEvent.click(screen.getByRole('button',{name:/Ali/}));
+    fireEvent.click(within(document.querySelector('.participant-picker')).getByRole('button',{name:/Ali/}));
     assert.match(screen.getByTestId('ride-to-collect').textContent,/0.00/);
     cleanup();
     const { default:HomeOverview } = await vite.ssrLoadModule('/src/HomeOverview.jsx');
@@ -439,8 +440,9 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       assert.equal(screen.getByLabelText('Outing or trip (optional)').value,'outing-one');
       assert.equal(screen.getByLabelText('Total ride fare').value,'0');
       assert.ok(screen.getByText('Split equally · 1 person'));
-      const passenger=screen.getByRole('button',{name:/Sara/,pressed:false});
-      assert.ok(screen.getByRole('button',{name:/Ali.*you/,pressed:true}));
+      const passengers=within(document.querySelector('.participant-picker'));
+      const passenger=passengers.getByRole('button',{name:/Sara/,pressed:false});
+      assert.ok(passengers.getByRole('button',{name:/Ali.*you/,pressed:true}));
       fireEvent.click(passenger);
       assert.ok(screen.getByText('Split equally · 2 people'));
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Back to your space'})));

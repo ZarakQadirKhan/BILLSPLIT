@@ -19,7 +19,7 @@ export function FriendRequests({ requests = [], userId, onChanged, offline=false
     {requests.map(row => {
       const incoming = row.recipient_id === userId, person = incoming ? row.sender : row.recipient;
       return <div className="friend-request-row" key={row.id}>
-        <Avatar name={person?.name || 'Friend'} small/>
+        <Avatar person={person} name={person?.name || 'Friend'} small/>
         <div className="friend-request-person"><strong>{person?.name || 'Friend'}</strong><small>{person?.username && `@${person.username} · `}{incoming ? 'Wants to be friends' : 'Request sent'}</small></div>
         <div className="friend-request-actions">{incoming ? <>
           <button className="button primary" disabled={offline||!!busy} title={offline?"Connect to update friend requests":undefined} onClick={() => decide(row, 'accept')} aria-label={`Accept ${person?.name}`}>{busy === row.id ? 'Saving…' : 'Accept'}</button>
@@ -30,7 +30,7 @@ export function FriendRequests({ requests = [], userId, onChanged, offline=false
   </section>;
 }
 
-export default function FindFriends({ requests, userId, onChanged, onClose }) {
+export default function FindFriends({ requests, userId, onChanged, onClose, visiblePeople=[] }) {
   const [people, setPeople] = useState([]), [query, setQuery] = useState(''), [loading, setLoading] = useState(true), [error, setError] = useState(''), [busy, setBusy] = useState(''), [notice, setNotice] = useState('');
   const [reload, setReload] = useState(0);
   useEffect(() => {
@@ -59,7 +59,7 @@ export default function FindFriends({ requests, userId, onChanged, onClose }) {
     {loading ? <p role="status">Loading people…</p> : <>
       <p className="muted" aria-live="polite">{filtered.length} {filtered.length === 1 ? 'person' : 'people'}</p>
       <div className="friend-directory">{filtered.map(person => <div className="friend-directory-row" key={person.id}>
-        <Avatar name={person.name} small/>
+        <Avatar person={visiblePeople.find(p=>p.id===person.id) || person} small/>
         <div className="friend-request-person"><strong>{person.name}</strong><small>@{person.username}</small></div>
         {person.relationship === 'none' ? <button className="button primary" disabled={!!busy} onClick={() => send(person)} aria-label={`Send request to ${person.name}`}>{busy === person.id ? 'Sending…' : 'Add friend'}</button> : <span className="badge">{{ friends: 'Friends', sent: 'Request sent', received: 'Accept above' }[person.relationship]}</span>}
       </div>)}</div>

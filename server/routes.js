@@ -21,6 +21,7 @@ import { lockLedgerUsers } from './ledger-locks.js';
 import { mountOffsetRoutes } from './offset-routes.js';
 import { payableAmount } from '../shared/payments.js';
 import {mountAdmin,createAdminReminders,isAdmin} from './admin.js';
+import {createProfilePhotos,photoBody,photoFields} from './profile-photos.js';
 import { mountFriends, pendingFriendRequests } from './friends.js';
 import { readScoreboard } from './scoreboard.js';
 
@@ -29,7 +30,7 @@ const secret = () => randomBytes(32).toString('hex');
 const now = () => new Date().toISOString();
 const fail = (message, status = 400) => { const error = Error(message); error.status = status; throw error; };
 const clean = (value, max = 200) => typeof value === 'string' ? value.trim().slice(0, max) : '';
-const publicUser = row => ({ id: row.id, name: row.name, username: row.username || null, claimed: !!row.claimed, paymentDetails: row.payment_details || '' });
+const publicUser = row => ({ id: row.id, name: row.name, username: row.username || null, claimed: !!row.claimed, ...photoFields(row), paymentDetails: row.payment_details || '' });
 const billResult = row => ({ ...row.data, id: row.id, creatorId: row.creator_id, status: row.status, version: row.version, createdAt: row.created_at, publishedAt: row.published_at || null });
 const debtResult = row => ({ ...row, paymentStatus: row.status === 'confirmed' ? 'paid' : row.status === 'marked_paid' ? 'pending_confirmation' : 'unpaid' });
 
@@ -182,6 +183,22 @@ export async function createApi(dataDirectory, options = {}) {
     res.json({ token: await issueSession(user.id), user: selfUser(user) });
   });
   api.use(requireUser);
+  function visibleBillFilter(userId,outings) {
+    return {$or:[{creator_id:userId},{participants:userId,status:'published'},
+      {'data.outingId':{$in:outings.map(o=>o.id)},status:'published'}]};
+  }
+  const photos = createProfilePhotos(db,{
+    event,
+    audit:(actor,action,subject)=>db.insert('admin_audit',{id:randomUUID(),at:new Date(),actor,action,subject}),
+    async canSee(viewer,target) {
+      if (viewer===target || await db.one('contacts',{owner_id:viewer,person_id:target})) return true;
+      const outings = await db.many('outings',{members:viewer},{projection:{id:1,members:1}});
+      if (outings.some(o=>o.members.includes(target))) return true;
+      return !!await db.one('bills',{$and:[visibleBillFilter(viewer,outings),{$or:[{participants:target},{creator_id:target}]}]},{projection:{id:1}});
+    }
+  });
+  api.put('/profile/photo',photoBody,(req,res)=>photos.write(req,res,req.user.id));
+  api.delete('/profile/photo',(req,res)=>photos.write(req,res,req.user.id));
   api.get('/whatsapp/link',async(req,res)=>res.json(await pilot.profile(req.user.id)));
   api.post('/whatsapp/link',async(req,res)=>res.json(await pilot.linkAction(req.user.id,req.body?.action,req.body?.attempt)));
   api.use(async(req,res,next)=>{
@@ -192,7 +209,8 @@ export async function createApi(dataDirectory, options = {}) {
     }
     return res.status(428).json({code:'whatsapp_link_required',error:'Link your WhatsApp number to continue.'});
   });
-  mountAdmin(api,db,reminders);
+  api.get('/people/:id/photo/:version',photos.read);
+  mountAdmin(api,db,reminders,photos);
   api.post('/guests', async(req,res)=>res.json(await saveGuest(db,req.user.id,req.body)));
   api.use('/assistant',(req,res,next)=>String(req.body?.conversationId||req.path.slice(1)).startsWith('wa-')?res.sendStatus(403):next());
   api.get('/assistant/:conversationId',async(req,res)=>res.json(await assistant.state({account:req.user,conversationId:req.params.conversationId})));
@@ -235,7 +253,7 @@ export async function createApi(dataDirectory, options = {}) {
     const userId = req.user.id;
     const state = await db.transaction(async () => {
       const outings=await db.many('outings',{members:userId},{sort:{createdAt:-1}});
-      const rows = await db.many('bills', { $or: [{ creator_id: userId }, { participants: userId, status: 'published' }, {'data.outingId':{$in:outings.map(o=>o.id)},status:'published'}] }, { sort: { created_at: -1 } });
+      const rows = await db.many('bills', visibleBillFilter(userId,outings), { sort: { created_at: -1 } });
       const contacts = await db.many('contacts', { owner_id: userId });
       const friendRequests = await pendingFriendRequests(db, userId);
       const visible = new Set([userId, ...contacts.map(row => row.person_id)]);

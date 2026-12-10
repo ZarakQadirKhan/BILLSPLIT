@@ -683,7 +683,9 @@ h1 {
     flex: 0 1 calc(50% - 4px);
   }
   .friend-tap .avatar {
-    display: none;
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
   }
   .friend-tap span:not(.avatar) {
     flex: 1;
@@ -726,7 +728,7 @@ h1 {
 .transfer-summary .share-preview > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 480px) {
   .contribution-row { grid-template-columns: minmax(0, 1fr) 44px; }
-  .contribution-row label:first-child { grid-column: 1 / -1; }
+  .contribution-row .payer-person-picker { grid-column: 1 / -1; }
   .contribution-row input, .contribution-row select { font-size: 16px; }
   .quick-create { grid-template-columns: 1fr !important; }
 }

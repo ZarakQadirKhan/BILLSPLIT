@@ -23,6 +23,7 @@
     "ogg-opus-decoder": "^1.7.5",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "sharp": "^0.35.6",
     "tesseract.js": "^6.0.1"
   },
   "devDependencies": {

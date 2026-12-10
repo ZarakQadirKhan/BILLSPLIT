@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { MongoClient } from 'mongodb';
 
-export const collections = ['users', 'guests', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'discarded_drafts', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage', 'assistant_chats', 'assistant_messages', 'wa_links', 'wa_codes', 'wa_inbox', 'wa_streams', 'wa_receipts','admin_audit','reminder_batches','reminder_jobs','reminder_limits'];
+export const collections = ['users', 'profile_photos', 'guests', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'discarded_drafts', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage', 'assistant_chats', 'assistant_messages', 'wa_links', 'wa_codes', 'wa_inbox', 'wa_streams', 'wa_receipts','admin_audit','reminder_batches','reminder_jobs','reminder_limits'];
 
 export async function openDatabase(_directory, options = {}) {
   const uri = options.uri ?? process.env.MONGODB_URI;

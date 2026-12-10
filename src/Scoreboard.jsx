@@ -15,7 +15,7 @@ export default function Scoreboard({ rows = [], people = [], userId }) {
       const rank = row.averageMs == null ? null : ranked.findIndex(r => r.averageMs === row.averageMs) + 1;
       return <li key={row.personId} className={row.personId === userId ? 'scoreboard-you' : ''}>
         <span className="scoreboard-rank" aria-label={rank ? `Rank ${rank}` : 'Unranked'}>{rank ? `#${rank}` : '—'}</span>
-        <Avatar name={person?.name || 'Friend'} small/>
+        <Avatar person={person} name={person?.name || 'Friend'} small/>
         <div className="scoreboard-person"><strong>{person?.name || 'Friend'}{row.personId === userId ? ' (you)' : ''}</strong><small>{row.completedBills} timed {row.completedBills === 1 ? 'bill' : 'bills'} · {row.openBills} open{row.pendingBills ? ` · ${row.pendingBills} awaiting approval` : ''}</small>
           {row.offsetSettledBills > 0 && <small>{row.offsetSettledBills} settled only through Smart Offset · excluded from speed ranking</small>}
           {row.oldestOpenAt && <small>Oldest open: {elapsedLabel(Math.max(0, Date.now() - Date.parse(row.oldestOpenAt)))}</small>}

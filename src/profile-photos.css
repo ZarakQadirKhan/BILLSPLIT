@@ -1,0 +1,16 @@
+.avatar { overflow: hidden; }
+.avatar img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.person-name, .photo-preview, .photo-actions { display: inline-flex; align-items: center; gap: .5rem; }
+.photo-actions { flex-wrap: wrap; }
+.profile-photo-editor { display: grid; gap: .65rem; margin: 0 0 1rem; }
+.photo-preview { min-width: 0; }
+.photo-preview .avatar { width: 4rem; height: 4rem; }
+.photo-preview label { min-width: 0; flex: 1; }
+.photo-preview input { max-width: 100%; }
+.admin-photo-list { display: grid; gap: .5rem; margin: .75rem 0; }
+.admin-photo-list button { text-align: left; overflow-wrap: anywhere; white-space: normal; }
+
+.payer-person-picker { min-width: 0; font-size: .82rem; }
+.payer-person-picker summary { cursor: pointer; border: 1px solid var(--border); border-radius: .6rem; padding: .5rem; }
+.payer-person-options { display: grid; gap: .3rem; margin-block: .4rem; }
+.payer-person-options .button { min-width: 0; justify-content: flex-start; text-align: left; overflow-wrap: anywhere; }

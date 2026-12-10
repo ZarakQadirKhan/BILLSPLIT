@@ -27,6 +27,8 @@ export default function ItemAssignments({
     participants.some((p) => p.id === id),
   );
   const display = (n) => Number(n.toFixed(2));
+  const nameFor = p => p.username && participants.some(other=>other.id!==p.id && other.name===p.name)
+    ? `${p.name} (@${p.username})` : p.name;
   return (
     <article className={`tap-item ${item.voiceField==="assignment"?"voice-needs-review":""} ${done ? "is-assigned" : ""}`}>
       {item.voiceField==="assignment"&&<p className="notice">{item.voiceQuestion}</p>}
@@ -80,14 +82,14 @@ export default function ItemAssignments({
                 >
                   <button
                     className="friend-tap"
-                    aria-label={`${item.quantity === 1 ? "Assign" : "Add one"} ${item.name} to ${p.name}`}
+                    aria-label={`${item.quantity === 1 ? "Assign" : "Add one"} ${item.name} to ${nameFor(p)}`}
                     disabled={item.quantity !== 1 && remaining <= 0.000001}
                     onClick={() =>
                       onChange((current) => tapAssignment(current, p.id))
                     }
                   >
-                    <Avatar name={p.name} small index={i} />
-                    <span>{p.id === user.id ? "You" : p.name}</span>
+                    <Avatar person={p} small index={i} />
+                    <span>{p.id === user.id ? "You" : nameFor(p)}</span>
                     {quantity > 0 && (
                       <b aria-label={`${display(quantity)} assigned`}>
                         {display(quantity)}
@@ -97,7 +99,7 @@ export default function ItemAssignments({
                   {quantity > 0 && (
                     <button
                       className="remove-assignment"
-                      aria-label={`Remove one ${item.name} from ${p.name}`}
+                      aria-label={`Remove one ${item.name} from ${nameFor(p)}`}
                       onClick={() =>
                         onChange((current) =>
                           setQuantity(
@@ -138,8 +140,8 @@ export default function ItemAssignments({
                   )
                 }
               >
-                <Avatar name={p.name} small index={i} />
-                {p.id === user.id ? "You" : p.name}
+                <Avatar person={p} small index={i} />
+                {p.id === user.id ? "You" : nameFor(p)}
                 {validSelected.includes(p.id) && <Check size={16} />}
               </button>
             ))}
@@ -204,9 +206,9 @@ export default function ItemAssignments({
         <div className="allocation-grid">
           {participants.map((p) => (
             <label className="precise-person" key={p.id}>
-              {p.id === user.id ? "You" : p.name}
+              <span><Avatar person={p} small/> {p.id === user.id ? "You" : nameFor(p)}</span>
               <NumberInput
-                aria-label={`${item.name} quantity for ${p.name}`}
+                aria-label={`${item.name} quantity for ${nameFor(p)}`}
                 type="number"
                 inputMode="decimal"
                 min="0"

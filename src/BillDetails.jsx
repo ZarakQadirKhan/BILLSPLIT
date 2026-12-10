@@ -118,7 +118,7 @@ export default function BillDetails({
                 {offsetAmount(myDebt)>0&&myDebt.status==='confirmed'?<span className="badge">{settlementLabel(myDebt)}</span>:<Badge status={myDebt.status} />}
               </div>
               <div className="my-share">
-                <Avatar name={payer.name} />
+                <Avatar person={payer} />
                 <div>
                   <small>
                     {myDebt.status === "confirmed"
@@ -179,7 +179,7 @@ export default function BillDetails({
                 return (
                   <div className="participant-detail" key={personId}>
                     <div className="share-preview">
-                      <Avatar name={p.name} index={i} />
+                      <Avatar person={p} index={i} />
                       <div className="row-description">
                         <strong>
                           {p.name}

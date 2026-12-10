@@ -1,4 +1,5 @@
 import express from 'express';
+import {photoBody,photoFields} from './profile-photos.js';
 import {randomUUID,randomInt} from 'node:crypto';
 import {calculate,money} from '../shared/calculations.js';
 import {confirmedAmount,payableAmount,pendingAmount,offsetAmount} from '../shared/payments.js';
@@ -208,18 +209,29 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
   return {preview,confirm,next,take,ack,batch};
 }
 
-export function mountAdmin(api,db,reminders){
+export function mountAdmin(api,db,reminders,photos){
   const router=express.Router();
   router.use(async(req,res,next)=>{
     res.set('Cache-Control','private, no-store');
     const authorized=isAdmin(req.user);
     const operation=req.path.startsWith('/batches/')?(req.method==='POST'?'confirm batch':'view batch'):
-      ({'/ledger':'view ledger','/preview':'preview batch','/history':'view history'}[req.path]||'unknown operation');
+      ({'/ledger':'view ledger','/preview':'preview batch','/history':'view history','/users':'search registered users'}[req.path]||'unknown operation');
     await audit(db,req.user.id,authorized?'admin access':'admin access denied',{operation});
     if(!authorized)return res.status(403).json({error:'Admin access required.'});
     if((await db.rateLimit('admin:'+req.user.id,60000)).count>60)return res.status(429).json({error:'Too many dashboard requests. Try again in a minute.'});
     next();
   });
+  router.get('/users',async(req,res)=>{
+    const query = clean(req.query.q || '');
+    const escaped = query.replace(/[.*+?^\${}()|[\]\\]/g,'\\$&');
+    const filter = {claimed:true};
+    if (query) filter.$or = [{id:query},{name:{$regex:escaped,$options:'i'}},{username:{$regex:escaped.replace(/^@/,''),$options:'i'}}];
+    const page = Math.min(10000,Math.max(0,parseInt(req.query.page,10) || 0));
+    const users = await db.many('users',filter,{projection:{...personFields,photo_version:1},sort:{name:1,id:1},skip:page*25,limit:26});
+    res.json({users:users.slice(0,25).map(({id,name,username,photo_version})=>({id,name,username,...photoFields({photo_version})})),more:users.length>25});
+  });
+  router.put('/users/:id/photo',photoBody,(req,res)=>photos.write(req,res,req.params.id,true));
+  router.delete('/users/:id/photo',(req,res)=>photos.write(req,res,req.params.id,true));
   router.get('/ledger',async(req,res)=>res.json(await db.transaction(()=>ledger(db,req.query))));
   router.post('/preview',async(req,res)=>res.json(await reminders.preview(req.user.id)));
   router.post('/batches/:id/confirm',async(req,res)=>res.json(await reminders.confirm(req.user.id,req.params.id)));

@@ -13,7 +13,7 @@ const cli=promisify(execFile);
 
 test('admin authorization, private ledger, preview, last-minute changes and one-shot relay handoffs',async t=>{
   let now=new Date();
-  const recipients=Array.from({length:6},(_,i)=>phone(i+1));
+  const recipients=[1,2,3,4,5,6,8].map(phone);
   const app=await offlineServer({clock:()=>now,whatsapp:{config:{transport:'openclaw',key,recipients}}});
   t.after(()=>app.close());
   const {db,call}=app;
@@ -24,9 +24,9 @@ test('admin authorization, private ledger, preview, last-minute changes and one-
       'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body)});
     return {status:response.status,data:response.headers.get('content-type')?.includes('json')?await response.json():null};
   }
-  for(const id of ['admin','alice','bob','pending','changed','late','off','unlinked','outside','optout'])await app.user(id,{linked:['admin','bob'].includes(id)});
+  for(const id of ['admin','alice','bob','pending','changed','late','off','unlinked','outside','optout','extra'])await app.user(id,{linked:['admin','bob'].includes(id)});
   await db.insert('guests',{id:'guest-private',name:'Visitor',owner_id:'admin'});
-  for(const [path,body] of [['/admin/ledger'],['/admin/history'],['/admin/preview',{}],['/admin/batches/test'],['/admin/batches/test/confirm',{}]]){
+  for(const [path,body] of [['/admin/ledger'],['/admin/history'],['/admin/reminder-recipients'],['/admin/preview',{}],['/admin/batches/test'],['/admin/batches/test/confirm',{}]]){
     assert.equal((await call(path,'bob',body)).status,403);
     assert.equal((await call(path,'anonymous',body)).status,401);
   }
@@ -41,12 +41,12 @@ test('admin authorization, private ledger, preview, last-minute changes and one-
   assert.equal(ledger.count,1);
   const row=ledger.bills[0];
   assert.deepEqual([row.total,row.payable,row.pending,row.settled,row.offset],[10000,5000,1000,4000,1000]);
-  assert.deepEqual(row.debts,[{from:'Alice (@alice)',to:'admin (@admin)',payable:5000,pending:1000,settled:4000,offset:1000}]);
-  assert.deepEqual(ledger.balances,row.debts);
+  assert.deepEqual(row.debts,[{from:'Alice (@alice)',to:'admin (@admin)',amount:10000,payable:5000,pending:1000,settled:4000,offset:1000}]);
+  assert.deepEqual(ledger.balances,row.debts.map(({amount,...balance})=>balance));
   assert.ok(!/recovery|payment_details|@example.test/i.test(JSON.stringify(ledger)));
   assert.equal((await call('/admin/ledger?q=missing','admin')).data.count,0);
 
-  for(const [i,id] of ['alice','bob','changed','late','optout','off','outside'].entries()){
+  for(const [i,id] of ['alice','bob','changed','late','optout','off','outside','extra'].entries()){
     if(id==='bob')await db.remove('wa_links',{userId:id});
     await db.insert('wa_links',{id:hash(phone(i+1)),userId:id,binding:'binding-'+id,last4:phone(i+1).slice(-4)});
     if(id==='off')continue;
@@ -55,22 +55,34 @@ test('admin authorization, private ledger, preview, last-minute changes and one-
     assert.equal((await call('/whatsapp/link',id,{action:'allow-reminders',attempt:'stale'})).status,409);
     assert.equal((await call('/whatsapp/link',id,{action:'allow-reminders',attempt:profile.reminderBinding})).status,200);
   }
-  for(const id of ['bob','changed','late','optout','off','outside','pending','guest-private','unlinked']){
+  for(const id of ['bob','changed','late','optout','off','outside','pending','guest-private','unlinked','extra']){
     await db.insert('debts',{id:'debt-'+id,bill_id:'bill-'+id,creditor_id:'admin',debtor_id:id,amount:20000,
       status:id==='pending'?'marked_paid':'assigned'});
   }
+  const directory=(await call('/admin/reminder-recipients','admin')).data.rows;
+  assert.ok(directory.some(r=>r.user==='alice'&&!r.reason));
+  assert.equal(directory.find(r=>r.user==='off').reason,'WhatsApp reminders are off');
+  assert.ok(!JSON.stringify(directory).includes('binding-'));
+  const targeted=(await call('/admin/preview','admin',{recipients:['alice','alice','off']})).data;
+  assert.equal(targeted.counts.eligible,1);
+  assert.equal(targeted.counts.skipped,1);
+  assert.deepEqual(targeted.rows.map(r=>r.user).sort(),['alice','off']);
+  assert.equal((await db.many('reminder_jobs')).length,0);
+  assert.equal((await call('/admin/preview','admin',{recipients:[]})).status,400);
+  assert.equal((await call('/admin/preview','admin',{recipients:['unknown']})).status,400);
   const preview=(await call('/admin/preview','admin',{})).data;
-  assert.equal(preview.counts.eligible,5);
+  assert.equal(preview.counts.eligible,6);
   for(const reason of ['WhatsApp reminders are off','WhatsApp is unlinked','Guest','Awaiting payment confirmation','Outside active relay pilot','Nothing payable'])
     assert.ok(preview.rows.some(r=>r.reason===reason),reason);
   assert.ok(!JSON.stringify(preview).includes('binding-'));
   const confirm=()=>call('/admin/batches/'+preview.id+'/confirm','admin',{});
   const confirmed=await Promise.all([confirm(),confirm()]);
-  assert.ok(confirmed.every(r=>r.status===200&&r.data.counts.queued===5));
-  assert.equal((await db.many('reminder_jobs')).length,5);
+  assert.ok(confirmed.every(r=>r.status===200&&r.data.counts.queued===6));
+  assert.equal((await db.many('reminder_jobs')).length,6);
   const second=(await call('/admin/preview','admin',{})).data;
   assert.equal(second.counts.eligible,0);
   await db.update('debts',{bill_id:bill.id},{$set:{paid_amount:5000}});
+  await db.update('debts',{debtor_id:'extra'},{$set:{status:'confirmed',paid_amount:20000}});
   await db.update('debts',{debtor_id:'bob'},{$set:{status:'confirmed',paid_amount:20000}});
   await db.update('wa_links',{userId:'changed'},{$set:{binding:'replacement'}});
   await call('/whatsapp/link','optout',{action:'stop-reminders',attempt:'binding-optout'});
@@ -86,7 +98,7 @@ test('admin authorization, private ledger, preview, last-minute changes and one-
   assert.match(packet.text,/Hi Alice,/);assert.match(packet.text,/Still to pay: Rs\s*40\.00/);
   assert.match(packet.text,/admin \(@admin\)/);assert.match(packet.text,/I’ve paid/);
   assert.doesNotMatch(packet.text,/Bob|Visitor|@example/);
-  for(const who of ['bob','changed','optout'])assert.equal((await handle(who)).done,true);
+  for(const who of ['bob','changed','optout','extra'])assert.equal((await handle(who)).done,true);
   assert.ok((await handle('late')).receipt);
   const ack={id:packet.id,receipt:packet.receipt,status:'accepted',outboundId:'gateway-reference'};
   assert.equal((await relay('result',{...ack,receipt:'wrong'})).status,404);
@@ -119,6 +131,10 @@ test('admin authorization, private ledger, preview, last-minute changes and one-
   assert.ok(later.rows.some(r=>r.reason==='Balance increased. Preview the new amount.'));
   assert.equal(later.rows.find(r=>r.name.startsWith('Alice')).reason,'Awaiting payment confirmation');
   assert.equal((await db.many('email_outbox',{kind:'reminder'})).length,0);
+  now=new Date(now.getTime()+25*3600000);
+  const single=(await call('/admin/preview','admin',{recipients:['late']})).data;
+  assert.equal((await call('/admin/batches/'+single.id+'/confirm','admin',{})).data.counts.queued,1);
+  assert.deepEqual((await db.many('reminder_jobs',{batch:single.id})).map(j=>j.user),['late']);
   await role('revoke','--id','admin');
   assert.equal((await call('/admin/ledger','admin')).status,403);
 });

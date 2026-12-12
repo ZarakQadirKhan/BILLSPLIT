@@ -1,0 +1,27 @@
+.admin-bill-list { display: grid; gap: .65rem; margin-block: 1rem; }
+.admin-bill { border: 1px solid var(--border, #ddd); border-radius: .8rem; overflow: hidden; }
+.admin-bill-settled { background: #e4f6e9; border-color: #a6cdb0; color: #204e30; }
+.admin-bill summary { display: flex; align-items: center; gap: .65rem; cursor: pointer; padding: .9rem; min-height: 48px; }
+.admin-bill summary::-webkit-details-marker { display: none; }
+.admin-bill summary::before { content: ''; width: .42rem; height: .42rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg); flex: none; }
+.admin-bill[open] summary::before { transform: rotate(45deg); }
+.admin-bill-title { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 650; }
+.admin-bill-total { flex: none; white-space: nowrap; }
+.admin-bill-body { padding: 0 .9rem .9rem; }
+.admin-debts { list-style: none; padding: 0; margin: 0; }
+.admin-debts li { border-top: 1px solid rgba(0,0,0,.12); padding-top: .8rem; margin-top: .8rem; }
+.admin-debt-heading { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .45rem; overflow-wrap: anywhere; }
+.admin-debt-status { background: #eee9f4; color: #49395c; padding: .2rem .55rem; font-size: .8rem; border-radius: .5rem; }
+.admin-debt-paid { background: #cdedd6; color: #204e30; }
+.admin-debts dl { display: grid; gap: .35rem; margin: .65rem 0 0; }
+.admin-debts dl div { display: flex; gap: .5rem; justify-content: space-between; }
+.admin-debts dd { margin: 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.admin-matching-balances { margin-top: .9rem; }
+.admin-reminder-actions { display: flex; gap: .6rem; flex-wrap: wrap; margin-block: .65rem; }
+.admin-recipient-picker { border: 0; padding: 0; min-width: 0; margin-top: 1rem; }
+.admin-recipient-picker legend { font-weight: 600; padding: 0; }
+.admin-recipient { display: flex; flex-direction: row; align-items: center; gap: .75rem; min-height: 44px; padding: .45rem 0; }
+.admin-recipient input { width: 1.2rem; height: 1.2rem; margin: 0; flex: none; }
+.admin-recipient span { min-width: 0; overflow-wrap: anywhere; }
+.admin-recipient small { display: block; }
+.admin-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

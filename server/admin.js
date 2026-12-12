@@ -9,7 +9,7 @@ import {reminderQuotes} from './reminder-quotes.js';
 import {lockLedgerUsers} from './ledger-locks.js';
 import {hash} from './whatsapp/meta.js';
 
-const HOUR=3600000, LIMIT=5;
+const HOUR=3600000, RELAY_INTERVAL=5*60000;
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 export const isAdmin=user=>user?.claimed===true && user.email_verified===true && user.is_admin===true;
 const audit=(db,actor,action,fields={})=>db.insert('admin_audit',{id:randomUUID(),at:new Date(),actor,action,...fields});
@@ -51,7 +51,7 @@ async function ledger(db,filters){
       pairs.set(key,pair);
     }
     bills.push({id:row.id,title:b.title||'Untitled bill',date:b.date,status:row.status,state,creator,participants,
-      total:calculate(b).total,...amounts,debts:debts.map(d=>({from:who(d.debtor_id),to:who(d.creditor_id),...totals([d])}))});
+      total:calculate(b).total,...amounts,debts:debts.map(d=>({from:who(d.debtor_id),to:who(d.creditor_id),amount:d.amount,...totals([d])}))});
   }
   const page=Math.max(0,Number.parseInt(filters.page,10)||0);
   const pairPage=Math.max(0,Number.parseInt(filters.pairPage,10)||0);
@@ -86,24 +86,35 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
     if(!enabled||config.transport!=='openclaw'||!pilotNumbers.has(link.id))return 'Outside active relay pilot';
     return null;
   }
-  async function preview(actor){
+  async function recipientRows(selected) {
+    const people=await directory(db);
+    const balances=new Map(),links=new Map((await db.many('wa_links',{},{projection:{id:1,binding:1,userId:1,remindersAllowed:1,_id:0}})).map(l=>[l.userId,l]));
+    const filter=selected ? {debtor_id:{$in:[...selected]}} : {};
+    for(const d of await db.many('debts',filter,{projection:{debtor_id:1,amount:1,status:1,paid_amount:1,pending_amount:1,_id:0}})){
+      const b=balances.get(d.debtor_id)||{total:0,pending:0};b.total+=payableAmount(d);b.pending+=pendingAmount(d);balances.set(d.debtor_id,b);
+    }
+    const recent=new Set((await db.many('reminder_limits',{until:{$gt:timestamp()}})).map(r=>r.id));
+    const rows=[];
+    for(const [id,p] of people){
+      if(selected && !selected.has(id))continue;
+      const {total=0,pending=0}=balances.get(id)||{},link=links.get(id);
+      const skip=reason(p,link,total,pending)||(recent.has(id)?'Already included within 24 hours':null);
+      rows.push({user:id,name:label(p),total,pending,reason:skip,...skip?{}:{binding:link.binding}});
+    }
+    return rows.sort((a,b)=>a.name.localeCompare(b.name)||a.user.localeCompare(b.user));
+  }
+  async function recipients(){
+    return db.transaction(async()=>({rows:(await recipientRows()).filter(r=>r.total>0)
+      .map(({user,name,total,reason})=>({user,name,total,reason}))}));
+  }
+  async function preview(actor,selection){
+    if(selection!==undefined && (!Array.isArray(selection)||!selection.length||
+        selection.some(id=>typeof id!=='string'||!id.length||id.length>100)))fail(400,'Select at least one person to remind.');
     if((await db.rateLimit('reminder-preview:'+actor,60000)).count>6)fail(429,'Wait a minute before creating another preview.');
+    const selected=selection===undefined ? null : new Set(selection);
     return db.transaction(async()=>{
-      const people=await directory(db);
-      const balances=new Map(),links=new Map((await db.many('wa_links',{},{projection:{id:1,binding:1,userId:1,remindersAllowed:1,_id:0}})).map(l=>[l.userId,l]));
-      for(const d of await db.many('debts',{}, {projection:{debtor_id:1,amount:1,status:1,paid_amount:1,pending_amount:1,_id:0}})){
-        const b=balances.get(d.debtor_id)||{total:0,pending:0};b.total+=payableAmount(d);b.pending+=pendingAmount(d);balances.set(d.debtor_id,b);
-      }
-      const recent=new Set((await db.many('reminder_limits',{until:{$gt:timestamp()}})).map(r=>r.id));
-      const rows=[];let eligible=0;
-      for(const [id,p] of people){
-        const {total=0,pending=0}=balances.get(id)||{},link=links.get(id);
-        let skip=reason(p,link,total,pending);
-        if(!skip&&recent.has(id))skip='Already included within 24 hours';
-        if(!skip&&eligible>=LIMIT)skip='Pilot batch limit';
-        if(!skip)eligible++;
-        rows.push({user:id,name:label(p),total,pending,reason:skip,...skip?{}:{binding:link.binding}});
-      }
+      const rows=await recipientRows(selected);
+      if(selected && rows.length!==selected.size)fail(400,'A selected person is unavailable. Refresh the list and try again.');
       const batch={id:randomUUID(),actor,createdAt:clock(),deleteAfter:new Date(timestamp()+24*HOUR),status:'preview',rows};
       await db.insert('reminder_batches',batch);
       return view(batch);
@@ -115,7 +126,7 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
     const rows=batch.rows.map(({user,name,total,pending,reason})=>{
       const j=jobs.get(user),status=j?.status||(reason?'skipped':'eligible');
       counts[status]++;
-      return {name,total:j?.total??total,pending,reason:j?.reason||reason,status};
+      return {user,name,total:j?.total??total,pending,reason:j?.reason||reason,status};
     });
     return {id:batch.id,createdAt:batch.createdAt,status:batch.status,counts,rows};
   }
@@ -124,13 +135,19 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
       const b=await db.one('reminder_batches',{id,actor});if(!b)fail(404,'Preview unavailable.');
       if(b.status==='confirmed')return view(b);
       if(timestamp()-Number(b.createdAt)>10*60000)fail(409,'Preview expired. Generate a fresh preview.');
-      if(!b.rows.some(r=>!r.reason))fail(409,'There are no eligible recipients.');
+      const eligible=b.rows.filter(r=>!r.reason);
+      if(!eligible.length)fail(409,'There are no eligible recipients.');
+      // Large batches can need several relay polls. Give each job time to reach the front.
+      const now=timestamp();
+      const queued=await db.many('reminder_jobs',{status:'queued',$or:[{expiresAt:{$gt:new Date(now)}},
+        {expiresAt:{$exists:false},createdAt:{$gt:new Date(now-HOUR)}}]},{projection:{id:1}});
+      const expiresAt=new Date(now+Math.max(HOUR,(queued.length+eligible.length+1)*RELAY_INTERVAL));
       await db.update('reminder_batches',{id},{$set:{status:'confirmed'},$unset:{deleteAfter:''}});
-      for(const row of b.rows.filter(r=>!r.reason)){
+      for(const row of eligible){
         const key=hash(JSON.stringify([id,row.user])),prior=await db.one('reminder_limits',{id:row.user});
         const skip=prior?.until>timestamp();
         if(!skip)await db.update('reminder_limits',{id:row.user},{$set:{until:timestamp()+24*HOUR}},{upsert:true});
-        await db.insert('reminder_jobs',{id:key,batch:id,user:row.user,binding:row.binding,actor,createdAt:clock(),total:row.total,
+        await db.insert('reminder_jobs',{id:key,batch:id,user:row.user,binding:row.binding,actor,createdAt:clock(),expiresAt,total:row.total,
           quote:randomInt(reminderQuotes.length),status:skip?'skipped':'queued',reason:skip?'Already included within 24 hours':null});
       }
       await audit(db,actor,'batch confirmed',{batch:id});
@@ -141,7 +158,7 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
     // Past the handoff boundary a crash or timeout may conceal a successful send.
     for(const [status,filter,next,reason] of [
       ['dispatching',{started:{$lt:timestamp()-120000}},'uncertain','No Gateway result. Check the private chat before sending another reminder.'],
-      ['queued',{createdAt:{$lt:new Date(timestamp()-HOUR)}},'skipped','Relay did not collect this batch within one hour.']
+      ['queued',{$or:[{expiresAt:{$lte:clock()}},{expiresAt:{$exists:false},createdAt:{$lt:new Date(timestamp()-HOUR)}}]},'skipped','Relay did not collect this reminder before it expired.']
     ]){
       const stale=await db.many('reminder_jobs',{status,...filter},{projection:{id:1,actor:1,batch:1},limit:50});
       for(const job of stale){
@@ -177,7 +194,7 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
       let skip=reason(user,link,total,pending);
       if(!skip && link.binding!==job.binding)skip='WhatsApp link changed';
       if(!skip && total>job.total)skip='Balance increased. Preview the new amount.';
-      if(!skip && timestamp()-Number(job.createdAt)>HOUR)skip='Batch expired';
+      if(!skip && timestamp()>=Number(job.expiresAt??new Date(Number(job.createdAt)+HOUR)))skip='Batch expired';
       if(skip){
         await db.update('reminder_jobs',{id},{$set:{status:'skipped',reason:skip,total}});
         await audit(db,job.actor,'reminder skipped',{batch:job.batch,job:id,reason:skip});return {done:true};
@@ -206,7 +223,7 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
     });
   }
   async function batch(id){await expire();const b=await db.one('reminder_batches',{id});if(!b)fail(404,'Batch unavailable.');return view(b);}
-  return {preview,confirm,next,take,ack,batch};
+  return {recipients,preview,confirm,next,take,ack,batch};
 }
 
 export function mountAdmin(api,db,reminders,photos){
@@ -215,7 +232,7 @@ export function mountAdmin(api,db,reminders,photos){
     res.set('Cache-Control','private, no-store');
     const authorized=isAdmin(req.user);
     const operation=req.path.startsWith('/batches/')?(req.method==='POST'?'confirm batch':'view batch'):
-      ({'/ledger':'view ledger','/preview':'preview batch','/history':'view history','/users':'search registered users'}[req.path]||'unknown operation');
+      ({'/ledger':'view ledger','/preview':'preview batch','/reminder-recipients':'list reminder recipients','/history':'view history','/users':'search registered users'}[req.path]||'unknown operation');
     await audit(db,req.user.id,authorized?'admin access':'admin access denied',{operation});
     if(!authorized)return res.status(403).json({error:'Admin access required.'});
     if((await db.rateLimit('admin:'+req.user.id,60000)).count>60)return res.status(429).json({error:'Too many dashboard requests. Try again in a minute.'});
@@ -233,7 +250,8 @@ export function mountAdmin(api,db,reminders,photos){
   router.put('/users/:id/photo',photoBody,(req,res)=>photos.write(req,res,req.params.id,true));
   router.delete('/users/:id/photo',(req,res)=>photos.write(req,res,req.params.id,true));
   router.get('/ledger',async(req,res)=>res.json(await db.transaction(()=>ledger(db,req.query))));
-  router.post('/preview',async(req,res)=>res.json(await reminders.preview(req.user.id)));
+  router.get('/reminder-recipients',async(_req,res)=>res.json(await reminders.recipients()));
+  router.post('/preview',async(req,res)=>res.json(await reminders.preview(req.user.id,req.body?.recipients)));
   router.post('/batches/:id/confirm',async(req,res)=>res.json(await reminders.confirm(req.user.id,req.params.id)));
   router.get('/batches/:id',async(req,res)=>res.json(await reminders.batch(req.params.id)));
   router.get('/history',async(req,res)=>res.json({batches:await db.many('reminder_batches',{status:'confirmed'},{sort:{createdAt:-1},limit:30,projection:{id:1,createdAt:1,_id:0}}),

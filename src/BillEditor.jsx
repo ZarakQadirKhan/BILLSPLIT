@@ -950,7 +950,7 @@ export default function BillEditor({
                   </button>
                 </div>
                 <AddGuest onCreate={onAddGuest} onSelect={id=>setBill(b=>({...b,participants:[...new Set([...b.participants,id])]}))}/>
-                <div className="participant-picker">
+                <div className="participant-picker expense-participants">
                   {people.map((p, i) => (
                     <button
                       key={p.id}
@@ -959,8 +959,10 @@ export default function BillEditor({
                       onClick={() => toggleParticipant(p.id)}
                     >
                       <Avatar person={p} small index={i} />
-                      {p.id === user.id ? `${p.name} (you)` : p.name}
-                      {p.username && <small>@{p.username}</small>}
+                      <span className="participant-label">
+                        {p.id === user.id ? `${p.name} (you)` : p.name}
+                        {p.username && <> <small>@{p.username}</small></>}
+                      </span>
                       {bill.participants.includes(p.id) && <Check size={15} />}
                     </button>
                   ))}

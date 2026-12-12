@@ -15,8 +15,10 @@ test('bill assignment, ride participants and payer choices show photos, and fail
   dom.window.scrollTo = ()=>{};
   const savedFetch = globalThis.fetch;
   const requests = [];
+  const temporaryFailures = new Set();
   globalThis.fetch = async (url,opts)=>{
     requests.push([url,opts.headers.Authorization]);
+    if(temporaryFailures.delete(url))return new Response(null,{status:503});
     return new Response('fixture',{headers:{'Content-Type':'image/jpeg'}});
   };
   localStorage.setItem('tab-together-session','fixture-session');
@@ -42,10 +44,18 @@ test('bill assignment, ride participants and payer choices show photos, and fail
 
     const bill={...billWithTax(user.id),title:'Lunch',entryMode:'manual',participants:['ali','sara'],
       items:[{id:'tea',name:'Tea',quantity:1,unitPriceCents:1000,allocations:[]}]};
+    const friendPhoto='/api/people/sara/photo/v1';
+    temporaryFailures.add(friendPhoto);
+    const requestsBeforeBill=requests.length;
     render(React.createElement(BillEditor,{...props,initial:bill}));
     fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));
+    const diner=within(document.querySelector('.participant-picker')).getByRole('button',{name:'Sara Khan'});
     const assignee=screen.getByRole('button',{name:'Assign Tea to Sara Khan'});
-    await waitFor(()=>assert.ok(assignee.querySelector('img')));
+    await waitFor(()=>{
+      assert.ok(diner.querySelector('img'));
+      assert.ok(assignee.querySelector('img'));
+    });
+    assert.deepEqual(requests.slice(requestsBeforeBill).map(([url])=>url),[friendPhoto,friendPhoto]);
     cleanup();
 
     render(React.createElement(RideEditor,{...props,initial:newRideBill(user.id)}));
@@ -69,6 +79,15 @@ test('bill assignment, ride participants and payer choices show photos, and fail
     const {state}=await store.cached('fixture-session');
     const offline=render(React.createElement(React.Fragment,null,React.createElement(Avatar,{person:state.user}),React.createElement(Avatar,{person:state.people[0]})));
     await waitFor(()=>assert.equal(offline.container.querySelectorAll('img').length,2));
+    cleanup();
+    Object.defineProperty(navigator,'onLine',{value:false,configurable:true});
+    for(const [Editor,initial] of [[BillEditor,bill],[RideEditor,newRideBill(user.id)]]){
+      render(React.createElement(Editor,{...props,user:state.user,people:[state.user,...state.people],initial,offline:true}));
+      if(Editor===BillEditor)fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));
+      const picker=within(document.querySelector('.participant-picker'));
+      await waitFor(()=>assert.ok(picker.getByRole('button',{name:'Sara Khan'}).querySelector('img')));
+      cleanup();
+    }
     assert.equal(requests.length,requestsBefore);
   } finally {
     cleanup();await store?.close();globalThis.fetch=savedFetch;await vite.close();dom.window.close();

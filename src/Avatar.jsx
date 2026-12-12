@@ -2,27 +2,61 @@ import React, {useEffect,useState} from 'react';
 import {token} from './api.js';
 import {offlineStore} from './offline/storage.js';
 
-// Item assignment can mount several avatars for the same person at once.
-// Share active requests only; every later fetch checks access again.
+// Share the whole load, including the cache write, between the visible avatars
+// and the preloader. An editor can mount many different people at once.
 const pending = new Map();
-function fetchPhoto(id,version,session) {
-  const key = JSON.stringify([id,version,session]);
-  if (!pending.has(key)) {
-    const url = `/api/people/${encodeURIComponent(id)}/photo/${encodeURIComponent(version)}`;
-    pending.set(key,fetch(url,{
-      headers:{Authorization:`Bearer ${session}`},cache:'no-store',signal:AbortSignal.timeout(10000)
-    }).then(response=>response.ok && response.headers.get('content-type')?.split(';')[0]==='image/jpeg'
-      ? response.blob() : null).finally(()=>pending.delete(key)));
-  }
-  return pending.get(key);
+const networkQueue = [];
+let networkActive = 0;
+
+function runNextPhotoRequest() {
+  const next = networkQueue.shift();
+  if (!next) return;
+  networkActive++;
+  void next().finally(()=>{
+    networkActive--;
+    runNextPhotoRequest();
+  });
 }
 
-async function loadPhoto(id,version,session){
-  const cached=await offlineStore.profilePhoto(id,version,session).catch(()=>null);
-  if(cached || token()!==session || navigator.onLine===false)return cached;
-  const blob=await fetchPhoto(id,version,session);
-  if(blob)await offlineStore.savePhoto(id,version,session,blob).catch(()=>{});
-  return blob;
+function queuePhotoRequest(run) {
+  return new Promise((resolve,reject)=>{
+    networkQueue.push(()=>run().then(resolve,reject));
+    if(networkActive<3)runNextPhotoRequest();
+  });
+}
+
+async function fetchPhoto(id,version,session) {
+  const url = `/api/people/${encodeURIComponent(id)}/photo/${encodeURIComponent(version)}`;
+  for(const delay of [0,400,1200]){
+    if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+    try {
+      const response=await queuePhotoRequest(async()=>{
+        if(token()!==session || navigator.onLine===false)return null;
+        return fetch(url,{headers:{Authorization:`Bearer ${session}`},cache:'no-store',signal:AbortSignal.timeout(10000)});
+      });
+      if(!response)return null;
+      if(response.ok)return response.headers.get('content-type')?.split(';')[0]==='image/jpeg' ? await response.blob() : null;
+      if(response.status!==429 && response.status<500)return null;
+    } catch {
+      // Retry transient network failures within the same shared load.
+    }
+  }
+  return null;
+}
+
+function loadPhoto(id,version,session){
+  const key=JSON.stringify([id,version,session]);
+  if(!pending.has(key)){
+    const load=async()=>{
+      const cached=await offlineStore.profilePhoto(id,version,session).catch(()=>null);
+      if(cached || token()!==session || navigator.onLine===false)return cached;
+      const blob=await fetchPhoto(id,version,session);
+      if(blob)await offlineStore.savePhoto(id,version,session,blob).catch(()=>{});
+      return blob;
+    };
+    pending.set(key,load().finally(()=>pending.delete(key)));
+  }
+  return pending.get(key);
 }
 
 export async function warmProfilePhotos(people,session,active){
@@ -45,15 +79,19 @@ export function Avatar({person,name=person?.name,index=0,small=false,preview}) {
     if (!id || !version || !session) return;
     let active = true;
     let url;
+    let loading=false;
     async function load() {
+      if(loading||url)return;
+      loading=true;
       try {
         const blob = await loadPhoto(id,version,session);
         if (!blob || !active || token()!==session) return;
-        if (url) URL.revokeObjectURL(url);
         url = URL.createObjectURL(blob);
         setPhoto({id,version,session,url});
       } catch {
         // Initials also cover network and image decoding errors.
+      } finally {
+        loading=false;
       }
     }
     void load();

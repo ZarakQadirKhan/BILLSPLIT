@@ -14,6 +14,7 @@ import {
   Equal,
   X,
   ImageIcon,
+  Receipt,
 } from "lucide-react";
 import { calculate, id, money, validateBill } from "../shared/calculations.js";
 import { parseReceipt } from "../shared/parser.js";
@@ -456,12 +457,10 @@ export default function BillEditor({
         {error && <p role="alert">{error}</p>}
       </section> : <><div className="page-heading">
         <div>
-          <div className="eyebrow">ONE RECEIPT. EVERYONE’S SHARE.</div>
           <h1>
             {initial.id ? "Edit your bill" : "Split a bill"}
             <span>.</span>
           </h1>
-          <p>Review the numbers, then choose who had what.</p>
         </div>
         <button
           className="button"
@@ -474,6 +473,7 @@ export default function BillEditor({
       {autosave.message&&<p className="draft-save-status" role="status">{autosave.message}</p>}
       {offline&&<p className="notice">Estimated shares. Final balances and Smart Offset will be calculated after synchronization.</p>}
       {bill._repeatTitle&&<p className="notice repeat-notice">New draft based on “{bill._repeatTitle}”. Review today’s prices, people and who paid before sending.</p>}
+      {step==='split' && bill.title.trim() && <div className="bill-title-ribbon"><Receipt size={26} aria-hidden="true"/><strong>{bill.title}</strong></div>}
       {bill.outingId && <p>Outing: {outings.find(o=>o.id===bill.outingId)?.title || "Assigned outing"}</p>}
       <div className="editor-steps">
         <button
@@ -942,7 +942,7 @@ export default function BillEditor({
             </>
           ) : (
             <>
-              <section className="card" tabIndex={-1} ref={el=>{editorTargets.current.participants=el;}}>
+              <section className="card bill-participants" tabIndex={-1} ref={el=>{editorTargets.current.participants=el;}}>
                 <div className="section-heading">
                   <h2>Who shared the bill?</h2>
                   <button className="text-button" disabled={offline} title={offline?"Connect to add friends":undefined} onClick={onAddFriend}>
@@ -965,12 +965,10 @@ export default function BillEditor({
                     </button>
                   ))}
                 </div>
-                <div tabIndex={-1} ref={el=>{editorTargets.current.payers=el;}}><PayerPicker bill={bill} result={result} people={people} change={change} onProfile={onProfile}/></div>
               </section>
-              <section className="card">
+              <section className="card bill-assignments">
                 <div className="section-heading">
                   <h2>Who had what?</h2>
-                  <span className="badge">Tap to assign</span>
                 </div>
                 <p className="muted">
                   Tap your friends below each item. Sharing everything? Split
@@ -1047,6 +1045,9 @@ export default function BillEditor({
                     onChange={(patch) => changeItem(item.id, patch)}
                   />
                 ))}
+              </section>
+              <section className="card bill-payers" tabIndex={-1} ref={el=>{editorTargets.current.payers=el;}}>
+                <PayerPicker bill={bill} result={result} people={people} change={change} onProfile={onProfile}/>
               </section>
               <section className="card">
                 <h2>Everyone’s final share</h2>
@@ -1221,8 +1222,8 @@ export default function BillEditor({
         </aside>
       </div>
       <div className="mobile-editor-action">
-        <span>
-          {result.taxMissing ? 'Before tax' : 'Bill total'}<strong>{money(result.total)}</strong>
+        <span className="bill-dock-total"><Receipt size={25} aria-hidden="true"/>
+          <span>{result.taxMissing ? 'Before tax' : 'Bill total'}<strong>{money(result.total)}</strong></span>
         </span>
         {step === "review" ? (
           <button

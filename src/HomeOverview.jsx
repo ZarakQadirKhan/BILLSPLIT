@@ -25,8 +25,12 @@ export default function HomeOverview({ debts, repayments=[], user, person, bills
   const total=key=>mine.filter(d=>d[key]===user.id).reduce((sum,d)=>sum+payableAmount(d),0);
   return <div className="simple-home">{offline&&<p className="offline-only-note">Last-synced balances. Connect to report or approve payments, view offset history, or change friends and profile details.</p>}
     {!paymentsPage && <><div className="quick-create" aria-label="Create a shared expense">
-      <button onClick={()=>onCreate('food')}><Receipt size={22}/><span><strong>Split a bill</strong><small>Scan or enter items</small></span><ArrowRight size={18}/></button>
-      <button onClick={()=>onCreate('ride')}><Car size={22}/><span><strong>inDrive ride</strong><small>One fare, shared equally</small></span><ArrowRight size={18}/></button>
+      <button className="create-expense create-food" onClick={()=>onCreate('food')}>
+        <Receipt size={26} aria-hidden="true"/><span><strong>Split a bill</strong><small>Scan or enter items</small></span><ArrowRight size={20} aria-hidden="true"/>
+      </button>
+      <button className="create-expense create-ride" onClick={()=>onCreate('ride')}>
+        <Car size={26} aria-hidden="true"/><span><strong>inDrive ride</strong><small>One fare, shared equally</small></span><ArrowRight size={20} aria-hidden="true"/>
+      </button>
     </div>
     <div className="simple-totals">
       <button onClick={()=>onPayments('owe')}><span><ArrowUpRight size={18}/> You owe</span><strong>{money(total('debtor_id'))}</strong><small>Still to pay · excludes pending</small></button>

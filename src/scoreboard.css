@@ -11,4 +11,4 @@
 .scoreboard summary { cursor: pointer; min-height: 44px; }
 .separate-servings { margin: 12px 0; }
 .separate-servings small { display: block; margin-top: 8px; color: #726b80; line-height: 1.5; }
-@media(max-width:480px) { .scoreboard .section-heading { align-items: flex-start; flex-wrap: wrap; } .scoreboard-list li { gap: 7px; } .scoreboard-list .avatar { display: none; } .scoreboard-time { max-width: 85px; } }
+@media(max-width:480px) { .scoreboard .section-heading { align-items: flex-start; flex-wrap: wrap; } .scoreboard-list li { gap: 7px; } .scoreboard-time { max-width: 85px; } }

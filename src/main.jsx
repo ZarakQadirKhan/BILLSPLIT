@@ -8,4 +8,7 @@ import './simple.css';
 import './friends-theme.css';
 import './celebration.css';
 import './outings.css';
+import './profile-photos.css';
+import '@fontsource-variable/dm-sans';
+import './paisay-option-one.css';
 createRoot(document.getElementById('root')).render(<App />);

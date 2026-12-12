@@ -682,11 +682,6 @@ h1 {
   .friend-assignment {
     flex: 0 1 calc(50% - 4px);
   }
-  .friend-tap .avatar {
-    width: 24px;
-    height: 24px;
-    flex-shrink: 0;
-  }
   .friend-tap span:not(.avatar) {
     flex: 1;
     min-width: 0;
@@ -770,7 +765,6 @@ h1 {
   .friend-taps { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
   .friend-tap, .share-choice { min-height: 56px; text-align: left; }
   .friend-tap { padding: 8px; flex-wrap: wrap; }
-  .friend-tap .avatar,.share-choice .avatar { width: 30px; height: 30px; flex: none; }
   .friend-assignment .friend-tap .assignment-name { flex: 1 0 2em; }
   .share-choice { width: 100%; overflow-wrap: anywhere; }
   .mobile-editor-action .button { white-space: normal; line-height: 1.2; }

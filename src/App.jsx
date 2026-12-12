@@ -375,7 +375,8 @@ export default function App({voiceServices}={}) {
     </main>
   );
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${editor && editor.kind !== 'ride' ? 'paisay-option-one paisay-food'
+      : route.screen==='overview' ? 'paisay-option-one paisay-home' : ''}`}>
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
       {modal?.type==='celebration'&&<PaymentCelebration key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
       {modal?.type==='navigation' && <Modal title="Menu" onClose={()=>setModal(null)}>
@@ -388,6 +389,7 @@ export default function App({voiceServices}={}) {
       <div className="main-shell">
         <header className="topbar">
           <button className="icon-button" disabled={!user} aria-label="Open menu" aria-haspopup="dialog" aria-expanded={modal?.type==='navigation'} onClick={()=>setModal({type:'navigation'})}><Menu/></button>
+          {route.screen==='overview' && <span className="paisay-wordmark" aria-label="Paisay Dou"><span>Paisay Dou</span><b aria-hidden="true">$</b></span>}
           <span className="breadcrumb">
             Your space <ChevronRight size={14} />{" "}
             {editor

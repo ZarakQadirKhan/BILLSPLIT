@@ -1,7 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {Avatar} from './Avatar.jsx';
 import {request} from './api.js';
-import './profile-photos.css';
 
 const allowed = ['image/jpeg','image/png','image/webp'];
 

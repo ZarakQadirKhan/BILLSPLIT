@@ -65,5 +65,4 @@ details.item-options { display: block; }
 @media (max-width: 380px) {
   .quick-create > button > svg { display: none; }
   .simple-totals strong { font-size: 1.15rem; }
-  .allocation-person .avatar { display: none; }
 }

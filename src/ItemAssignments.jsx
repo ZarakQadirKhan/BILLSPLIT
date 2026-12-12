@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, Minus, Users, X } from "lucide-react";
+import { Check, CupSoda, Minus, Soup, Users, Utensils, X } from "lucide-react";
 import { money } from "../shared/calculations.js";
 import {
   assignedQuantity,
@@ -28,13 +28,16 @@ export default function ItemAssignments({
     participants.some((p) => p.id === id),
   );
   const display = (n) => Number(n.toFixed(2));
+  const ItemIcon=/drink|soda|juice|pepsi|coke|water|tea|coffee/i.test(item.name) ? CupSoda : /karahi|soup|curry/i.test(item.name) ? Soup : Utensils;
   const nameFor = p => p.username && participants.some(other=>other.id!==p.id && other.name===p.name)
     ? `${p.name} (@${p.username})` : p.name;
   return (
     <article ref={focusRef} tabIndex={-1} className={`tap-item ${item.voiceField==="assignment"?"voice-needs-review":""} ${done ? "is-assigned" : ""}`}>
       {item.voiceField==="assignment"&&<p className="notice">{item.voiceQuestion}</p>}
       <div className="tap-item-heading">
-        <div>
+        <div className="assignment-item-title">
+          <ItemIcon size={22} aria-hidden="true"/>
+          <div>
           <h3>
             {item.name || "Untitled item"} <span>× {item.quantity}</span>
           </h3>
@@ -45,6 +48,7 @@ export default function ItemAssignments({
             )}{" "}
             before discounts
           </small>
+          </div>
         </div>
         <button
           className="share-item-button"
@@ -63,7 +67,13 @@ export default function ItemAssignments({
         <button className="button full" onClick={onSeparate}>Assign each serving separately</button>
         <small>Different groups sharing the same dish? Give each serving its own people.</small>
       </div>}
-      {done && <p className="tap-hint">{item.allocations.filter(a => a.quantity > 0).map(a => participants.find(p => p.id === a.personId)?.name || 'Friend').join(' · ')}</p>}
+      {done && <ul className="assignment-recipients" aria-label="Assigned to">
+        {item.allocations.filter(a => a.quantity > 0).map(a => {
+          const person = participants.find(p => p.id === a.personId);
+          const name = person ? nameFor(person) : 'Friend';
+          return <li key={a.personId}><Avatar person={person} name={name} small /> {name}</li>;
+        })}
+      </ul>}
       {autoCollapse&&done&&!expandedDone?<button className="button full" onClick={()=>setExpandedDone(true)}>Edit assignments for {item.name}</button>:!sharing ? (
         <>
           <p className="tap-hint">

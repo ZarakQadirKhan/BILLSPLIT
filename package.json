@@ -13,6 +13,7 @@
     "test": "node --test --test-concurrency=2 tests/*.test.js"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
     "@tesseract.js-data/eng": "1.0.0",
     "@vercel/functions": "^3.9.9",
     "@vercel/queue": "^0.11.1",

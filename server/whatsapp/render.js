@@ -2,8 +2,17 @@ import {money} from '../../shared/calculations.js';
 
 const transfers=rows=>rows.length?rows.map(r=>r.from+' → '+r.to+' '+money(r.amount)).join('\n'):'None';
 export function renderResult(result){
+  const next=result.needs?.[0];
+  if(next){
+    const options=(next.options||[]).map(([,label],i)=>`${i+1}. ${label}`);
+    const instructions=options.length
+      ? 'Reply ANSWER followed by the option number. To add a guest, type the full Create guest option.'
+      : 'Reply ANSWER followed by the value.';
+    return [[result.clarificationHint,next.label,...options,instructions,'Send CHANGE to revise the unfinished edit.'].filter(Boolean).join('\n')];
+  }
   const lines=[result.reply],review=result.review;
-  const bill=review?.kind==='publish'?review.summary:result.preview;
+  const bill=review?.kind==='publish'?review.summary:null;
+  if(result.preview&&!review)lines.unshift(result.preview.title);
   if(bill){
     const d=bill.discountRule,t=bill.taxRule;
     lines.push(bill.title+' · '+bill.date,...bill.items.map(i=>i.quantity+' × '+i.name+' · '+money(i.total)+' · '+(i.assignments.join(', ')||'Unassigned')+(i.eligible?'':' (excluded from discount)')),
@@ -24,8 +33,9 @@ export function renderResult(result){
   }
   if(result.remaining)lines.push('Remaining after Smart Offset',transfers(result.remaining));
   for(const b of result.bills||[])lines.push(b.title+' · '+b.status+(b.status==='draft'?' · OPEN '+b.id:''));
-  for(const n of result.needs||[])if(n.options)lines.push(n.label+' '+n.options.map(([,label])=>label).join(' / '));
-  if(review)lines.push(review.kind==='publish'?'Reply YES to send this bill, or describe a change.':'Reply YES to report this external payment, or describe a change.');
+  if(result.preview&&!review)lines.push('Reply here with the missing details or corrections.');
+  if(result.canKeepDetails)lines.push('If you have checked the flagged details, send KEEP DETAILS.');
+  if(review)lines.push(review.kind==='publish'?'Reply YES to send this bill. Use WhatsApp’s Reply on this message, or describe a change.':'Reply YES to report this external payment, or describe a change.');
   // Paginate on user demand. Confirmation becomes available only after Meta
   // acknowledges the final page, including all allocations.
   const chars=[...lines.filter(Boolean).join('\n')],pages=[];

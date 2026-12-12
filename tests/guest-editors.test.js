@@ -37,7 +37,7 @@ test('both editors immediately select a new guest, and voice review requires an 
       const chip=await screen.findByRole('button',{name:/Ali · Guest/,pressed:true});
       assert.equal(chip.getAttribute('aria-pressed'),'true');
       if(!ride)fireEvent.click(screen.getByRole('button',{name:/Assign Tea to Ali · Guest/}));
-      assert.equal(screen.getByRole('button',{name:ride?'Send ride shares':'Send everyone their share'}).disabled,false);
+      assert.equal(screen.getByRole('button',{name:ride?'Send ride shares':'Review before sending'}).disabled,false);
       cleanup();
     }
     const {default:Review}=await vite.ssrLoadModule('/src/VoiceReview.jsx');

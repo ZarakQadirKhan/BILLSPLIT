@@ -738,6 +738,8 @@ h1 {
 .app-shell .main-shell {margin-left:0;width:100%;padding-bottom:env(safe-area-inset-bottom)}
 .app-shell .topbar {display:flex;gap:12px;padding-top:env(safe-area-inset-top)}
 .topbar .top-actions {margin-left:auto}
+.topbar .top-actions > button {width:44px;height:44px;display:grid;place-items:center;padding:0;flex:none}
+.topbar .profile-button:disabled {opacity:1}
 .app-menu {display:grid;gap:6px}
 .app-menu button,.entry-options button {display:flex;align-items:center;gap:12px;min-height:48px;padding:12px 16px;border:1px solid #ccc9de;border-radius:12px;background:white;color:#242340;font-weight:700}
 .app-menu .mobile-activity {display:none}
@@ -756,3 +758,20 @@ h1 {
 .link-onboarding { width:min(100%,34rem); margin:clamp(1rem,8vh,5rem) auto; padding:1rem; }
 .link-onboarding .card { display:grid; gap:1rem; overflow-wrap:anywhere; }
 .link-onboarding .card p { margin:0; line-height:1.5; }
+
+.bill-send-review { max-width: 640px; margin-inline: auto; }
+.bill-send-review h1 { margin-top: 1rem; }
+.bill-send-total { display: flex; gap: .75rem; justify-content: space-between; align-items: baseline; padding-block: 1rem; border-bottom: 1px solid var(--border); }
+.bill-send-total strong:first-child { overflow-wrap: anywhere; }
+.bill-send-total strong:last-child { white-space: nowrap; }
+.bill-send-review .button.primary { margin-top: 1rem; }
+.tap-item:focus { outline: 2px solid #3448ce; outline-offset: 3px; }
+@media (max-width: 720px) {
+  .friend-taps { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .friend-tap, .share-choice { min-height: 56px; text-align: left; }
+  .friend-tap { padding: 8px; flex-wrap: wrap; }
+  .friend-tap .avatar,.share-choice .avatar { width: 30px; height: 30px; flex: none; }
+  .friend-assignment .friend-tap .assignment-name { flex: 1 0 2em; }
+  .share-choice { width: 100%; overflow-wrap: anywhere; }
+  .mobile-editor-action .button { white-space: normal; line-height: 1.2; }
+}

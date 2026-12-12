@@ -99,3 +99,34 @@ test('queued bills wait for a verified phone and survive a link being removed',a
   assert.equal((await store.get('outbox',row.id)).status,'sent');
  }finally{await store.close();}
 });
+
+test('the saved profile thumbnail survives an offline reopen and stays scoped to the current account and version',async()=>{
+ const {store,indexedDB}=await setup();
+ const snapshot=state();
+ snapshot.user.photoVersion='first';
+ snapshot.people[1].photoVersion='other';
+ await store.bind(snapshot,'test-session');
+ const blob=new Blob(['thumbnail'],{type:'image/jpeg'});
+ await store.saveOwnPhoto('b','other','test-session',blob);
+ await store.saveOwnPhoto('a','first','test-session',blob);
+ assert.equal(await store.ownPhoto('b','other','test-session'),null);
+ assert.equal(await store.ownPhoto('a','first','another-session'),null);
+ const cached=(await store.cached('test-session')).state;
+ assert.equal(cached.user.photoVersion,'first');
+ assert.equal(cached.people[1].photoVersion,undefined);
+ assert.equal(Object.values(cached.user).some(value=>value instanceof Blob),false);
+
+ await store.close();
+ const reopened=createOfflineStore({indexedDB});
+ try{
+  assert.equal(await (await reopened.ownPhoto('a','first','test-session')).text(),'thumbnail');
+  await reopened.bind({...snapshot,user:{...snapshot.user,photoVersion:'second'}},'test-session');
+  await reopened.saveOwnPhoto('a','first','test-session',blob); // Late response for a retired version.
+  assert.equal(await reopened.ownPhoto('a','first','test-session'),null);
+  assert.equal((await reopened.list('meta','a')).filter(row=>row.blob).length,0);
+  await reopened.saveOwnPhoto('a','second','test-session',blob);
+  await reopened.bind({...snapshot,user:{...snapshot.user,photoVersion:null}},'test-session');
+  assert.equal(await reopened.ownPhoto('a','second','test-session'),null);
+  assert.equal((await reopened.list('meta','a')).filter(row=>row.blob).length,0);
+ }finally{await reopened.close();}
+});

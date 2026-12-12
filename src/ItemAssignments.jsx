@@ -11,6 +11,7 @@ import { Avatar, NumberInput } from "./ui.jsx";
 
 export default function ItemAssignments({
   autoCollapse = false,
+  focusRef,
   item,
   participants,
   user,
@@ -30,7 +31,7 @@ export default function ItemAssignments({
   const nameFor = p => p.username && participants.some(other=>other.id!==p.id && other.name===p.name)
     ? `${p.name} (@${p.username})` : p.name;
   return (
-    <article className={`tap-item ${item.voiceField==="assignment"?"voice-needs-review":""} ${done ? "is-assigned" : ""}`}>
+    <article ref={focusRef} tabIndex={-1} className={`tap-item ${item.voiceField==="assignment"?"voice-needs-review":""} ${done ? "is-assigned" : ""}`}>
       {item.voiceField==="assignment"&&<p className="notice">{item.voiceQuestion}</p>}
       <div className="tap-item-heading">
         <div>
@@ -89,7 +90,7 @@ export default function ItemAssignments({
                     }
                   >
                     <Avatar person={p} small index={i} />
-                    <span>{p.id === user.id ? "You" : nameFor(p)}</span>
+                    <span className="assignment-name">{p.id === user.id ? "You" : nameFor(p)}</span>
                     {quantity > 0 && (
                       <b aria-label={`${display(quantity)} assigned`}>
                         {display(quantity)}

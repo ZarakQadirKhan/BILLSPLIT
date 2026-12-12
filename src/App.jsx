@@ -127,8 +127,8 @@ export default function App({voiceServices}={}) {
     const changed=e=>{if(e.key==='tab-together-session'){setState(null);refresh();}};
     window.addEventListener('offline',lost);window.addEventListener('online',online);window.addEventListener('paisay-network-lost',lost);window.addEventListener('paisay-auth-invalid',invalid);window.addEventListener('storage',changed);
     const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('paisay-offline-v1'):null;
-    if(channel)channel.onmessage=()=>refresh({sync:false});
-    const workerMessage=()=>refresh({sync:false});
+    if(channel)channel.onmessage=()=>{signal();refresh({sync:false});};
+    const workerMessage=event=>{if(event.data?.type==='offline-queue-changed')signal();refresh({sync:false});};
     window.addEventListener('paisay-link-required',workerMessage);
     navigator.serviceWorker?.addEventListener('message',workerMessage);
     return () => {
@@ -411,7 +411,7 @@ export default function App({voiceServices}={}) {
               disabled={connection.offline} title={connection.offline?"Connect to edit your profile":undefined} aria-label="Edit your profile"
               onClick={() => user && setModal({ type: "profile" })}
             >
-              <Avatar person={user} name={user?.name || "You"} small />
+              <Avatar person={user} name={user?.name || "You"} small cacheOwnPhoto offline={connection.offline} />
             </button>
           </div>
         </header>
@@ -527,7 +527,9 @@ export default function App({voiceServices}={}) {
               onSaved={async (bill) => {
                 if(bill._queued || bill._local){
                   nav.back();
-                  notify(bill._queued?'Bill queued. Saved safely on this device. Your friends will receive it when Paisay Dou reconnects.':'Draft saved on this device.');
+                  notify(bill._queued
+                    ? (connection.offline?'Saved on this phone. Will send when online.':'Saved on this phone. Sending your bill…')
+                    : 'Draft saved on this device.');
                   if(bill._queued && !connection.offline)await refresh();
                   return;
                 }

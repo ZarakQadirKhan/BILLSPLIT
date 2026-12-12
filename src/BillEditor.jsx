@@ -62,6 +62,15 @@ export default function BillEditor({
   const [onlyUnassigned,setOnlyUnassigned]=useState(false);
   const undoAssignments=useRef(null);
   const taxSection=useRef(null);
+  const editorTargets=useRef({});
+  const [jump,setJump]=useState(null);
+  useEffect(()=>{
+    const target=jump && editorTargets.current[jump];
+    if(!target)return;
+    target.scrollIntoView?.({block:"center",behavior:"smooth"});
+    target.focus({preventScroll:true});
+    setJump(null);
+  },[jump,step]);
   const [focusTax,setFocusTax]=useState(0);
   useEffect(()=>{
     if(!focusTax || step!=="review")return;
@@ -87,6 +96,27 @@ export default function BillEditor({
   const nextStep = () => {
     if(result.taxMissing){enterTax();return;}
     setStep("split");window.scrollTo?.({top:0,behavior:"instant"});
+  };
+  const unfinished=bill.items.filter(item=>Math.abs(item.quantity-assignedQuantity(item))>0.000001);
+  const canSend=!validationError && result.complete && receiversReady(result,people);
+  function jumpTo(target,screen=step){
+    setStep(screen);
+    setJump(target);
+  }
+  const nextAction=result.taxMissing ? {label:'Enter tax',run:enterTax}
+    : step==='split' && unfinished.length && participants.length
+      ? {label:`Assign ${unfinished.length} remaining ${unfinished.length===1?'item':'items'}`,run:()=>jumpTo(unfinished[0].id)}
+      : step==='split' && (unfinished.length || !participants.length)
+        ? {label:'Choose people',run:()=>jumpTo('participants')}
+        : step==='split' && (result.paymentDifference || !receiversReady(result,people))
+          ? {label:'Check who paid',run:()=>jumpTo('payers')}
+          : step==='split' && result.receiptDifference
+            ? {label:'Check receipt total',run:()=>jumpTo('receiptTotal','review')}
+            : step==='split' && !canSend ? {label:'Check bill details',run:()=>jumpTo('billDetails','review')} : null;
+  const reviewSend=()=>{
+    setError('');
+    setStep('sendReview');
+    window.scrollTo?.({top:0,behavior:'instant'});
   };
   const separate = item => {
     if (item.allocations.length && !window.confirm('Separate these servings? You’ll choose who shared each one again. The total stays the same.')) return;
@@ -250,7 +280,7 @@ export default function BillEditor({
     } else change({ participants: [...bill.participants, personId] });
   };
   const save = async (publish) => {
-    if (busy || (!publish && !autosave.canSave)) return;
+    if (busy || (publish ? !canSend : !autosave.canSave)) return;
     setBusy(true);
     setError("");
     try {
@@ -371,6 +401,17 @@ export default function BillEditor({
     <button disabled={!!progress} aria-pressed={entryMode==='manual'} onClick={()=>chooseMethod('manual')}>Enter manually</button>
   </div>;
   const choosing = entryMode==='choose' || (entryMode==='scan' && (waitingForScan || !bill.items.length));
+  if(step==='sendReview')return <section className="card bill-send-review" aria-label="Review and send">
+    <button type="button" className="text-button" disabled={busy} onClick={()=>setStep('split')}><ArrowLeft size={16}/> Edit the split</button>
+    <h1>Review and send</h1>
+    <div className="bill-send-total"><strong>{bill.title}</strong><strong>{money(result.total)}</strong></div>
+    <TransferSummary result={result} people={people}/>
+    {offline&&<p className="notice">Saved on this phone when you confirm. It will send when you’re back online.</p>}
+    {error&&<p className="inline-error" role="alert">{error}</p>}
+    <button type="button" className="button primary full" disabled={busy||!canSend} onClick={()=>save(true)}>
+      {busy ? 'Saving…' : offline ? 'Save and send when online' : 'Confirm and send'} <Send size={17}/>
+    </button>
+  </section>;
   return (
     <>
       {awaitingConsent && (
@@ -408,7 +449,7 @@ export default function BillEditor({
       {choosing ? <section className="card entry-start">
         <h1>Split a bill</h1>
         {entryMode==='choose' ? methodButtons : <>
-          <button className="text-button" disabled={!!progress} onClick={()=>chooseMethod('choose')}>Change entry method</button>
+          <div className="entry-options"><button disabled={!!progress} onClick={()=>chooseMethod('manual')}>Enter manually</button></div>
           {!offline && scanControls}
         </>}
         {offline && <p>Connect to scan a receipt, or enter your items manually.</p>}
@@ -485,7 +526,7 @@ export default function BillEditor({
                     ))}
                   </div>
                 )}
-                <div className="form-grid receipt-info">
+                <div className="form-grid receipt-info" tabIndex={-1} ref={el=>{editorTargets.current.billDetails=el;}}>
                   <label>
                     Bill name
                     <input
@@ -901,7 +942,7 @@ export default function BillEditor({
             </>
           ) : (
             <>
-              <section className="card">
+              <section className="card" tabIndex={-1} ref={el=>{editorTargets.current.participants=el;}}>
                 <div className="section-heading">
                   <h2>Who shared the bill?</h2>
                   <button className="text-button" disabled={offline} title={offline?"Connect to add friends":undefined} onClick={onAddFriend}>
@@ -924,7 +965,7 @@ export default function BillEditor({
                     </button>
                   ))}
                 </div>
-                <PayerPicker bill={bill} result={result} people={people} change={change} onProfile={onProfile}/>
+                <div tabIndex={-1} ref={el=>{editorTargets.current.payers=el;}}><PayerPicker bill={bill} result={result} people={people} change={change} onProfile={onProfile}/></div>
               </section>
               <section className="card">
                 <div className="section-heading">
@@ -997,6 +1038,7 @@ export default function BillEditor({
                 {bill.items.filter(item=>!onlyUnassigned||Math.abs(item.quantity-assignedQuantity(item))>0.000001).map((item) => (
                   <ItemAssignments
                     autoCollapse
+                    focusRef={el=>{editorTargets.current[item.id]=el;}}
                     key={item.id}
                     item={item}
                     participants={participants}
@@ -1048,7 +1090,7 @@ export default function BillEditor({
               Final charged amount (receipt)
               <MoneyInput
                 optional
-                aria-label="Final charged amount"
+                aria-label="Final charged amount" ref={el=>{editorTargets.current.receiptTotal=el;}}
                 placeholder="Optional receipt check"
                 value={bill.receiptTotalCents}
                 onChange={(receiptTotalCents) => change({ receiptTotalCents })}
@@ -1117,7 +1159,10 @@ export default function BillEditor({
                 <TransferSummary result={result} people={people}/>
               </>
             )}
-            {result.taxMissing && <button className="button full tax-jump" onClick={enterTax}>Enter tax to continue</button>}
+            {nextAction && <button className="button full tax-jump" onClick={nextAction.run}
+              aria-label={result.taxMissing?'Enter tax to continue':nextAction.label}>
+              {nextAction.label} <ArrowRight size={16}/>
+            </button>}
             {validationError && <p className="inline-error">{validationError}</p>}
             {result.errors.map((e, i) => (
               <p key={i} className="inline-error">
@@ -1136,7 +1181,7 @@ export default function BillEditor({
               <>
                 <button
                   className="button primary full"
-                  onClick={() => save(true)}
+                  onClick={reviewSend}
                   disabled={
                     !!validationError || !result.complete ||
                     !receiversReady(result, people) ||
@@ -1149,7 +1194,7 @@ export default function BillEditor({
                   ) : (
                     <Send size={17} />
                   )}{" "}
-                  Send everyone their share
+                  Review before sending
                 </button>
                 <p className="footnote">
                   Review before sending. Sent bills are locked to keep accepted
@@ -1188,17 +1233,9 @@ export default function BillEditor({
             {result.taxMissing ? 'Enter tax' : 'Next: choose people'} <ArrowRight size={16} />
           </button>
         ) : (
-          <button
-            className="button primary"
-            disabled={
-              !!validationError || !result.complete ||
-              !receiversReady(result, people) ||
-              busy ||
-              !!progress
-            }
-            onClick={() => save(true)}
-          >
-            {busy ? "Sending…" : "Send shares"}
+          <button className="button primary" disabled={busy||!!progress||(!nextAction&&!canSend)}
+            onClick={nextAction?.run||reviewSend}>
+            {nextAction?.label || 'Review shares'} <ArrowRight size={16}/>
           </button>
         )}
       </div>

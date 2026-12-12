@@ -1,7 +1,7 @@
 import {CREATE_GUEST,newGuestId,guestLabel} from '../shared/guests.js';
 import {guestProfile,saveGuest} from './guests.js';
 import {randomUUID,createHash} from 'node:crypto';
-import {billAudience,money} from '../shared/calculations.js';
+import {billAudience,money,calculate} from '../shared/calculations.js';
 import {canonical} from '../shared/publication.js';
 import {draftSnapshot} from '../shared/bill-snapshot.js';
 import {voiceContext} from '../shared/voice-bill.js';
@@ -25,6 +25,32 @@ const shortcuts=['I owe','Owed to me','Outstanding','Pending'];
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 const digest=x=>createHash('sha256').update(canonical(x)).digest('hex');
 const safeId=v=>typeof v==='string'&&/^[\w-]{1,100}$/.test(v);
+
+const plain = text => text.trim().replace(/[“”"]/g,'').replace(/[.!?]+$/,'').trim().toLowerCase();
+const rupees = value => /^(?:(?:rs\.?|pkr)\s*)?(\d[\d,]*(?:\.\d{1,2})?)(?:\s*(?:rs\.?|rupees|pkr))?$/i.exec(value.trim())?.[1].replaceAll(',','');
+function directAnswer(text,fields){
+  const explicit=/^answer\s+(.+)$/i.exec(text);
+  const first=fields[0];
+  if(explicit && first){
+    const value=explicit[1].trim();
+    if(first.options && /^\d+$/.test(value)){
+      const option=first.options[Number(value)-1];
+      if(option && option[0]!==CREATE_GUEST)return [{key:first.key,value:option[0]}];
+    }
+    if(!first.options && first.kind==='text')return [{key:first.key,value}];
+    if(['money','quantity'].includes(first.kind) && rupees(value)!==undefined)return [{key:first.key,value:rupees(value)}];
+  }
+  const candidates=explicit&&first?[first]:fields;
+  const options=candidates.flatMap(field=>(field.options||[]).filter(([value,label])=>
+    plain(label)===plain(explicit?.[1]??text)||(value!==CREATE_GUEST&&plain(value)===plain(explicit?.[1]??text)))
+    .map(([value])=>({key:field.key,value})));
+  if(options.length && options.every(a=>a.value===CREATE_GUEST))return options;
+  if(options.length===1)return options;
+  if(fields.length===1 && ['money','quantity'].includes(first.kind) && rupees(text)!==undefined)
+    return [{key:first.key,value:rupees(text)}];
+  return [];
+}
+
 const fresh=()=>({draftId:null,version:null,clarify:null,needs:[],notes:[],receiptOptions:[],intent:null,review:null,last:'Describe a bill, attach a receipt, or ask about your balance.'});
 const asDraft=row=>row&&({...row.data,id:row.id,version:row.version,status:'draft',creatorId:row.creator_id,entryMode:'manual'});
 
@@ -52,7 +78,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
   }
   async function interpret(input,s,base,people,user){
     if(!input||typeof input.kind!=='string')fail('Choose a message or attachment.');
-    if(['new','cancel','change','preview'].includes(input.kind))return {name:input.kind,args:{}};
+    if(['new','cancel','change','preview','keep_details'].includes(input.kind))return {name:input.kind,args:{}};
     if(input.kind==='draft'&&safeId(input.id))return {name:'draft',args:{id:input.id}};
     if(input.kind==='answers')return validAssistantCall({name:'answer_fields',args:{answers:input.answers}});
     const context={speaker:{id:user.id,name:user.name},people:people.slice(0,100).map(p=>({id:p.id,name:p.name,username:p.username,...p.guest?{label:guestLabel(p)}:{}})),
@@ -60,19 +86,33 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
     if(input.kind==='text'){
       if(typeof input.text!=='string'||!input.text.trim()||input.text.length>4000)fail('Enter a message of up to 4,000 characters.');
       const text=input.text.trim(),view=shortcuts.find(v=>v.toLowerCase()===text.toLowerCase());
-      const choices=[];
-      for(const need of s.needs.filter(n=>n.key.endsWith('/person'))){
-        for(const [value,label] of need.options||[]){
-          const normalized=text.replace(/[“”"]/g,'').toLowerCase();
-          if(normalized===label.replace(/[“”"]/g,'').toLowerCase())choices.push({key:need.key,value});
-        }
-      }
-      if(choices.length)return {name:'answer_fields',args:{answers:choices[0].value===CREATE_GUEST?choices:[choices[0]]}};
+      const choices=directAnswer(text,s.needs);
+      if(choices.length)return {name:'answer_fields',args:{answers:choices}};
+      if(/^answer\s/i.test(text)&&s.needs.length)return {name:'ask',args:{question:'That answer did not match the expected format.'},invalidAnswer:true};
       const create=/^create guest ["“]?([^"“”\n]{1,60}?)["”]?$/iu.exec(text);
       if(create)return {name:'create_guest',args:{name:create[1]}};
       if(view)return {name:'balances',args:{view,friend:null,bill:null}};
-      if(s.needs.length===1&&['money','quantity'].includes(s.needs[0].kind)&&/^\d[\d,]*(\.\d{1,2})?$/.test(text))
-        return {name:'answer_fields',args:{answers:[{key:s.needs[0].key,value:text.replaceAll(',','')}]}};
+      if(base && !base.paidBy && !s.needs.length && s.last.includes('Who paid the original bill?')){
+        const named=/^payer\s+(.+)$/i.exec(text)?.[1];
+        const person=named || (['me','i did','i paid'].includes(plain(text)) ? 'me' : null);
+        if(person && person.length<=200){
+          const args=receiptPatch({title:'',items:[],charges:{
+            taxBasis:null,deliveryCents:null,serviceCents:null,tipCents:null
+          },receiptTotalCents:null},base,base.kind==='ride'?'ride':'itemized');
+          args.patch.payers=[{person,amountCents:null}];
+          return validAssistantCall({name:'update_draft',args});
+        }
+      }
+      if(base && !s.needs.length && calculate(base).taxMissing){
+        const answer=/^tax(?: was)?\s+(.+)$/i.exec(text)?.[1];
+        const value=rupees(answer??'') ?? (/^(no tax|none|zero)[.!]?$/i.test(text)?'0':undefined);
+        const taxCents=value===undefined ? null : Math.round(Number(value)*100);
+        if(taxCents!==null && Number.isSafeInteger(taxCents) && taxCents<=10000000000){
+          return validAssistantCall({name:'update_draft',args:receiptPatch({title:'',items:[],charges:{
+            taxCents,taxRate:null,taxBasis:null,deliveryCents:null,serviceCents:null,tipCents:null
+          },receiptTotalCents:null},base)});
+        }
+      }
       if(s.receiptOptions?.length&&/^\d[\d,]*(\.\d{1,2})?$/.test(text)){
         const amount=Math.round(Number(text.replaceAll(',',''))*100);
         const options=s.receiptOptions.filter(o=>o.receiptTotalCents===amount);
@@ -122,7 +162,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
       }
       s.review=issues.length?null:seal('publish',summary);
       s.last=issues.length?issues.join(' '):'Review the split before sending it.';
-      return {preview:summary};
+      return {preview:summary,canKeepDetails:s.notes.length>0&&!s.needs.length};
     }
     if(name==='new'||name==='cancel'){
       Object.assign(s,fresh());return resetReply(name==='new'?'Ready for a new bill. What was it for?':'Action cancelled. Your saved drafts are in Your bills.');
@@ -136,7 +176,15 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
       s.review=null;
       return resetReply('Added '+guestLabel(guest)+'. Tell me which item or ride share belongs to them.');
     }
-    if(name==='change'){s.review=null;return resetReply('What would you like to change?');}
+    if(name==='change'){
+      s.review=null;s.clarify=null;s.needs=[];
+      return resetReply(row?'I kept your saved draft. Tell me the correction or missing detail you want to add.':'Describe the bill again with the corrected details.');
+    }
+    if(name==='keep_details'){
+      if(s.needs.length)return resetReply('Answer the remaining question first.');
+      s.notes=[];
+      return reviewDraft();
+    }
     if(name==='preview')return reviewDraft();
     if(name==='balances'){
       const result=await balances(db,user.id,args);
@@ -145,7 +193,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
       return {reply:args.view,balance:result};
     }
     if(name==='help')return resetReply(help[args.topic]);
-    if(name==='ask')return resetReply(args.question);
+    if(name==='ask')return {...resetReply(args.question),clarificationHint:call.invalidAnswer?args.question:null};
     if(name==='find'){
       const query=args.query?.toLowerCase()||'';
       if(args.kind==='friends'){
@@ -187,12 +235,13 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
         }else job.answers[key]=value;
       }
     }else if(name==='update_draft'){
-      if(s.needs.length&&s.clarify)fail('Answer the highlighted questions first, or open the draft in the editor.',409);
+      if(s.needs.length&&s.clarify)
+        return {...resetReply('The last change still needs an answer.'),clarificationHint:s.last};
       job={base:row?.data??null,args,answers:{}};
     }else fail('Unknown assistant action.');
     const updated=applyPatch(job.base,job.args,people,user.id,job.answers);
     s.review=null;s.intent=null;s.needs=updated.needs;s.clarify=s.needs.length?job:null;
-    s.notes=updated.notes||[];
+    s.notes=(updated.notes||[]).filter(note=>!note.endsWith('enter the missing price in the editor.') && note!=='Enter the missing tax in the editor.');
     if(!updated.bill)return resetReply(s.needs.map(n=>n.label).join(' '));
     if(call.receiptOptions)s.receiptOptions=call.receiptOptions;
     if(updated.bill.tax.confirmed)s.receiptOptions=[];
@@ -226,7 +275,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
       const debts=await db.many('debts',{bill_id:row.id});
       const who=id=>personLabel(people,id);
       extra={publishedId:row.id,original:current.summary.transfers,remaining:debts.map(d=>({from:who(d.debtor_id),to:who(d.creditor_id),amount:payableAmount(d)}))};
-      Object.assign(s,fresh());s.last='Bill sent.';
+      Object.assign(s,fresh());s.last=`Bill sent. ${current.summary.title} · ${money(current.summary.total)}.`;
     }else{
       const current=await preparePayment(db,user.id,s.intent);
       if(!current.summary||digest(current.summary)!==digest(review.summary)){

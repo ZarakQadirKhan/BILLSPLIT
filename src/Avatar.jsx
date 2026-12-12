@@ -1,5 +1,6 @@
 import React, {useEffect,useState} from 'react';
 import {token} from './api.js';
+import {offlineStore} from './offline/storage.js';
 
 // Item assignment can mount several avatars for the same person at once.
 // Share active requests only; every later fetch checks access again.
@@ -16,7 +17,7 @@ function fetchPhoto(id,version,session) {
   return pending.get(key);
 }
 
-export function Avatar({person,name=person?.name,index=0,small=false,preview}) {
+export function Avatar({person,name=person?.name,index=0,small=false,preview,cacheOwnPhoto=false,offline=false}) {
   const version = person?.guest ? null : person?.photoVersion;
   const id = person?.id;
   const session = id && version ? token() : null;
@@ -28,8 +29,11 @@ export function Avatar({person,name=person?.name,index=0,small=false,preview}) {
     let url;
     async function load() {
       try {
-        const blob = await fetchPhoto(id,version,session);
+        const blob = offline
+          ? (cacheOwnPhoto ? await offlineStore.ownPhoto(id,version,session) : null)
+          : await fetchPhoto(id,version,session);
         if (!blob || !active || token()!==session) return;
+        if(cacheOwnPhoto&&!offline)void offlineStore.saveOwnPhoto(id,version,session,blob).catch(()=>{});
         if (url) URL.revokeObjectURL(url);
         url = URL.createObjectURL(blob);
         setPhoto({id,version,session,url});
@@ -44,7 +48,7 @@ export function Avatar({person,name=person?.name,index=0,small=false,preview}) {
       window.removeEventListener('online',load);
       if(url)URL.revokeObjectURL(url);
     };
-  },[id,version,session]);
+  },[id,version,session,cacheOwnPhoto,offline]);
   const src = preview || (photo && photo.id===id && photo.version===version && photo.session===session && photo.url);
   const initials = (name?.trim() || '?').split(/\s+/).slice(0,2).map(word=>[...word][0]).join('').toUpperCase();
   return <span aria-hidden="true" className={`avatar color-${index%5} ${small?'small':''}`}>

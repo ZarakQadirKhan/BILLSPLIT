@@ -109,8 +109,11 @@ export function applyPatch(base,args,people,actor,answers={}){
 export function billReview(row,people,needs=[],notes=[]){
   const b=row.data,r=calculate(b), who=id=>personLabel(people,id);
   const issues=[...needs.map(n=>n.label),...notes,...r.errors];
+  if(r.taxMissing)issues.push('How much tax was charged? Say “Tax was Rs 0” if there was none.');
   if(!b.paidBy)issues.push('Who paid the original bill?');
   if(!b.items.length)issues.push('What items and prices should I add?');
+  const withoutPrices=b.items.filter(i=>i.priceMissing);
+  if(withoutPrices.length)issues.push('Tell me the price for '+withoutPrices.map(i=>i.name).join(', ')+'.');
   if(!b.participants.length&&b.kind==='ride')issues.push('Who rode in the car?');
   const unassigned=b.items.filter(i=>i.quantity-(i.allocations||[]).reduce((s,a)=>s+a.quantity,0)>0.000001);
   if(unassigned.length)issues.push('Who shared '+unassigned.map(i=>i.name).join(', ')+'?');

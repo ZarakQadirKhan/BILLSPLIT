@@ -154,7 +154,7 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
       let input=job.input;
       if(['photo','audio'].includes(input.kind))input=await (loadMedia||meta.media)(input);
       else if(input.kind!=='text')return single('Send text, a receipt photo, or a WhatsApp voice note up to 45 seconds.');
-      else if(['review','new bill','cancel'].includes(command))input={kind:({'review':'preview','new bill':'new','cancel':'cancel'})[command]};
+      else if(['review','new bill','cancel','change','keep details'].includes(command))input={kind:({'review':'preview','new bill':'new','cancel':'cancel','change':'change','keep details':'keep_details'})[command]};
       else if(/^open [a-z0-9_-]{1,100}$/i.test(text))input={kind:'draft',id:text.slice(5)};
       result=await assistant.turn({...context,input});
       if(loadMedia && ['audio','photo'].includes(input.kind) && job.input.caption?.trim()){

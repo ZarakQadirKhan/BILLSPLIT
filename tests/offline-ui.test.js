@@ -28,7 +28,7 @@ test('offline editors persist food and ride drafts, retain tax/multiple payers, 
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save as draft'})));await waitFor(()=>assert.equal(saved?._local,true));cleanup();
   await act(async()=>{await new Promise(r=>setTimeout(r,20));});let drafts=await store.list('drafts','a');assert.equal(drafts.length,1);assert.equal(calculate(drafts[0].bill).transfers[0].amount,20000);
   render(React.createElement(Ride,{...props,initial:{...drafts[0].bill,_localDraftId:drafts[0].localId}}));await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Send ride shares'})));await waitFor(()=>assert.equal(saved?._queued,true));cleanup();assert.equal((await store.list('outbox','a')).length,1);assert.equal((await store.list('drafts','a')).length,0);
-  const food={...billWithTax('a'),title:'Offline food',entryMode:'manual',participants:['a','b'],items:[{id:'food',name:'Meal',quantity:2,unitPriceCents:50000,allocations:[{personId:'a',quantity:.5},{personId:'b',quantity:1.5}]}],tax:{type:'percent',rate:10,basis:'after_discount',confirmed:true},payments:[{personId:'a',amountCents:80000},{personId:'b',amountCents:30000}]};
+  const food={...billWithTax('a'),title:'Offline food',entryMode:'manual',participants:['a','b'],items:[{id:'food',name:'Meal',quantity:2,unitPriceCents:50000,allocations:[{personId:'a',quantity:.5},{personId:'b',quantity:1.5}]}],tax:{type:'percent',rate:10,amountCents:0,basis:'after',confirmed:true},payments:[{personId:'a',amountCents:80000},{personId:'b',amountCents:30000}]};
   saved=null;render(React.createElement(Food,{...props,initial:food}));assert.equal(screen.getByRole('button',{name:'Scan a receipt'}).disabled,true);await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save as draft'})));await waitFor(()=>assert.equal(saved?._local,true));cleanup();
   drafts=await store.list('drafts','a');assert.equal(drafts.length,1);assert.equal(calculate(drafts[0].bill).total,110000);assert.equal(drafts[0].bill.items[0].allocations[1].quantity,1.5);
   let cleared=false,warning='';dom.window.confirm=text=>{warning=text;return false;};
@@ -52,15 +52,30 @@ test('offline editors persist food and ride drafts, retain tax/multiple payers, 
   panel.rerender(React.createElement(Panel,{...panelProps,connection:{offline:true,lastSync:1}}));
   await showQueueRow({status:'needs_attention',lastError:'friend_changed'});
   await waitFor(()=>assert.ok(screen.getByText('Needs attention',{exact:true})));
-  await showQueueRow({status:'sent'});
+  await showQueueRow({status:'sent',sentAt:Date.now(),serverBillId:'published'});
+  assert.ok(await screen.findByText('Sent to 1 friend'));
   await waitFor(()=>assert.equal(screen.queryAllByRole('button',{name:'Sync now'}).length,0));
   await showQueueRow({status:'queued'});
   await waitFor(()=>assert.equal(screen.getByRole('button',{name:'Sync now'}).disabled,true));
+  assert.ok(screen.getByText('Saved on this phone. Will send when online.'));
   assert.ok(screen.getByText('Queued — friends have not received it'));assert.ok(screen.getByRole('button',{name:'Edit queued bill'}));
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Clear cached read-only data'})));assert.equal((await store.list('outbox','a')).length,1);cleared=false;
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Clear offline data from this device'})));assert.match(warning,/1 unsent bills/);assert.equal(cleared,false);assert.equal((await store.list('outbox','a')).length,1);
   dom.window.confirm=()=>true;await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Clear offline data from this device'})));await waitFor(()=>assert.equal(cleared,true));assert.equal((await store.list('outbox','a')).length,0);assert.equal((await store.list('drafts','a')).length,0);
   await waitFor(()=>assert.equal(screen.queryAllByRole('button',{name:'Sync now'}).length,0));
+  cleanup();
+
+  let publicationCount=0;
+  render(React.createElement(Food,{...props,initial:food,onPersist:async(_bill,publish)=>{
+    assert.equal(publish,true);publicationCount++;
+    return {_queued:true};
+  }}));
+  fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));
+  fireEvent.click(screen.getByRole('button',{name:'Review before sending'}));
+  assert.equal(publicationCount,0);
+  assert.ok(screen.getByRole('region',{name:'Review and send'}));
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save and send when online'})));
+  assert.equal(publicationCount,1);
   cleanup();
 
   // Both device stores must fail before leaving becomes unsafe.

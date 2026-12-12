@@ -63,7 +63,14 @@ test('authenticated multipart reaches linked assistant, accepts real Opus, proce
     assistant:{scanPhoto:async(bytes,mime,user)=>{photos.push([bytes.toString('hex'),mime,user]);return {source:'openai',expenseType:'itemized',
       receipt:{title:'Lunch',items:[{name:'Rice',quantity:1,unitPriceCents:10000,lineTotalCents:10000,eligible:true}],
         charges:{taxCents:0,taxRate:null,taxBasis:null,deliveryCents:null,serviceCents:null,tipCents:null},receiptTotalCents:10000}};},
-      model:async(text,ctx)=>{calls.push([text,ctx.speaker.id]);return {name:'update_draft',args:{taxBasis:null,
+      model:async(text,ctx)=>{
+        calls.push([text,ctx.speaker.id]);
+        if(text==='Tea run')return {name:'update_draft',args:{taxBasis:null,patch:proposal({
+          title:'Tea run',items:[row({name:'Tea',quantity:null,priceCents:10000,priceBasis:null,servings:[[{person:'Bob',quantity:2}]]})],
+          tax:{kind:'percent',rate:5,amountCents:null},
+          discount:{kind:'percent',rate:10,amountCents:null,capCents:null}
+        })}};
+        return {name:'update_draft',args:{taxBasis:null,
         patch:proposal({items:[row({target:'Rice',name:null,quantity:null,priceCents:null,servings:[[{person:'Bob',quantity:1}]]})],
           payers:[{person:'me',amountCents:null}]})}};}}});
   const fetcher=(u,o)=>fetch(app.base+new URL(u).pathname,o);
@@ -104,6 +111,26 @@ test('authenticated multipart reaches linked assistant, accepts real Opus, proce
     const audio=m(phones[1],'',{media:[{contentType:'audio/ogg'}]});
     await send(audio,{data:ogg(),mime:'audio/ogg'});
     assert.equal(heard.length,1);assert.deepEqual(calls.at(-1),['ride home','bob']);
+    // Three separate answers in the real WhatsApp relay path must advance the draft.
+    const before=calls.length;
+    const missingQty=await send(m(phones[0],'Tea run'));
+    assert.match(missingQty.reply,/Quantity for Tea/);assert.doesNotMatch(missingQty.reply,/Reply YES/);
+    const badAnswer=await send(m(phones[0],'ANSWER not a quantity'));
+    assert.match(badAnswer.reply,/did not match.*format/);assert.match(badAnswer.reply,/Quantity for Tea/);
+    const priceBasis=await send(m(phones[0],'ANSWER 2'));
+    assert.match(priceBasis.reply,/which price/i);assert.doesNotMatch(priceBasis.reply,/Quantity for Tea/);
+    const taxBasis=await send(m(phones[0],'line'));
+    assert.match(taxBasis.reply,/before or after/i);assert.doesNotMatch(taxBasis.reply,/which price/i);
+    const payer=await send(m(phones[0],'after.'));
+    assert.match(payer.reply,/Who paid the original bill/);assert.doesNotMatch(payer.reply,/before or after/i);
+    const ready=await send(m(phones[0],'I did.'));
+    assert.match(ready.reply,/Tea run/);assert.match(ready.reply,/Total Rs\s*94\.50/);
+    assert.match(ready.reply,/Reply YES to send this bill/);
+    assert.equal(calls.length,before+1,'structured replies do not rely on another model turn');
+    assert.equal((await app.db.many('bills',{status:'published'})).length,1);
+    const confirmation=await send(m(phones[0],'YES',{ReplyToId:ready.outbound}));
+    assert.match(confirmation.reply,/Bill sent.*Tea run.*94\.50/);
+    assert.equal((await app.db.many('bills',{status:'published'})).length,2);
   }finally{await app.close();}
 });
 

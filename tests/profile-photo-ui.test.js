@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
+import {IDBFactory} from 'fake-indexeddb';
 import {JSDOM} from 'jsdom';
 import {createServer} from 'vite';
 import {newRideBill} from '../shared/calculations.js';
@@ -9,7 +10,7 @@ import {billWithTax} from './helpers/bills.js';
 test('bill assignment, ride participants and payer choices show photos, and failed or removed photos fall back',async()=>{
   const dom = new JSDOM('<!doctype html><body></body>',{url:'http://localhost',pretendToBeVisual:true});
   Object.assign(globalThis,{window:dom.window,document:dom.window.document,HTMLElement:dom.window.HTMLElement,
-    localStorage:dom.window.localStorage,location:dom.window.location,IS_REACT_ACT_ENVIRONMENT:true});
+    localStorage:dom.window.localStorage,location:dom.window.location,indexedDB:new IDBFactory(),IS_REACT_ACT_ENVIRONMENT:true});
   Object.defineProperty(globalThis,'navigator',{value:dom.window.navigator,configurable:true});
   dom.window.scrollTo = ()=>{};
   const savedFetch = globalThis.fetch;
@@ -21,7 +22,9 @@ test('bill assignment, ride participants and payer choices show photos, and fail
   localStorage.setItem('tab-together-session','fixture-session');
   const vite = await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
   const {render,screen,fireEvent,cleanup,within,waitFor} = await import('@testing-library/react');
+  let store;
   try {
+    ({offlineStore:store}=await vite.ssrLoadModule('/src/offline/storage.js'));
     const {Avatar} = await vite.ssrLoadModule('/src/Avatar.jsx');
     const {default:BillEditor} = await vite.ssrLoadModule('/src/BillEditor.jsx');
     const {default:RideEditor} = await vite.ssrLoadModule('/src/RideEditor.jsx');
@@ -52,7 +55,19 @@ test('bill assignment, ride participants and payer choices show photos, and fail
     fireEvent.click(label);
     await waitFor(()=>assert.ok(within(label.parentElement).getByRole('button',{name:'Sara Khan'}).querySelector('img')));
     assert.ok(requests.every(([url,auth])=>url.startsWith('/api/people/sara/photo/') && auth==='Bearer fixture-session'));
+    cleanup();
+
+    const me={...user,photoVersion:'my-photo',whatsAppLinked:true};
+    await store.bind({user:me},'fixture-session');
+    const online=render(React.createElement(Avatar,{person:me,cacheOwnPhoto:true}));
+    await waitFor(()=>assert.ok(online.container.querySelector('img')));
+    await waitFor(async()=>assert.ok(await store.ownPhoto(me.id,me.photoVersion,'fixture-session')));
+    cleanup();
+    const requestsBefore=requests.length;
+    const offline=render(React.createElement(Avatar,{person:(await store.cached('fixture-session')).state.user,cacheOwnPhoto:true,offline:true}));
+    await waitFor(()=>assert.ok(offline.container.querySelector('img')));
+    assert.equal(requests.length,requestsBefore);
   } finally {
-    cleanup();globalThis.fetch=savedFetch;await vite.close();dom.window.close();
+    cleanup();await store?.close();globalThis.fetch=savedFetch;await vite.close();dom.window.close();
   }
 });

@@ -44,6 +44,7 @@ import { previewVoiceBill, proposalForEditor } from '../shared/voice-bill.js';
 import { draftSnapshot } from '../shared/bill-snapshot.js';
 import {guestLabel,newGuestId} from '../shared/guests.js';
 import {queueGuest,syncGuests} from './offline/guests.js';
+import {warmProfilePhotos} from './Avatar.jsx';
 import {offlineStore} from './offline/storage.js';
 import WhatsAppLink from './WhatsAppLink.jsx';
 import AdminDashboard from './AdminDashboard.jsx';
@@ -156,6 +157,14 @@ export default function App({voiceServices}={}) {
     user = state?.user,
     bills = state?.bills || [],
     debts = state?.debts || [];
+  useEffect(()=>{
+    if(connection.offline||!state?.user.whatsAppLinked)return;
+    const session=token();
+    if(!session)return;
+    let active=true;
+    void warmProfilePhotos([state.user,...(state.people||[])],session,()=>active);
+    return()=>{active=false;};
+  },[state,connection.offline]);
   const outings=state?.outings||[],outing=outings.find(o=>o.id===outingId);
   const [localDrafts,setLocalDrafts]=useState([]);
   useEffect(()=>{
@@ -411,7 +420,7 @@ export default function App({voiceServices}={}) {
               disabled={connection.offline} title={connection.offline?"Connect to edit your profile":undefined} aria-label="Edit your profile"
               onClick={() => user && setModal({ type: "profile" })}
             >
-              <Avatar person={user} name={user?.name || "You"} small cacheOwnPhoto offline={connection.offline} />
+              <Avatar person={user} name={user?.name || "You"} small />
             </button>
           </div>
         </header>
@@ -666,7 +675,7 @@ export default function App({voiceServices}={}) {
               )}
               {view === "friends" && (
                 <>
-                <FriendRequests offline={connection.offline} requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
+                <FriendRequests visiblePeople={people} offline={connection.offline} requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
                 <Scoreboard rows={state.scoreboard} people={people} userId={user.id}/>
                 <div className="friends-grid">
                   {people
@@ -749,7 +758,7 @@ export default function App({voiceServices}={}) {
                       <CheckCheck size={17} /> Mark all read
                     </button>
                   </div>
-                  <FriendRequests offline={connection.offline} requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
+                  <FriendRequests visiblePeople={people} offline={connection.offline} requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
                   {state.events.length ? (
                     state.events.map((e) => (
                       <button

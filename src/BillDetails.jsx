@@ -1,3 +1,4 @@
+import {PersonName} from './Avatar.jsx';
 import React from "react";
 import {
   ArrowLeft,
@@ -219,7 +220,7 @@ export default function BillDetails({
                       </p>
                     </details>
                     {personDebts.map(debt => (
-                      <div className="debt-footer" key={debt.id}><strong>To {person(debt.creditor_id).name}</strong><DebtSettlement debt={debt} userId={user.id} onOffsets={offline?undefined:onOffsets}/>
+                      <div className="debt-footer" key={debt.id}><strong>To <PersonName person={person(debt.creditor_id)}/></strong><DebtSettlement debt={debt} userId={user.id} onOffsets={offline?undefined:onOffsets}/>
                         {offsetAmount(debt)>0&&debt.status==='confirmed'?<span className="badge">{settlementLabel(debt)}</span>:<Badge status={debt.status} />}
                         {debt.note && (
                           <span className="debt-note">{debt.note}</span>

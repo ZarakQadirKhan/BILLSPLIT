@@ -107,26 +107,30 @@ test('the saved profile thumbnail survives an offline reopen and stays scoped to
  snapshot.people[1].photoVersion='other';
  await store.bind(snapshot,'test-session');
  const blob=new Blob(['thumbnail'],{type:'image/jpeg'});
- await store.saveOwnPhoto('b','other','test-session',blob);
- await store.saveOwnPhoto('a','first','test-session',blob);
- assert.equal(await store.ownPhoto('b','other','test-session'),null);
- assert.equal(await store.ownPhoto('a','first','another-session'),null);
+ await store.savePhoto('b','other','test-session',blob);
+ await store.savePhoto('a','first','test-session',blob);
+ assert.equal(await (await store.profilePhoto('b','other','test-session')).text(),'thumbnail');
+ await store.savePhoto('stranger','unknown','test-session',blob);
+ assert.equal(await store.profilePhoto('stranger','unknown','test-session'),null);
+ assert.equal(await store.profilePhoto('a','first','another-session'),null);
  const cached=(await store.cached('test-session')).state;
  assert.equal(cached.user.photoVersion,'first');
- assert.equal(cached.people[1].photoVersion,undefined);
+ assert.equal(cached.people[1].photoVersion,'other');
  assert.equal(Object.values(cached.user).some(value=>value instanceof Blob),false);
 
  await store.close();
  const reopened=createOfflineStore({indexedDB});
  try{
-  assert.equal(await (await reopened.ownPhoto('a','first','test-session')).text(),'thumbnail');
+  assert.equal(await (await reopened.profilePhoto('a','first','test-session')).text(),'thumbnail');
   await reopened.bind({...snapshot,user:{...snapshot.user,photoVersion:'second'}},'test-session');
-  await reopened.saveOwnPhoto('a','first','test-session',blob); // Late response for a retired version.
-  assert.equal(await reopened.ownPhoto('a','first','test-session'),null);
-  assert.equal((await reopened.list('meta','a')).filter(row=>row.blob).length,0);
-  await reopened.saveOwnPhoto('a','second','test-session',blob);
+  await reopened.savePhoto('a','first','test-session',blob); // Late response for a retired version.
+  assert.equal(await reopened.profilePhoto('a','first','test-session'),null);
+  assert.deepEqual((await reopened.list('meta','a')).filter(row=>row.blob).map(row=>row.personId),['b']);
+  await reopened.savePhoto('a','second','test-session',blob);
   await reopened.bind({...snapshot,user:{...snapshot.user,photoVersion:null}},'test-session');
-  assert.equal(await reopened.ownPhoto('a','second','test-session'),null);
-  assert.equal((await reopened.list('meta','a')).filter(row=>row.blob).length,0);
+  assert.equal(await reopened.profilePhoto('a','second','test-session'),null);
+  await reopened.bind({...snapshot,people:[]},'test-session');
+  assert.equal(await reopened.profilePhoto('b','other','test-session'),null);
+  assert.deepEqual((await reopened.list('meta','a')).filter(row=>row.blob),[]);
  }finally{await reopened.close();}
 });

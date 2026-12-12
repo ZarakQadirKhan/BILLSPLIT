@@ -58,14 +58,17 @@ test('bill assignment, ride participants and payer choices show photos, and fail
     cleanup();
 
     const me={...user,photoVersion:'my-photo',whatsAppLinked:true};
-    await store.bind({user:me},'fixture-session');
-    const online=render(React.createElement(Avatar,{person:me,cacheOwnPhoto:true}));
+    await store.bind({user:me,people:[friend]},'fixture-session');
+    const online=render(React.createElement(Avatar,{person:me}));
     await waitFor(()=>assert.ok(online.container.querySelector('img')));
-    await waitFor(async()=>assert.ok(await store.ownPhoto(me.id,me.photoVersion,'fixture-session')));
+    await waitFor(async()=>assert.ok(await store.profilePhoto(me.id,me.photoVersion,'fixture-session')));
+    const {warmProfilePhotos}=await vite.ssrLoadModule('/src/Avatar.jsx');
+    await warmProfilePhotos([friend],'fixture-session',()=>true);
     cleanup();
     const requestsBefore=requests.length;
-    const offline=render(React.createElement(Avatar,{person:(await store.cached('fixture-session')).state.user,cacheOwnPhoto:true,offline:true}));
-    await waitFor(()=>assert.ok(offline.container.querySelector('img')));
+    const {state}=await store.cached('fixture-session');
+    const offline=render(React.createElement(React.Fragment,null,React.createElement(Avatar,{person:state.user}),React.createElement(Avatar,{person:state.people[0]})));
+    await waitFor(()=>assert.equal(offline.container.querySelectorAll('img').length,2));
     assert.equal(requests.length,requestsBefore);
   } finally {
     cleanup();await store?.close();globalThis.fetch=savedFetch;await vite.close();dom.window.close();

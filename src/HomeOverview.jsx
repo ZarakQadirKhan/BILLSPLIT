@@ -1,3 +1,4 @@
+import {PersonName} from './Avatar.jsx';
 import React, { useState } from 'react';
 import { ArrowRight, ArrowUpRight, ArrowDownLeft, CheckCheck, ChevronRight, Receipt, Car } from 'lucide-react';
 import { calculate,money } from '../shared/calculations.js';
@@ -39,7 +40,7 @@ export default function HomeOverview({ debts, repayments=[], user, person, bills
       <div className="tabs payment-tabs" role="group" aria-label="Filter balances">{[['owe','You owe'],['owed','Owed to you'],['pending','Pending'],['paid','Settled']].map(([key,label])=><button key={key} aria-pressed={filter===key} className={filter===key?'active':''} onClick={()=>setFilter(key)}>{label}</button>)}</div>
       {['owe','owed'].includes(filter)?<GroupedBalances offline={offline} debts={mine} user={user} person={person} bills={bills} filter={filter} onOpen={onOpen} onPaid={d=>onAction(d,'paid')} onReceived={d=>onAction(d,'received')} onOffsets={onOffsets}/>:<BalanceList offline={offline} debts={filter==='pending'?waiting:history} user={user} person={person} bills={bills} filter="all" paidHistory={filter==='paid'} pendingHistory={filter==='pending'} onOpen={onOpen}/>}
       {filter==='owed'&&debts.filter(d=>d.guest_owner_id===user.id&&d.creditor_id!==user.id&&payableAmount(d)>0).map(d=><div className="balance-entry" key={d.id}>
-        <GuestShare debt={d} bills={bills}/><strong>{person(d.debtor_id).name} owes {person(d.creditor_id).name} {money(payableAmount(d))}</strong>
+        <GuestShare debt={d} bills={bills}/><strong><PersonName person={person(d.debtor_id)}/> owes <PersonName person={person(d.creditor_id)}/> {money(payableAmount(d))}</strong>
         <button className="text-button" onClick={()=>onOpen(d.bill_id)}>{bills.find(b=>b.id===d.bill_id)?.title}</button>
         <button className="button" disabled={offline} onClick={()=>onAction(d,'received')}>Mark as paid</button></div>)}
       {filter==='paid'&&!offline&&<><h3>Smart Offset history</h3><OffsetHistory user={user} person={person} onBill={onOpen}/></>}

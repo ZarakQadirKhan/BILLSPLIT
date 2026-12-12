@@ -3,7 +3,7 @@ import { request } from './api.js';
 import { Avatar, Modal } from './ui.jsx';
 import './friend-requests.css';
 
-export function FriendRequests({ requests = [], userId, onChanged, offline=false }) {
+export function FriendRequests({ requests = [], userId, onChanged, offline=false, visiblePeople=[] }) {
   const [busy, setBusy] = useState(''), [error, setError] = useState('');
   async function decide(row, action) {
     setBusy(row.id); setError('');
@@ -19,7 +19,7 @@ export function FriendRequests({ requests = [], userId, onChanged, offline=false
     {requests.map(row => {
       const incoming = row.recipient_id === userId, person = incoming ? row.sender : row.recipient;
       return <div className="friend-request-row" key={row.id}>
-        <Avatar person={person} name={person?.name || 'Friend'} small/>
+        <Avatar person={visiblePeople.find(p=>p.id===person?.id) || person} name={person?.name || 'Friend'} small/>
         <div className="friend-request-person"><strong>{person?.name || 'Friend'}</strong><small>{person?.username && `@${person.username} · `}{incoming ? 'Wants to be friends' : 'Request sent'}</small></div>
         <div className="friend-request-actions">{incoming ? <>
           <button className="button primary" disabled={offline||!!busy} title={offline?"Connect to update friend requests":undefined} onClick={() => decide(row, 'accept')} aria-label={`Accept ${person?.name}`}>{busy === row.id ? 'Saving…' : 'Accept'}</button>
@@ -55,7 +55,7 @@ export default function FindFriends({ requests, userId, onChanged, onClose, visi
     <label>Search names or usernames<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Start typing a friend’s name" autoComplete="off"/></label>
     {notice && <p className="notice" role="status">{notice}</p>}
     {error && <p className="notice error" role="alert">{error}<button className="text-button" onClick={() => setReload(n => n + 1)}>Try again</button></p>}
-    <FriendRequests requests={requests} userId={userId} onChanged={changed}/>
+    <FriendRequests visiblePeople={visiblePeople} requests={requests} userId={userId} onChanged={changed}/>
     {loading ? <p role="status">Loading people…</p> : <>
       <p className="muted" aria-live="polite">{filtered.length} {filtered.length === 1 ? 'person' : 'people'}</p>
       <div className="friend-directory">{filtered.map(person => <div className="friend-directory-row" key={person.id}>

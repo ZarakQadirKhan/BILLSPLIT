@@ -17,7 +17,25 @@ function fetchPhoto(id,version,session) {
   return pending.get(key);
 }
 
-export function Avatar({person,name=person?.name,index=0,small=false,preview,cacheOwnPhoto=false,offline=false}) {
+async function loadPhoto(id,version,session){
+  const cached=await offlineStore.profilePhoto(id,version,session).catch(()=>null);
+  if(cached || token()!==session || navigator.onLine===false)return cached;
+  const blob=await fetchPhoto(id,version,session);
+  if(blob)await offlineStore.savePhoto(id,version,session,blob).catch(()=>{});
+  return blob;
+}
+
+export async function warmProfilePhotos(people,session,active){
+  const remaining=[...new Map(people.filter(p=>p?.photoVersion&&!p.guest).map(p=>[p.id,p])).values()];
+  await Promise.all(Array.from({length:Math.min(remaining.length,3)},async()=>{
+    while(remaining.length&&active()&&token()===session){
+      const person=remaining.shift();
+      await loadPhoto(person.id,person.photoVersion,session).catch(()=>{});
+    }
+  }));
+}
+
+export function Avatar({person,name=person?.name,index=0,small=false,preview}) {
   const version = person?.guest ? null : person?.photoVersion;
   const id = person?.id;
   const session = id && version ? token() : null;
@@ -29,11 +47,8 @@ export function Avatar({person,name=person?.name,index=0,small=false,preview,cac
     let url;
     async function load() {
       try {
-        const blob = offline
-          ? (cacheOwnPhoto ? await offlineStore.ownPhoto(id,version,session) : null)
-          : await fetchPhoto(id,version,session);
+        const blob = await loadPhoto(id,version,session);
         if (!blob || !active || token()!==session) return;
-        if(cacheOwnPhoto&&!offline)void offlineStore.saveOwnPhoto(id,version,session,blob).catch(()=>{});
         if (url) URL.revokeObjectURL(url);
         url = URL.createObjectURL(blob);
         setPhoto({id,version,session,url});
@@ -48,7 +63,7 @@ export function Avatar({person,name=person?.name,index=0,small=false,preview,cac
       window.removeEventListener('online',load);
       if(url)URL.revokeObjectURL(url);
     };
-  },[id,version,session,cacheOwnPhoto,offline]);
+  },[id,version,session]);
   const src = preview || (photo && photo.id===id && photo.version===version && photo.session===session && photo.url);
   const initials = (name?.trim() || '?').split(/\s+/).slice(0,2).map(word=>[...word][0]).join('').toUpperCase();
   return <span aria-hidden="true" className={`avatar color-${index%5} ${small?'small':''}`}>

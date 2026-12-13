@@ -21,7 +21,7 @@ test('admin dashboard previews, confirms explicitly and distinguishes acceptance
     if(url.includes('/admin/users?'))return Response.json({users:[
       {id:'bob-first',name:'Bob',username:'bob'},{id:'bob-second',name:'Bob',username:'other_bob'}
     ],more:false});
-    if(url.endsWith('/admin/users/bob-second/username'))return Response.json({id:'bob-second',username:'new_bob'});
+    if(url.endsWith('/admin/users/bob-second/profile'))return Response.json({id:'bob-second',name:'Robert',username:'new_bob'});
     if(url.endsWith('/reminder-recipients'))return Response.json({rows:[
       {user:'bob',name:'Bob',total:35000},{user:'sam',name:'Sam',total:1000,reason:'WhatsApp is unlinked'}]});
     if(url.endsWith('/preview'))return Response.json(batch);
@@ -66,9 +66,10 @@ test('admin dashboard previews, confirms explicitly and distinguishes acceptance
   assert.equal(requests.filter(([url])=>url.endsWith('/confirm')).length,1);
   fireEvent.click(screen.getByText('Manage user profiles'));
   fireEvent.click(await screen.findByRole('button',{name:/other_bob/}));
+  fireEvent.change(screen.getByRole('textbox',{name:'Display name'}),{target:{value:'Robert'}});
   fireEvent.change(screen.getByRole('textbox',{name:'Username'}),{target:{value:'New_Bob'}});
-  fireEvent.click(screen.getByRole('button',{name:'Save username'}));
-  await screen.findByText('Username saved.');
-  assert.deepEqual(requests.find(([,method])=>method==='PATCH'),['/api/admin/users/bob-second/username','PATCH',{username:'new_bob'}]);
+  fireEvent.click(screen.getByRole('button',{name:'Save profile names'}));
+  await screen.findByText('Profile names saved.');
+  assert.deepEqual(requests.find(([,method])=>method==='PATCH'),['/api/admin/users/bob-second/profile','PATCH',{name:'Robert',username:'new_bob'}]);
   assert.equal(screen.getByRole('textbox',{name:'Username'}).value,'new_bob');
 });

@@ -272,13 +272,14 @@ export async function createApi(dataDirectory, options = {}) {
     res.json(state);
   });
   api.patch('/profile', async (req, res) => {
-    const name = clean(req.body.name, 60); if (!name) fail('Enter a name.');
+    const name = req.body.name === undefined ? undefined : clean(req.body.name, 60);
+    if (name === '') fail('Enter a name.');
     const username = req.body.username == null ? undefined : normalizeUsername(req.body.username);
     const user = await db.transaction(async () => {
       const current = await getUser(req.user.id);
       const email = req.body.email === undefined ? current.email || '' : req.body.email ? normalizeEmail(req.body.email) : '';
       const changed = email !== (current.email || '');
-      const fields = { name, ...(username === undefined ? {} : {username}), email, payment_details: clean(req.body.paymentDetails, 1000), email_notifications: typeof req.body.emailNotifications === 'boolean' ? req.body.emailNotifications : current.email_notifications !== false };
+      const fields = { ...(name === undefined ? {} : {name}), ...(username === undefined ? {} : {username}), email, payment_details: clean(req.body.paymentDetails, 1000), email_notifications: typeof req.body.emailNotifications === 'boolean' ? req.body.emailNotifications : current.email_notifications !== false };
       await db.update('users', { id: current.id }, { $set: { ...fields, ...(changed ? { email_verified: false } : {}) }, ...(changed ? { $unset: { email_code_hash: '', email_code_expires: '' } } : {}) });
       const updated = await getUser(current.id);
       if (changed) await verification(updated);

@@ -232,7 +232,7 @@ export function mountAdmin(api,db,reminders,photos,event){
   router.use(async(req,res,next)=>{
     res.set('Cache-Control','private, no-store');
     const authorized=isAdmin(req.user);
-    const operation=req.method==='PATCH'&&/^\/users\/[^/]+\/username$/.test(req.path)?'change username':
+    const operation=req.method==='PATCH'&&/^\/users\/[^/]+\/(?:username|profile)$/.test(req.path)?'edit user profile':
       req.path.startsWith('/batches/')?(req.method==='POST'?'confirm batch':'view batch'):
       ({'/ledger':'view ledger','/preview':'preview batch','/reminder-recipients':'list reminder recipients','/history':'view history','/users':'search registered users'}[req.path]||'unknown operation');
     await audit(db,req.user.id,authorized?'admin access':'admin access denied',{operation});
@@ -251,21 +251,36 @@ export function mountAdmin(api,db,reminders,photos,event){
   });
   router.put('/users/:id/photo',photoBody,(req,res)=>photos.write(req,res,req.params.id,true));
   router.delete('/users/:id/photo',(req,res)=>photos.write(req,res,req.params.id,true));
-  router.patch('/users/:id/username',async(req,res)=>{
-    const username=normalizeUsername(req.body?.username);
+  router.patch(['/users/:id/username','/users/:id/profile'],async(req,res)=>{
+    if(req.body?.id!==undefined)fail(400,'The internal account ID cannot be changed.');
+    const fields={};
+    if(req.path.endsWith('/username')||req.body?.username!==undefined)fields.username=normalizeUsername(req.body?.username);
+    if(req.path.endsWith('/profile')&&req.body?.name!==undefined){
+      const name=typeof req.body.name==='string'?req.body.name.trim():'';
+      if(!name||name.length>60||/[\p{Cc}\p{Cf}]/u.test(name))fail(400,'Enter a display name of 1–60 characters.');
+      fields.name=name;
+    }
+    if(!Object.keys(fields).length)fail(400,'Enter a display name or username.');
     const actorId=req.user.id, targetId=req.params.id;
-    await db.transaction(async()=>{
+    const updated=await db.transaction(async()=>{
       // Serialize with changes to the acting account's admin authorization.
       const actor=await db.update('users',{id:actorId,claimed:true,email_verified:true,is_admin:true},{$inc:{admin_username_revision:1}});
       if(!actor.matchedCount)fail(403,'Admin access required.');
-      const target=await db.one('users',{id:targetId,claimed:true},{projection:{username:1}});
+      const target=await db.one('users',{id:targetId,claimed:true},{projection:{name:1,username:1}});
       if(!target)fail(404,'Registered user not found.');
-      if(target.username===username)return;
-      await db.update('users',{id:targetId},{$set:{username}});
-      await audit(db,actorId,'username changed',{subject:targetId,previousUsername:target.username??null,username});
-      await event(targetId,null,`An admin changed your username to @${username}.`);
+      const changes=Object.fromEntries(Object.entries(fields).filter(([field,value])=>target[field]!==value));
+      if(Object.keys(changes).length)await db.update('users',{id:targetId},{$set:changes});
+      if(changes.username){
+        await audit(db,actorId,'username changed',{subject:targetId,previousUsername:target.username??null,username:changes.username});
+        await event(targetId,null,`An admin changed your username to @${changes.username}.`);
+      }
+      if(changes.name){
+        await audit(db,actorId,'display name changed',{subject:targetId,previousName:target.name,name:changes.name});
+        await event(targetId,null,`An admin changed your display name to ${changes.name}.`);
+      }
+      return {...target,...changes};
     });
-    res.json({id:targetId,username});
+    res.json({id:targetId,username:updated.username??null,...req.path.endsWith('/profile')?{name:updated.name}:{}});
   });
   router.get('/ledger',async(req,res)=>res.json(await db.transaction(()=>ledger(db,req.query))));
   router.get('/reminder-recipients',async(_req,res)=>res.json(await reminders.recipients()));

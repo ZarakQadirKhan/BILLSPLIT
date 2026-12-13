@@ -3,33 +3,45 @@ import {request} from './api.js';
 import ProfilePhotoEditor from './ProfilePhotoEditor.jsx';
 import {normalizeUsername} from '../shared/identity.js';
 
-function UsernameEditor({person,path,onSaved}) {
+function ProfileIdentityEditor({person,path,onSaved}) {
+  const [name,setName]=useState(person.name);
   const [username,setUsername]=useState(person.username||'');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [status,setStatus]=useState('');
+  const nameChanged=name.trim()!==person.name;
+  const usernameChanged=username.trim().toLowerCase()!==(person.username||'');
   return <form className="profile-photo-editor" onSubmit={async e=>{
     e.preventDefault();
     setError('');
     setStatus('');
     setBusy(true);
     try {
-      const updated=await request(path+'/username',{method:'PATCH',body:{username:normalizeUsername(username)}});
-      setUsername(updated.username);
-      setStatus('Username saved.');
-      onSaved(updated.username);
+      const updated=await request(path+'/profile',{method:'PATCH',body:{
+        ...(nameChanged?{name:name.trim()}:{}),
+        ...(usernameChanged?{username:normalizeUsername(username)}:{})
+      }});
+      setName(updated.name);
+      setUsername(updated.username||'');
+      setStatus('Profile names saved.');
+      onSaved({name:updated.name,username:updated.username});
     } catch(e) {
       setError(e.message);
     } finally {
       setBusy(false);
     }
   }}>
+    <label>Display name<input value={name} onChange={e=>{
+      setName(e.target.value);
+      setStatus('');
+    }} maxLength={60} required disabled={busy}/></label>
     <label>Username<input value={username} onChange={e=>{
       setUsername(e.target.value);
       setStatus('');
-    }} maxLength={24} autoCapitalize="none" spellCheck={false} required disabled={busy}/></label>
-    <button type="submit" className="button" disabled={busy||!username.trim()||username.trim().toLowerCase()===person.username}>
-      {busy?'Saving…':'Save username'}
+    }} maxLength={24} autoCapitalize="none" spellCheck={false} disabled={busy}/></label>
+    <small>Bills and payments stay linked to the same account ID.</small>
+    <button type="submit" className="button" disabled={busy||!name.trim()||!(nameChanged||usernameChanged)}>
+      {busy?'Saving…':'Save profile names'}
     </button>
     {error&&<p className="inline-error" role="alert">{error}</p>}
     {status&&<p role="status">{status}</p>}
@@ -79,8 +91,8 @@ export default function AdminProfiles({onSaved}) {
       <button className="button" disabled={!result?.more} onClick={()=>{setResult(null);setPage(page+1);}}>Next users</button>
     </div>}
     {selected && <div><h3>{selected.name} {selected.username && `(@${selected.username})`}</h3>
-      <UsernameEditor key={selected.id} person={selected} path={selectedPath}
-        onSaved={username=>updateSelected(selected.id,{username})}/>
+      <ProfileIdentityEditor key={selected.id} person={selected} path={selectedPath}
+        onSaved={fields=>updateSelected(selected.id,fields)}/>
       <ProfilePhotoEditor key={'photo:'+selected.id} person={selected} path={selectedPath+'/photo'}
         onSaved={photoVersion=>updateSelected(selected.id,{photoVersion})}/>
     </div>}

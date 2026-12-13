@@ -64,8 +64,10 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     manual.items[0].allocations=[{personId:'ali',quantity:1},{personId:'sara',quantity:1}];
     render(React.createElement(BillEditor,{initial:manual,people:[user,{...sara,paymentDetails:'TEST Sara'}],user,onAddFriend(){},onProfile(){},onClose(){},onSaved(){},notify(){}}));
     assert.equal(screen.queryByRole('button',{name:'Scan',exact:true}),null);
-    fireEvent.click(screen.getByRole('button',{name:'Add item'}));
-    assert.ok(screen.getByLabelText('Item 2 name'));
+    const addItem = screen.getByRole('button',{name:'Add item'});
+    assert.ok(screen.getByLabelText('Item 1 name').compareDocumentPosition(addItem) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+    fireEvent.click(addItem);
+    assert.equal(document.activeElement,screen.getByLabelText('Item 2 name'));
     cleanup();
     render(React.createElement(BillEditor,{initial:{...bill,entryMode:'manual'},people:[user,{...sara,paymentDetails:'TEST Sara'}],user,onAddFriend(){},onProfile(){},onClose(){},onSaved(){},notify(){}}));
     fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));

@@ -1,7 +1,7 @@
 import {guestCreditorMessage,isGuestId} from '../shared/guests.js';
 import React,{useId,useRef} from 'react';
 import {PersonName} from './Avatar.jsx';
-import { Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, Plus, Trash2 } from 'lucide-react';
 import { money, distribute } from '../shared/calculations.js';
 import { MoneyInput } from './ui.jsx';
 
@@ -70,7 +70,18 @@ export function PayerPicker({ bill, result, people, change, onProfile }) {
 
 export function TransferSummary({ result, people }) {
   const person = id => people.find(p => p.id === id) || {name:'Friend'};
+  const transferPerson = id => {
+    const profile = person(id);
+    return <PersonName person={profile}><span className="transfer-name">{profile.name}</span></PersonName>;
+  };
   return <div className="transfer-summary"><h3>Who pays whom</h3>
-    {result.paymentDifference !== 0 ? <p>Match the contributions to the bill total first.</p> : result.unassignedUnits > 0.000001 ? <p>Assign every item to see the repayments.</p> : !result.complete ? <p>Resolve the bill warnings and final total to see the repayments.</p> : result.transfers.length ? result.transfers.map(t => <div className="share-preview" key={`${t.debtorId}:${t.creditorId}`}><span><PersonName person={person(t.debtorId)}/> → <PersonName person={person(t.creditorId)}/></span><strong>{money(t.amount)}</strong></div>) : <p>Everyone has covered their own share. No transfers needed.</p>}
+    {result.paymentDifference !== 0 ? <p>Match the contributions to the bill total first.</p> : result.unassignedUnits > 0.000001 ? <p>Assign every item to see the repayments.</p> : !result.complete ? <p>Resolve the bill warnings and final total to see the repayments.</p> : result.transfers.length ? <div className="transfer-rows">{result.transfers.map(t => (
+      <div className="transfer-row" key={`${t.debtorId}:${t.creditorId}`}>
+        {transferPerson(t.debtorId)}
+        <span role="img" aria-label="pays"><ArrowRight size={14} aria-hidden="true"/></span>
+        {transferPerson(t.creditorId)}
+        <strong>{money(t.amount)}</strong>
+      </div>
+    ))}</div> : <p>Everyone has covered their own share. No transfers needed.</p>}
   </div>;
 }

@@ -64,6 +64,7 @@ export default function BillEditor({
   const undoAssignments=useRef(null);
   const taxSection=useRef(null);
   const editorTargets=useRef({});
+  const addedItem=useRef(null);
   const [jump,setJump]=useState(null);
   useEffect(()=>{
     const target=jump && editorTargets.current[jump];
@@ -253,12 +254,14 @@ export default function BillEditor({
       if (fileRef.current) fileRef.current.value = "";
     }
   };
-  const addItem = () =>
+  const addItem = () => {
+    const itemId = id();
+    addedItem.current = itemId;
     change({
       items: [
         ...bill.items,
         {
-          id: id(),
+          id: itemId,
           name: "",
           quantity: 1,
           unitPriceCents: 0,
@@ -268,6 +271,7 @@ export default function BillEditor({
         },
       ],
     });
+  };
   const toggleParticipant = (personId) => {
     if (bill.participants.includes(personId)) {
       if (bill.calculationVersion !== 2 && result.payments.some(p => p.personId === personId)) return;
@@ -553,9 +557,6 @@ export default function BillEditor({
                     Check the items{" "}
                     <span className="count-pill">{bill.items.length}</span>
                   </h2>
-                  <button className="text-button" onClick={addItem}>
-                    <Plus size={16} /> Add item
-                  </button>
                 </div>
                 <p className="muted">Everything is editable: correct names, quantities and prices, or add and remove items. Discount, tax and the final total are editable too.</p>
                 {!bill.items.length ? (
@@ -586,6 +587,12 @@ export default function BillEditor({
                               )}
                             </span>
                             <input
+                              ref={input=>{
+                                if (input && addedItem.current === item.id) {
+                                  addedItem.current = null;
+                                  input.focus();
+                                }
+                              }}
                               aria-label={`Item ${index + 1} name`}
                               value={item.name}
                               onChange={(e) =>
@@ -683,6 +690,9 @@ export default function BillEditor({
                         </button>
                       </div>
                     ))}
+                    <button type="button" className="button full" onClick={addItem}>
+                      <Plus size={16} /> Add item
+                    </button>
                   </div>
                 )}
               </section>
@@ -1010,29 +1020,16 @@ export default function BillEditor({
                     text="Return to the review step to add food and drinks."
                   />
                 )}
-                <div className="assignment-tools"><label className="checkbox-label"><input type="checkbox" checked={onlyUnassigned} onChange={e=>setOnlyUnassigned(e.target.checked)}/> Only show unassigned items</label><button className="button" disabled={!undoAssignments.current} onClick={()=>{const previous=undoAssignments.current;undoAssignments.current=null;change({items:bill.items.map(i=>({...i,allocations:(previous[i.id]||i.allocations).filter(a=>bill.participants.includes(a.personId))}))});}}>Undo assignment</button></div>
+                <div className="assignment-tools"><label className="checkbox-label"><input type="checkbox" checked={onlyUnassigned} onChange={e=>setOnlyUnassigned(e.target.checked)}/> <span>Only show unassigned items</span></label><button className="button" disabled={!undoAssignments.current} onClick={()=>{const previous=undoAssignments.current;undoAssignments.current=null;change({items:bill.items.map(i=>({...i,allocations:(previous[i.id]||i.allocations).filter(a=>bill.participants.includes(a.personId))}))});}}>Undo assignment</button></div>
                 <div className="assignment-progress sticky-assignment-progress" role="status">
-                  <strong>{Number(result.unassignedUnits.toFixed(2))} units left to assign</strong>
-                  <span>
-                    {
-                      bill.items.filter(
-                        (item) =>
-                          Math.abs(item.quantity - assignedQuantity(item)) <
-                          0.000001,
-                      ).length
-                    }{" "}
-                    of {bill.items.length} items sorted
-                  </span>
+                  <div className="assignment-progress-labels">
+                    <strong>{Number(result.unassignedUnits.toFixed(2))} {result.unassignedUnits === 1 ? 'unit' : 'units'} left to assign</strong>
+                    <span>{bill.items.length - unfinished.length} of {bill.items.length} items assigned</span>
+                  </div>
                   <progress
                     aria-label="Items fully assigned"
                     max={Math.max(1, bill.items.length)}
-                    value={
-                      bill.items.filter(
-                        (item) =>
-                          Math.abs(item.quantity - assignedQuantity(item)) <
-                          0.000001,
-                      ).length
-                    }
+                    value={bill.items.length - unfinished.length}
                   />
                 </div>
                 {bill.items.filter(item=>!onlyUnassigned||Math.abs(item.quantity-assignedQuantity(item))>0.000001).map((item) => (

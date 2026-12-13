@@ -23,8 +23,9 @@
 .payment-allocation-list span { overflow-wrap:anywhere; }
 .payment-allocation-list strong { white-space:nowrap; }
 .assignment-tools { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; margin:16px 0; }
-.assignment-tools .checkbox-label { min-height:44px; gap:10px; }
-.sticky-assignment-progress { position:sticky; top:12px; z-index:4; padding:14px; border:1px solid #c7c0fa; border-radius:14px; background:#f3f0ff; box-shadow:0 3px 12px #28214512; flex-wrap:wrap; }
+.assignment-tools .checkbox-label { display:flex; flex:1 1 10rem; flex-direction:row; align-items:center; min-height:44px; gap:8px; }
+.assignment-tools .button { margin-inline-start:auto; }
+.sticky-assignment-progress { position:sticky; top:12px; z-index:4; border:1px solid #c7c0fa; border-radius:14px; background:#f3f0ff; box-shadow:0 3px 12px #28214512; }
 .receipt-questions { border-color:#d1c5f5; background:#f8f5ff; }
 .receipt-questions fieldset { padding:0; margin:20px 0 0; border:0; min-width:0; }
 .receipt-questions legend { font-weight:700; margin-bottom:14px; }
@@ -381,7 +382,16 @@ h1 {
   gap: 9px;
   font-size: 0.8rem;
   color: #5b557a;
-  padding: 12px 0 20px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+}
+.assignment-progress-labels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  text-align: center;
+  gap: 4px 12px;
 }
 .assignment-progress progress {
   height: 7px;
@@ -719,8 +729,28 @@ h1 {
 .contribution-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px; align-items: end; gap: 12px; margin: 16px 0; }
 .contribution-row label, .contribution-row input, .contribution-row select { min-width: 0; width: 100%; }
 .contribution-row .icon-button { min-width: 44px; min-height: 44px; }
-.transfer-summary .share-preview { flex-wrap: wrap; gap: 8px; }
-.transfer-summary .share-preview > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.transfer-summary { container-type: inline-size; }
+.transfer-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(4px, 2cqi, 12px);
+  padding-block: 12px;
+  font-size: clamp(.75rem, 4.5cqi, .95rem);
+}
+.transfer-row .person-name { min-width: 0; gap: clamp(4px, 2cqi, 8px); }
+.transfer-row .avatar.small { --avatar-size: clamp(22px, 9cqi, 36px); }
+.transfer-row .transfer-name { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+.transfer-row svg { display: block; }
+.transfer-row strong { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+@supports (grid-template-columns: subgrid) {
+  .transfer-rows {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+    column-gap: clamp(4px, 2cqi, 12px);
+  }
+  .transfer-row { grid-column: 1 / -1; grid-template-columns: subgrid; }
+}
 @media (max-width: 480px) {
   .contribution-row { grid-template-columns: minmax(0, 1fr) 44px; }
   .contribution-row .payer-person-picker { grid-column: 1 / -1; }

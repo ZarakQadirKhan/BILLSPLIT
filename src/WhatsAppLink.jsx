@@ -22,7 +22,10 @@ export default function WhatsAppLink({required=false,onLinkChanged}={}){
     {required&&<p>Verify a WhatsApp number approved for Paisay Dou. If yours hasn’t been added yet, ask the organizer to add it. Payment reminders are optional.</p>}
     {state?.enabled===false&&<p role="status">WhatsApp linking is temporarily unavailable. Ask the organizer to check the connection, then refresh.</p>}
     {state?.linked?<><p>Linked number ending in <strong>{state.linked}</strong>.</p>
-      <label><input type="checkbox" checked={state.remindersAllowed===true} disabled={busy} onChange={e=>update(e.target.checked?'allow-reminders':'stop-reminders')}/> Allow private WhatsApp payment reminders from the admin</label>
+      <label className="whatsapp-reminders">
+        <input type="checkbox" checked={state.remindersAllowed===true} disabled={busy} onChange={e=>update(e.target.checked?'allow-reminders':'stop-reminders')}/>
+        <span>Allow private WhatsApp payment reminders from the admin</span>
+      </label>
       {state.lastIssue&&<p role="status">{['token','rate'].includes(state.lastIssue)?'Replies are delayed. The pilot owner can check the WhatsApp connection.':'A reply could not be verified. Check the bill or payment in Paisay Dou before retrying.'}</p>}
       <button className="button" disabled={busy} onClick={()=>update('unlink')}>Unlink WhatsApp</button></>:
       <><p>Your messages, voice notes and receipt photos can go to OpenAI for processing.</p>

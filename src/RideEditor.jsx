@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Car, Users, Plus, Save, Send, Check, AlertCircle, Loader2 } from 'lucide-react';
+import { ArrowLeft, Car, Users, Save, Send, Check, AlertCircle, Loader2 } from 'lucide-react';
 import { billAudience, calculate, normalizeBill, validateBill, money } from '../shared/calculations.js';
 import { request } from './api.js';
 import { Avatar, MoneyInput } from './ui.jsx';
@@ -57,7 +57,11 @@ export default function RideEditor({ initial, people, user, onAddGuest, onAddFri
       <section className="card"><h2>The ride</h2><div className="form-grid"><label>Ride name<input value={bill.title} onChange={e => change({ title: e.target.value })} maxLength={120} placeholder="e.g. inDrive · dinner to home"/></label><label>Date<input type="date" value={bill.date} onChange={e => change({ date: e.target.value })}/></label><label className={bill.fareCents==null?'voice-needs-review':undefined}>Total fare paid<MoneyInput aria-label="Total ride fare" value={bill.fareCents} onChange={fareCents => change({ fareCents })}/></label>
       {bill.rideReceiptTotalCents!=null&&<label className={result.receiptDifference?'voice-needs-review':undefined}>Spoken final total<MoneyInput optional value={bill.rideReceiptTotalCents} onChange={rideReceiptTotalCents=>change({rideReceiptTotalCents})}/></label>}
       </div>{result.receiptDifference!==0&&<p className="notice">Check the difference of {money(Math.abs(result.receiptDifference))} against the total fare.</p>}<p className="muted">Enter the complete amount paid, including any tolls or tip.</p></section>
-      <section className="card"><div className="section-heading"><h2><Users size={19}/> Who was in the car?</h2><button className="text-button" disabled={offline} title={offline?"Connect to add friends":undefined} onClick={onAddFriend}><Plus size={16}/> Add a friend</button></div><AddGuest onCreate={onAddGuest} onSelect={id=>setBill(b=>normalizeBill({...b,participants:[...new Set([...b.participants,id])]}))}/><div className={'participant-picker expense-participants '+(!passengers.length?'voice-needs-review':'')}>
+      <section className="card">
+        <div className="section-heading"><h2><Users size={19}/> Who was in the car?</h2></div>
+        <AddGuest onCreate={onAddGuest} onAddFriend={onAddFriend} offline={offline}
+          onSelect={id=>setBill(b=>normalizeBill({...b,participants:[...new Set([...b.participants,id])]}))}/>
+        <div className={'participant-picker expense-participants '+(!passengers.length?'voice-needs-review':'')}>
         {people.map((p, i) => (
           <button key={p.id} className={`participant-chip ${bill.participants.includes(p.id) ? 'selected' : ''}`}
             aria-pressed={bill.participants.includes(p.id)} onClick={() => toggle(p.id)}>

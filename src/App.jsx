@@ -379,7 +379,7 @@ export default function App({voiceServices}={}) {
       : route.screen==='overview' ? 'paisay-option-one paisay-home' : ''}`}>
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
       {modal?.type==='celebration'&&<PaymentCelebration key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
-      {modal?.type==='navigation' && <Modal title="Menu" onClose={()=>setModal(null)}>
+      {modal?.type==='navigation' && <Modal title="Menu" className="navigation-drawer" onClose={()=>setModal(null)}>
         <nav className="app-menu" aria-label="Destinations">
           {[[ 'overview','Home',LayoutDashboard ],['bills','Your bills',Receipt],['payments','Your payments',Wallet],['friends','Friends',Users],['outings','Outings & trips',MapPin],['activity','Activity',Bell],...(user?.isAdmin&&!connection.offline?[['admin','Admin dashboard',ShieldCheck]]:[])].map(([key,label,Icon])=>(
             <button className={key==='activity'?'mobile-activity':''} key={key} onClick={()=>navigate(key)}><Icon size={19}/>{label}</button>

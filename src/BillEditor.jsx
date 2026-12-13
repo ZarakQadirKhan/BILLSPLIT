@@ -955,11 +955,9 @@ export default function BillEditor({
               <section className="card bill-participants" tabIndex={-1} ref={el=>{editorTargets.current.participants=el;}}>
                 <div className="section-heading">
                   <h2>Who shared the bill?</h2>
-                  <button className="text-button" disabled={offline} title={offline?"Connect to add friends":undefined} onClick={onAddFriend}>
-                    <Plus size={16} /> Add a friend
-                  </button>
                 </div>
-                <AddGuest onCreate={onAddGuest} onSelect={id=>setBill(b=>({...b,participants:[...new Set([...b.participants,id])]}))}/>
+                <AddGuest onCreate={onAddGuest} onAddFriend={onAddFriend} offline={offline}
+                  onSelect={id=>setBill(b=>({...b,participants:[...new Set([...b.participants,id])]}))}/>
                 <div className="participant-picker expense-participants">
                   {people.map((p, i) => (
                     <button

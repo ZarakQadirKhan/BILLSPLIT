@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useId, useRef, useState } from "react";
 import {
   X,
   Receipt,
@@ -38,8 +38,9 @@ export const Badge = ({ status }) => (
       (status === "draft" ? "Draft" : status === "published" ? "Open" : status)}
   </span>
 );
-export function Modal({ title, children, onClose, wide = false }) {
+export function Modal({ title, children, onClose, wide = false, className = "" }) {
   const ref = useRef();
+  const titleId = useId();
   useEffect(() => {
     const previous = document.activeElement;
     ref.current?.showModal();
@@ -48,17 +49,20 @@ export function Modal({ title, children, onClose, wide = false }) {
   return (
     <dialog
       ref={ref}
-      className={`modal ${wide ? "wide" : ""}`}
+      className={`modal ${wide ? "wide" : ""} ${className}`.trim()}
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) onClose();
+        if (e.target !== ref.current) return;
+        const {left, right, top, bottom} = ref.current.getBoundingClientRect();
+        if (e.clientX < left || e.clientX >= right || e.clientY < top || e.clientY >= bottom) onClose();
       }}
     >
       <div className="modal-heading">
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button
           className="icon-button"
           onClick={onClose}

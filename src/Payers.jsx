@@ -1,7 +1,7 @@
 import {guestCreditorMessage,isGuestId} from '../shared/guests.js';
 import React,{useId,useRef} from 'react';
 import {PersonName} from './Avatar.jsx';
-import { ArrowRight, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { money, distribute } from '../shared/calculations.js';
 import { MoneyInput } from './ui.jsx';
 
@@ -24,7 +24,10 @@ function PayerSelect({label,people,value,onChange}) {
         summary.current.focus();
       }
     }}>
-      <summary ref={summary} aria-label={label} aria-describedby={choiceId}><span id={choiceId}>{selected ? <PersonName person={selected}/> : 'Choose a payer'}</span></summary>
+      <summary ref={summary} aria-label={label} aria-describedby={choiceId}>
+        <span id={choiceId}>{selected ? <PersonName person={selected}><span>{selected.name}</span></PersonName> : 'Choose a payer'}</span>
+        <ChevronDown size={18} className="payer-picker-arrow" aria-hidden="true"/>
+      </summary>
       <div className="payer-person-options">{people.map(person=><button key={person.id} type="button" className="button"
         aria-pressed={person.id===value} onClick={()=>{
           onChange(person.id);

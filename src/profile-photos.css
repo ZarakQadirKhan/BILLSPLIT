@@ -3,9 +3,27 @@
 .topbar .profile-button { align-items: center; justify-content: center; min-width: 44px; }
 .topbar .profile-button .avatar { --avatar-size: 40px; }
 .allocation-person .avatar { --avatar-size: 32px; }
-.expense-participants .participant-chip { max-width: 100%; text-align: start; }
+.expense-participants {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+}
+.expense-participants .participant-chip {
+  min-width: 0;
+  max-width: 100%;
+  text-align: start;
+}
+.expense-participants .participant-chip:not(.selected) {
+  background: #f6f3fa;
+  border-color: #e5deed;
+  color: #59536d;
+}
+.expense-participants .participant-chip:not(.selected) .avatar { filter: saturate(.8); opacity: .88; }
+.expense-participants .participant-chip.selected {
+  box-shadow: inset 0 0 0 1px currentColor;
+  font-weight: 700;
+}
 .expense-participants .avatar { --avatar-size: 44px; }
-.expense-participants .participant-label { min-width: 0; overflow-wrap: anywhere; }
+.expense-participants .participant-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .expense-participants .participant-label small { margin-inline-start: .25em; }
 .expense-participants .participant-chip > svg { flex-shrink: 0; }
 .avatar img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
@@ -20,7 +38,23 @@
 .admin-photo-list button { text-align: left; overflow-wrap: anywhere; white-space: normal; }
 
 .payer-person-picker { min-width: 0; font-size: .82rem; }
-.payer-person-picker summary { cursor: pointer; border: 1px solid var(--border); border-radius: .6rem; padding: .5rem; }
+.payer-person-picker summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  min-height: 44px;
+  list-style: none;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  padding: .5rem .75rem;
+}
+.payer-person-picker summary::-webkit-details-marker { display: none; }
+.payer-person-picker summary > span { min-width: 0; overflow-wrap: anywhere; }
+.payer-person-picker summary .person-name { display: flex; }
+.payer-picker-arrow { flex: none; }
+.payer-person-picker details[open] .payer-picker-arrow { transform: rotate(180deg); }
 .payer-person-options { display: grid; gap: .3rem; margin-block: .4rem; }
 .payer-person-options .button { min-width: 0; justify-content: flex-start; text-align: left; overflow-wrap: anywhere; }
 

@@ -12,6 +12,22 @@ const bill=newBill('ali');
 const sample=Buffer.from(await encodeVoiceWav([new Float32Array(SAMPLE_RATE)],SAMPLE_RATE).arrayBuffer()).toString('base64');
 const input={audio:sample,mime:'audio/wav',consent:true,context:bill};
 const mixed='میں نے half fries کھائے';
+
+test('itemized voice participants reuse an exact friend and ask about a close or unknown name',()=>{
+  const profiles=[{id:'hamza',name:'Hamza Khan',username:'hamza_k'},{id:'ali',name:'Ali'}];
+  const original={...newBill('ali'),participants:['ali']};
+  const exact=apply(original,{passengers:['@hamza_k']},{},profiles);
+  assert.deepEqual(exact.bill.participants,['ali','hamza']);
+  const close=apply(original,{passengers:['Hamzah']},{},profiles);
+  const key='passenger/0/person';
+  assert.equal(close.needs[0].key,key);
+  assert.deepEqual(close.bill.participants,['ali']);
+  assert.equal(close.controls[0].options[0][0],'hamza');
+  assert.equal(close.controls[0].guestName,'Hamzah');
+  assert.deepEqual(apply(original,{passengers:['Hamzah']},{[key]:'hamza'},profiles).bill.participants,['ali','hamza']);
+  const unknown=apply(original,{passengers:['Farouk']},{},profiles);
+  assert.equal(unknown.needs[0].guestName,'Farouk');
+});
 function provider(custom={}){
   const calls=[], charges=[], reserved=[];
   const db={async rateLimit(){return {count:1};},async reserveScanBudget(...args){reserved.push(args);return true;},

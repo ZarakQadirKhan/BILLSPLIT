@@ -43,7 +43,7 @@ export default function BillEditor({
   onSaved,
   notify,
   outings = [],
-  initialVoice, onPersist, flushRef, offline=false, onScanConsent, scanConsentOpen,
+  initialVoice, onAddMoreVoice, onPersist, flushRef, offline=false, onScanConsent, scanConsentOpen,
 }) {
   const [bill, setBill] = useState(() => structuredClone(initial)),
     [step, setStep] = useState("review"),
@@ -450,6 +450,7 @@ export default function BillEditor({
       {initialVoice?.notes?.map((note,i)=><p key={i} className="notice">{note}</p>)}
       {review&&<VoiceReview onAddGuest={onAddGuest} review={review} bill={bill} user={user} people={people} onDismiss={()=>setReview(null)}
         onApply={next=>{setBill(next);setStep('review');setEntryMode('manual');setReview(null);}}/>}
+      {!review&&onAddMoreVoice&&autosave.canSave&&<button type="button" className="button voice-add-more" onClick={onAddMoreVoice}>Add more by voice</button>}
       {choosing ? <section className="card entry-start">
         <h1>Split a bill</h1>
         {entryMode==='choose' ? methodButtons : <>

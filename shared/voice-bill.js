@@ -1,5 +1,5 @@
 import {resolveParticipant,CREATE_GUEST} from './guests.js';
-import { id, normalizeBill } from './calculations.js';
+import { id, money, normalizeBill } from './calculations.js';
 import { separateServings } from './servings.js';
 
 export const VOICE_SECONDS = 45;
@@ -95,7 +95,7 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
     }
     const options=resolution.options;
     if(allowUnassigned)options.push(['unassigned:', 'Leave unassigned']);
-    const selected=choose(key,label+' — choose '+token,options);
+    const selected=choose(key,label+' — who did you mean by “'+token+'”?',options);
     if(options.some(([v])=>v===CREATE_GUEST)){
       controls.find(f=>f.key===key).guestName=token.trim();
     }
@@ -108,11 +108,12 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
       return kind==='money'?Math.round(n*100):n;
     needs.push(field);return null;
   };
-  if(bill.kind==='ride'||(p.expenseType==='unclear'&&p.passengers!==null)){
+  if(p.passengers!==null){
     // A named group can be retained after the user chooses the standard editor.
     // Only explicit item assignments determine who ate each portion.
-    if(p.passengers!==null)next.participants=[...new Set(p.passengers.map((name,i)=>
-      person(name,bill.kind==='ride'?'Passenger':'Bill participant','passenger/'+i)).filter(Boolean))];
+    const named=p.passengers.map((name,i)=>
+      person(name,bill.kind==='ride'?'Passenger':'Bill participant','passenger/'+i)).filter(Boolean);
+    next.participants=[...new Set(bill.kind==='ride'?named:[...next.participants,...named])];
   }
   if(bill.kind==='ride'){
     if(p.fareCents!==null)next.fareCents=p.fareCents;
@@ -191,7 +192,9 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
     if(edit.priceCents!==null){
       let basis=row.quantity===1 && !['unit','line'].includes(edit.priceBasis)?'line':edit.priceBasis;
       if(!['unit','line'].includes(basis)){
-        basis=choose(key+'/basis',label+' — Rs '+edit.priceCents/100+' is which price?',[['unit','Per unit'],['line','Whole line']]);
+        const amount=money(edit.priceCents);
+        basis=choose(key+'/basis',label+' — was that '+amount+' each or '+amount+' total?',
+          [['unit',amount+' each'],['line',amount+' total']]);
       }
       if(['unit','line'].includes(basis)){
         row.unitPriceCents=basis==='unit'?edit.priceCents:Math.round(edit.priceCents/row.quantity);
@@ -216,9 +219,9 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
       if(separate)next.items.splice(next.items.indexOf(row),1,...rows);
     }
   }
-  // A new editor initially selects every friend. A fully assigned first recording
-  // gives us the actual diners, including the basis for equal fixed discounts.
-  if(!bill.items.length && next.items.length && next.items.every(i=>i.quantity>0 &&
+  // Use fully assigned first recordings to identify diners. Corrections retain
+  // people previously named as sharing the bill.
+  if(p.passengers===null && !bill._localDraftId && !bill.items.length && next.items.length && next.items.every(i=>i.quantity>0 &&
     Math.abs(i.quantity-i.allocations.reduce((sum,a)=>sum+a.quantity,0))<0.000001)){
     next.participants=[...new Set(next.items.flatMap(i=>i.allocations.map(a=>a.personId)))];
   }

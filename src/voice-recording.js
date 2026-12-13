@@ -3,7 +3,7 @@ import { SAMPLE_RATE, VOICE_SECONDS } from '../shared/voice-bill.js';
 import {encodeVoiceWav} from '../shared/voice-wav.js';
 export {encodeVoiceWav} from '../shared/voice-wav.js';
 
-export async function recordVoice(signal,onInterrupt) {
+export async function recordVoice(signal,onInterrupt,{onLimit,onLevel}={}) {
   const Audio=window.AudioContext||window.webkitAudioContext;
   if(!Audio||!navigator.mediaDevices?.getUserMedia)throw Error('Microphone access is unavailable. Open the app over HTTPS or enter the bill manually.');
   const ctx=new Audio(), chunks=[];
@@ -28,13 +28,22 @@ export async function recordVoice(signal,onInterrupt) {
     signal.throwIfAborted();
     source=ctx.createMediaStreamSource(stream);
     node=ctx.createScriptProcessor(4096,1,1);
-    node.onaudioprocess=e=>{if(active)chunks.push(e.inputBuffer.getChannelData(0).slice());};
+    node.onaudioprocess=e=>{
+      if(!active)return;
+      const samples=e.inputBuffer.getChannelData(0);
+      chunks.push(samples.slice());
+      if(onLevel){
+        let energy=0;
+        for(const sample of samples)energy+=sample*sample;
+        onLevel(Math.min(1,Math.sqrt(energy/samples.length)*5));
+      }
+    };
     // Output channels stay silent; no microphone signal is played back.
     source.connect(node);node.connect(ctx.destination);
     const interrupted=()=>onInterrupt('Recording interrupted. Start again when ready.');
     stream.getAudioTracks().forEach(t=>{t.onended=interrupted;t.onmute=interrupted;});
     ctx.onstatechange=()=>{if(active&&ctx.state!=='running')interrupted();};
-    timer=setTimeout(()=>onInterrupt('Recording limit reached. Record a shorter clip, then add more in a correction.'),VOICE_SECONDS*1000);
+    timer=setTimeout(()=>onLimit ? onLimit() : onInterrupt('Recording limit reached.'),VOICE_SECONDS*1000);
     return {finish(){close();return encodeVoiceWav(chunks,ctx.sampleRate);}};
   }catch(e){close();if(e.name==='NotAllowedError')throw Error('Microphone permission was denied. Allow it in browser settings or enter the bill manually.');throw e;}
 }

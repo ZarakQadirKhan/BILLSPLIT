@@ -69,6 +69,10 @@ test('both editors immediately select a new guest, and voice review requires an 
     assert.equal(created,2);assert.equal(screen.getByRole('button',{name:'Apply to draft'}).disabled,true);
     assert.ok(screen.getByRole('option',{name:'Sara'}));
     fireEvent.change(screen.getByRole('combobox'),{target:{value:CREATE_GUEST}});
+    assert.equal(created,2);
+    assert.equal(screen.getByRole('textbox',{name:'Guest name'}).value,'Sarah');
+    fireEvent.change(screen.getByRole('textbox',{name:'Guest name'}),{target:{value:'Sarah Khan'}});
+    fireEvent.click(screen.getByRole('button',{name:'Create guest',exact:true}));
     await waitFor(()=>assert.equal(screen.getByRole('button',{name:'Apply to draft'}).disabled,false));
     fireEvent.click(screen.getByRole('button',{name:'Apply to draft'}));
     assert.equal(created,3);assert.match(applied.items[0].allocations[0].personId,/^guest-/);

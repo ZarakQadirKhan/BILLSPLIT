@@ -9,7 +9,7 @@ import ExpenseParticipants from './ExpenseParticipants.jsx';
 import VoiceReview from './VoiceReview.jsx';
 import {OutingPicker} from './Outings.jsx';
 
-export default function RideEditor({ initial, people, user, onAddGuest, onProfile, onClose, onSaved, outings=[], onPersist, initialVoice, flushRef, offline=false }) {
+export default function RideEditor({ initial, people, user, onAddGuest, onProfile, onClose, onSaved, outings=[], onPersist, initialVoice, onAddMoreVoice, flushRef, offline=false }) {
   const [bill, setBill] = useState(() => normalizeBill(structuredClone(initial)));
   const [review,setReview]=useState(initialVoice?.review);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
@@ -47,6 +47,7 @@ export default function RideEditor({ initial, people, user, onAddGuest, onProfil
     {initialVoice?.notes?.map((note,i)=><p key={i} className="notice">{note}</p>)}
     {review&&<VoiceReview onAddGuest={onAddGuest} review={review} bill={bill} user={user} people={people} onDismiss={()=>setReview(null)}
       onApply={next=>{setBill(next);setReview(null);}}/>}
+    {!review&&onAddMoreVoice&&autosave.canSave&&<button type="button" className="button voice-add-more" onClick={onAddMoreVoice}>Add more by voice</button>}
     <div className="page-heading"><div><div className="eyebrow">ONE RIDE. AN EQUAL SHARE.</div><h1>Split your inDrive<span>.</span></h1><p>Choose everyone in the car. We’ll divide the fare equally.</p></div><span className="ride-type-badge"><Car size={19}/> inDrive</span></div>
     {autosave.message&&<p className="draft-save-status" role="status">{autosave.message}</p>}
     {offline&&<p className="notice">Estimated shares. Final balances and Smart Offset will be calculated after synchronization.</p>}

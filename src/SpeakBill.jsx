@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
-import { Mic } from 'lucide-react';
+import { Loader2, Mic } from 'lucide-react';
 import { id,newBill } from '../shared/calculations.js';
-import { validateVoiceProposal, voiceContext } from '../shared/voice-bill.js';
+import { validateVoiceProposal, voiceContext, VOICE_SECONDS } from '../shared/voice-bill.js';
 import { clipBase64,recordVoice } from './voice-recording.js';
 import { request } from './api.js';
 import { Modal } from './ui.jsx';
@@ -18,11 +18,12 @@ async function processClip(clip,body,signal){
 export default function SpeakBill({user,correction,offline,onReturn,onResult,capture=recordVoice,process=processClip}){
   const session=useRef(null);
   const [phase,setPhase]=useState('idle'),[message,setMessage]=useState(''),[seconds,setSeconds]=useState(0);
+  const [level,setLevel]=useState(0);
   const [consented,setConsented]=useState(()=>{try{return localStorage.getItem('paisay-voice-consent:'+user.id)==='yes';}catch{return false;}});
   function reset(error=''){
     session.current?.controller.abort();
     session.current=null;
-    setPhase('idle');setMessage(error);setSeconds(0);
+    setPhase('idle');setMessage(error);setSeconds(0);setLevel(0);
   }
   useEffect(()=>{
     const interrupt=()=>{if(session.current?.owner!=null)reset('Recording interrupted. Hold the microphone to try again.');};
@@ -51,7 +52,10 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
     const s={controller:new AbortController(),owner,original:correction??{...newBill(user.id),participants:[],paidBy:'',entryMode:'manual'}};
     session.current=s;setPhase('permission');
     try{
-      s.recorder=await capture(s.controller.signal,error=>{if(session.current===s)reset(error);});
+      s.recorder=await capture(s.controller.signal,error=>{if(session.current===s)reset(error);},{
+        onLimit:()=>{if(session.current===s)void release(s.owner,true);},
+        onLevel:value=>{if(session.current===s&&s.owner!=null)setLevel(value);}
+      });
       if(session.current===s){
         // Reserve a single draft identity when capture really starts. An interrupted
         // clip has no editable bill data and leaves nothing in device storage.
@@ -64,11 +68,11 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
     await onResult(s.proposal,kind,s.original,s.controller.signal,s.draftId);
     if(session.current===s)reset();
   }
-  async function release(owner){
+  async function release(owner,atLimit=false){
     const s=session.current;
-    if(!s||s.owner!==owner)return;
+    if(!s||owner==null||s.owner!==owner)return;
     s.owner=null;
-    if(!s.recorder||performance.now()-s.started<300){reset('Hold the mic while you speak, then release.');return;}
+    if(!s.recorder||(!atLimit&&performance.now()-s.started<300)){reset('Hold the mic while you speak, then release.');return;}
     setPhase('processing');
     const timer=setTimeout(()=>{if(session.current===s)reset('Processing timed out. Try a shorter clip or enter it manually.');},75000);
     try{
@@ -90,7 +94,7 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
   const keyIsHold=k=>k===' '||k==='Enter';
   return <div className="home-voice">
     {phase==='consent'&&<Modal title="Use voice for bills?" onClose={()=>reset()}>
-      <p>When you release the mic, your recording goes to OpenAI to prepare an editable English bill. You can speak Urdu, English, or both.</p>
+      <p>When you release the mic or reach 45 seconds, your recording goes to OpenAI to prepare an editable English bill. You can speak Urdu, English, or both.</p>
       <button className="button primary" onClick={()=>{try{localStorage.setItem('paisay-voice-consent:'+user.id,'yes');}catch{}setConsented(true);reset('Ready. Hold the mic while you speak.');}}>Allow voice processing</button>
       <button className="text-button" onClick={()=>reset()}>Cancel</button>
     </Modal>}
@@ -102,7 +106,12 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
     <div className="home-voice-dock">
       {correction&&<div className="voice-status">Correcting {correction.title||'untitled bill'} <button className="text-button" onClick={()=>{reset();onReturn();}}>Return to draft</button></div>}
       <div role="status" className="voice-status" aria-live="polite">
-        {offline?'Connect to speak a bill. You can still enter it manually.':phase==='recording'?<>Recording <span role="timer" aria-live="off">0:{String(seconds).padStart(2,'0')}</span> · Hold the phone close and speak normally.</>:phase==='permission'?'Waiting for microphone access…':phase==='processing'?'Preparing your draft…':message}
+        {offline?'Connect to speak a bill. You can still enter it manually.':phase==='recording'?<>
+          <strong>Listening</strong> <span role="timer" aria-live="off">0:{String(Math.min(seconds,VOICE_SECONDS)).padStart(2,'0')}</span>
+          {seconds>=VOICE_SECONDS-10&&<span aria-live="off"> · {Math.max(0,VOICE_SECONDS-seconds)}s left</span>}
+          <meter className="voice-level" min={0} max={1} value={level} aria-label="Microphone level"/>
+          <small>Hold the phone close and speak normally.</small>
+        </>:phase==='permission'?'Waiting for microphone access…':phase==='processing'?<strong>Preparing your draft…</strong>:message}
       </div>
       <button type="button" aria-label="Hold to speak a bill" title="Hold to speak a bill" className={'home-mic '+(phase==='recording'?'recording':'')}
         disabled={offline||['consent','processing','type'].includes(phase)}
@@ -114,7 +123,7 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
         onKeyDown={e=>{if(consented&&keyIsHold(e.key)){e.preventDefault();if(!e.repeat)void start(e.key);}}}
         onKeyUp={e=>{if(consented&&keyIsHold(e.key)){e.preventDefault();void release(e.key);}}}
         onBlur={()=>{if(session.current?.owner!=null)reset('Recording interrupted.');}}>
-        <Mic aria-hidden="true" size={25}/>
+        {phase==='processing'?<Loader2 aria-hidden="true" size={25} className="spin"/>:<Mic aria-hidden="true" size={25}/>}
       </button>
     </div>
   </div>;

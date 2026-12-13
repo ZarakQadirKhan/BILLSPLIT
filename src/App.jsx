@@ -483,7 +483,7 @@ export default function App({voiceServices}={}) {
                     nav.openEditor(!d.bill.id&&remote?.creatorId===user.id?{...d.bill,id:remote.id,version:1}:d.bill);
                   }}>Continue</button>
                   {route.screen==='overview'&&!connection.offline&&<button className="text-button" aria-label={'Use microphone for '+title}
-                    onClick={()=>nav.open({screen:'overview',correctDraftId:d.id})}>Use Home mic</button>}
+                    onClick={()=>nav.open({screen:'overview',correctDraftId:d.id})}>Add more by voice</button>}
                   <button className="text-button draft-discard" disabled={needsConnection||discarding!==null}
                     onClick={()=>discardDraft(d,remote)}>{discarding===d.id?'Discarding…':'Discard'}</button>
                 </div>
@@ -529,6 +529,7 @@ export default function App({voiceServices}={}) {
               flushRef={flushEditor}
               initial={editor}
               initialVoice={nav.voice}
+              onAddMoreVoice={nav.voice&&!connection.offline ? ()=>nav.open({screen:'overview',correctDraftId:editor._localDraftId},{replace:true}) : undefined}
               outings={outings}
               people={editorPeople.filter(p=>p.guest||(!editor.outingId||outings.find(o=>o.id===editor.outingId)?.members.includes(p.id))&& (p.claimed||editor.participants.includes(p.id)))}
               user={user}

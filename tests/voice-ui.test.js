@@ -26,8 +26,9 @@ test('Home hold gesture, saved corrections, expense routing and manual entry in 
   const {offlineStore}=await vite.ssrLoadModule('/src/offline/storage.js');
   const {default:App}=await vite.ssrLoadModule('/src/App.jsx');
   let captures=0,signal,calls=0,denied=false,pendingPermission,resolveClip,body;
+  let recorderEvents;
   const services={
-    async capture(s){captures++;signal=s;if(denied)throw Error('Microphone permission was denied.');
+    async capture(s,_interrupt,events){captures++;signal=s;recorderEvents=events;if(denied)throw Error('Microphone permission was denied.');
       if(pendingPermission)await pendingPermission;
       return {finish:()=>new Blob(['mock recording'])};},
     async process(_,b){body=b;calls++;return new Promise(resolve=>{resolveClip=p=>resolve({proposal:proposal(p)});});}
@@ -70,7 +71,8 @@ test('Home hold gesture, saved corrections, expense routing and manual entry in 
       await screen.findByRole('button',{name:micLabel});
       fireEvent.click(await screen.findByRole('button',{name:'Use microphone for '+title}));
     };
-    await correct();assert.ok(screen.getByText(/Correcting Lunch/));
+    fireEvent.click(button('Add more by voice'));
+    await screen.findByText(/Correcting Lunch/);
     fireEvent.click(button('Return to draft'));await screen.findByLabelText('Bill name');away();
     await correct();await clip({items:[row({target:'Fries',name:null,quantity:null,priceCents:150000,priceBasis:'unclear'})]});
     assert.equal(screen.getByLabelText('Item 3 total').value,'1500');
@@ -92,8 +94,20 @@ test('Home hold gesture, saved corrections, expense routing and manual entry in 
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:'Split a bill'}));
     await screen.findByLabelText('Bill name');assert.equal(screen.getByLabelText('Item 1 name').value,'Cinema ticket');assert.equal(calls,oldCalls);
     fireEvent.click(button('Back to your space'));await screen.findByRole('button',{name:micLabel});
-    await clip({expenseType:'itemized',title:'Film night',items:[row({name:'Movie ticket'})]});
+    key('down');
+    await screen.findByRole('timer');
+    act(()=>recorderEvents.onLevel(.6));
+    assert.equal(screen.getByRole('meter').value,.6);
+    const beforeLimit=calls;
+    act(()=>recorderEvents.onLimit());
+    await screen.findByText('Preparing your draft…');
+    key('up');
+    assert.equal(calls,beforeLimit+1);
+    await act(async()=>resolveClip({expenseType:'itemized',title:'Film night',items:[row({name:'Movie ticket',quantity:2,priceCents:150000,priceBasis:'unclear'})]}));
+    fireEvent.click(await screen.findByRole('button',{name:/1,500.00 total/}));
+    fireEvent.click(button('Apply to draft'));
     assert.equal(screen.getByLabelText('Item 1 name').value,'Movie ticket');away();
+    assert.equal(screen.getByLabelText('Item 1 total').value,'1500');
     fireEvent.click(button('Back to your space'));await screen.findByRole('button',{name:micLabel});
     act(()=>window.dispatchEvent(new win.Event('paisay-network-lost')));
     assert.ok(mic().disabled);fireEvent.click(button(/^Split a bill/));fireEvent.click(button('Enter manually'));

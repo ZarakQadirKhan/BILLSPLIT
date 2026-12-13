@@ -26,9 +26,13 @@ function similar(a,b){
   return previous[b.length]<=(Math.max(a.length,b.length)>5?2:1);
 }
 export function resolveParticipant(token,people){
-  const q=fold(token), exact=people.filter(p=>[p.rawName||p.name,p.username,p.id,p.guest?guestLabel({...p,name:p.rawName||p.name,pending:false}):null].some(n=>n&&fold(n)===q));
+  const q=fold(token).replace(/^@/,'');
+  const exact=people.filter(p=>[p.rawName||p.name,p.username,p.id,p.guest?guestLabel({...p,name:p.rawName||p.name,pending:false}):null].some(n=>n&&fold(n)===q));
   if(exact.length===1)return {id:exact[0].id};
-  const close=people.filter(p=>similar(q,fold(p.rawName||p.name)));
+  const close=people.filter(p=>{
+    const name=fold(p.rawName||p.name);
+    return similar(q,name)||(!q.includes(' ')&&name.split(/\s+/).some(part=>similar(q,part)));
+  });
   const candidates=exact.length?exact:close.length?close:people;
   const options=candidates.map(p=>[p.id,p.guest?guestLabel({...p,name:p.rawName||p.name}):p.username?p.name+' (@'+p.username+')':p.name]);
   if(!exact.length && token.trim().length<=60)options.push([CREATE_GUEST,'Create guest “'+token.trim()+'”']);

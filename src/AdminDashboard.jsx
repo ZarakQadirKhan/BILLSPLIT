@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import AdminProfilePhotos from './AdminProfilePhotos.jsx';
+import AdminProfiles from './AdminProfiles.jsx';
 import {request} from './api.js';
 import {money} from '../shared/calculations.js';
 import './admin-dashboard.css';
@@ -42,12 +42,13 @@ export default function AdminDashboard({onUpdated}){
   const [pairPage,setPairPage]=useState(0);
   const [batch,setBatch]=useState(null),[history,setHistory]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [recipients,setRecipients]=useState(null),[selected,setSelected]=useState(new Set());
-  const [showPhotos,setShowPhotos]=useState(false);
+  const [showProfiles,setShowProfiles]=useState(false);
+  const [ledgerRevision,setLedgerRevision]=useState(0);
   const recent=async()=>setHistory(await request('/admin/history'));
   useEffect(()=>{let active=true;const timer=setTimeout(async()=>{
     try{const query=new URLSearchParams({q,status,payment,page,pairPage});const data=await request('/admin/ledger?'+query);if(active)setLedger(data);}
     catch(e){if(active){setLedger(null);setError(e.message);}}
-  },200);return()=>{active=false;clearTimeout(timer);};},[q,status,payment,page,pairPage]);
+  },200);return()=>{active=false;clearTimeout(timer);};},[q,status,payment,page,pairPage,ledgerRevision]);
   useEffect(()=>{recent().catch(e=>setError(e.message));},[]);
   async function load(path,method='GET',body){
     if(busy)return;
@@ -100,8 +101,12 @@ export default function AdminDashboard({onUpdated}){
       </div>}
       {!!history?.batches.length&&<details><summary>Previous batches</summary>{history.batches.map(b=><button className="button" key={b.id} disabled={busy} onClick={()=>load('batches/'+b.id)}>{new Date(b.createdAt).toLocaleString()}</button>)}</details>}
     </section>
-    <details className="card" onToggle={e=>{if(e.currentTarget.open)setShowPhotos(true);}}><summary>Manage profile pictures</summary>
-      {showPhotos&&<AdminProfilePhotos onSaved={async()=>{await onUpdated?.();await recent();}}/>}
+    <details className="card" onToggle={e=>{if(e.currentTarget.open)setShowProfiles(true);}}><summary>Manage user profiles</summary>
+      {showProfiles&&<AdminProfiles onSaved={async()=>{
+        setLedgerRevision(n=>n+1);
+        try {await Promise.all([onUpdated?.(),recent()]);}
+        catch(e){setError(e.message);}
+      }}/>}
     </details>
     <section className="card"><h2>Bills and repayments</h2>
       <label>Search by bill, person or date<input value={q} onChange={e=>{search(e.target.value);setPage(0);setPairPage(0);}}/></label>

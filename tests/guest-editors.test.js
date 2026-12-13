@@ -14,7 +14,7 @@ test('both editors immediately select a new guest, and voice review requires an 
   Object.assign(globalThis,{window:win,document:win.document,HTMLElement:win.HTMLElement,localStorage:win.localStorage,IS_REACT_ACT_ENVIRONMENT:true});
   Object.defineProperty(globalThis,'navigator',{value:win.navigator,configurable:true});
   const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
-  const {render,screen,fireEvent,cleanup,waitFor}=await import('@testing-library/react');
+  const {render,screen,fireEvent,cleanup,waitFor,within}=await import('@testing-library/react');
   const user={id:'owner',name:'Owner',claimed:true}, friend={id:'sara',name:'Sara',claimed:true};
   let created=0;
   try{
@@ -23,7 +23,7 @@ test('both editors immediately select a new guest, and voice review requires an 
       const initial=ride?{...newRideBill(user.id),fareCents:30000}:{...billWithTax(user.id),title:'Dinner',entryMode:'manual',
         items:[{id:'tea',name:'Tea',quantity:1,unitPriceCents:30000,eligible:true,allocations:[]}]};
       function Host(){
-        const [people,setPeople]=React.useState([user,friend]);
+        const [people,setPeople]=React.useState([user,{...friend,username:'sara_k'}]);
         return React.createElement(Editor,{user,initial,people,offline:true,onAddGuest:async name=>{
           const guest={id:newGuestId(),name,guest:true};created++;
           setPeople(p=>[...p,{...guest,rawName:name,name:guestLabel(guest)}]);return guest;
@@ -31,10 +31,24 @@ test('both editors immediately select a new guest, and voice review requires an 
       }
       render(React.createElement(Host));
       if(!ride)fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));
+      const search=screen.getByRole('searchbox',{name:'Search friends'});
+      const picker=within(document.querySelector('.expense-participants'));
+      fireEvent.change(search,{target:{value:'@SARA_'}});
+      const sara=picker.getByRole('button',{name:/Sara/});
+      assert.equal(picker.getAllByRole('button').length,1);
+      fireEvent.click(sara);
+      fireEvent.change(search,{target:{value:'owner'}});
+      assert.equal(picker.queryByRole('button',{name:/Sara/}),null);
+      fireEvent.change(search,{target:{value:'Sar'}});
+      assert.ok(picker.getByRole('button',{name:/Sara/,pressed:true}));
+      fireEvent.click(sara);
+      fireEvent.change(search,{target:{value:'missing'}});
+      assert.ok(screen.getByText('No matching friends or guests.'));
       fireEvent.click(screen.getByRole('button',{name:'Add guest'}));
       fireEvent.change(screen.getByLabelText('Guest name'),{target:{value:'Ali'}});
       fireEvent.click(screen.getByRole('button',{name:'Add to this bill'}));
       const chip=await screen.findByRole('button',{name:/Ali · Guest/,pressed:true});
+      assert.equal(search.value,'');
       assert.equal(chip.getAttribute('aria-pressed'),'true');
       if(!ride)fireEvent.click(screen.getByRole('button',{name:/Assign Tea to Ali · Guest/}));
       assert.equal(screen.getByRole('button',{name:ride?'Send ride shares':'Review before sending'}).disabled,false);

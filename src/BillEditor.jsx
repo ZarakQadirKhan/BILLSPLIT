@@ -27,7 +27,7 @@ import { assignedQuantity, equalAllocations } from "../shared/allocations.js";
 import { useDraftAutosave } from './drafts.js';
 import {printedDiner} from '../shared/receipt-schema.js';
 import {resolveParticipant} from '../shared/guests.js';
-import AddGuest from './AddGuest.jsx';
+import ExpenseParticipants from './ExpenseParticipants.jsx';
 import VoiceReview from './VoiceReview.jsx';
 import ReceiptQuestions from './ReceiptQuestions.jsx';
 
@@ -38,7 +38,6 @@ export default function BillEditor({
   initial,
   people, onAddGuest,
   user,
-  onAddFriend,
   onProfile,
   onClose,
   onSaved,
@@ -956,25 +955,9 @@ export default function BillEditor({
                 <div className="section-heading">
                   <h2>Who shared the bill?</h2>
                 </div>
-                <AddGuest onCreate={onAddGuest} onAddFriend={onAddFriend} offline={offline}
+                <ExpenseParticipants people={people} userId={user.id} selected={bill.participants}
+                  onToggle={toggleParticipant} onCreate={onAddGuest}
                   onSelect={id=>setBill(b=>({...b,participants:[...new Set([...b.participants,id])]}))}/>
-                <div className="participant-picker expense-participants">
-                  {people.map((p, i) => (
-                    <button
-                      key={p.id}
-                      className={`participant-chip ${bill.participants.includes(p.id) ? "selected" : ""}`}
-                      aria-pressed={bill.participants.includes(p.id)}
-                      onClick={() => toggleParticipant(p.id)}
-                    >
-                      <Avatar person={p} small index={i} />
-                      <span className="participant-label">
-                        {p.id === user.id ? `${p.name} (you)` : p.name}
-                        {p.username && <> <small>@{p.username}</small></>}
-                      </span>
-                      {bill.participants.includes(p.id) && <Check size={15} />}
-                    </button>
-                  ))}
-                </div>
               </section>
               <section className="card bill-assignments">
                 <div className="section-heading">

@@ -312,6 +312,7 @@ export function NameModal({ title, label, button, onSubmit, onClose,initialName=
   );
 }
 export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUpdated }) {
+  const originalUsername = useRef(user.username || "");
   const [name, setName] = useState(user.name),
     [username, setUsername] = useState(user.username || ""),
     [email, setEmail] = useState(user.email || ""),
@@ -332,7 +333,7 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
           try {
             await onSave({
               name,
-              username: normalizeUsername(username),
+              ...(username !== originalUsername.current ? {username: normalizeUsername(username)} : {}),
               email: email ? normalizeEmail(email) : "",
               emailNotifications,
               paymentDetails,

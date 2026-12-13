@@ -313,10 +313,24 @@ h1 {
 }
 .participant-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 8px;
   max-width: 24rem;
   margin-bottom: 12px;
+}
+.participant-search { position: relative; min-width: 0; }
+.participant-search svg {
+  position: absolute;
+  inset-inline-start: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+.participant-search input {
+  width: 100%;
+  min-height: 48px;
+  padding-inline-start: 35px;
 }
 .participant-actions .button {
   justify-content: center;

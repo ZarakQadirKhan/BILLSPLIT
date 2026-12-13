@@ -210,7 +210,7 @@ export async function createApi(dataDirectory, options = {}) {
     return res.status(428).json({code:'whatsapp_link_required',error:'Link your WhatsApp number to continue.'});
   });
   api.get('/people/:id/photo/:version',photos.read);
-  mountAdmin(api,db,reminders,photos);
+  mountAdmin(api,db,reminders,photos,event);
   api.post('/guests', async(req,res)=>res.json(await saveGuest(db,req.user.id,req.body)));
   api.use('/assistant',(req,res,next)=>String(req.body?.conversationId||req.path.slice(1)).startsWith('wa-')?res.sendStatus(403):next());
   api.get('/assistant/:conversationId',async(req,res)=>res.json(await assistant.state({account:req.user,conversationId:req.params.conversationId})));
@@ -273,12 +273,12 @@ export async function createApi(dataDirectory, options = {}) {
   });
   api.patch('/profile', async (req, res) => {
     const name = clean(req.body.name, 60); if (!name) fail('Enter a name.');
-    const username = normalizeUsername(req.body.username ?? req.user.username);
+    const username = req.body.username == null ? undefined : normalizeUsername(req.body.username);
     const user = await db.transaction(async () => {
       const current = await getUser(req.user.id);
       const email = req.body.email === undefined ? current.email || '' : req.body.email ? normalizeEmail(req.body.email) : '';
       const changed = email !== (current.email || '');
-      const fields = { name, username, email, payment_details: clean(req.body.paymentDetails, 1000), email_notifications: typeof req.body.emailNotifications === 'boolean' ? req.body.emailNotifications : current.email_notifications !== false };
+      const fields = { name, ...(username === undefined ? {} : {username}), email, payment_details: clean(req.body.paymentDetails, 1000), email_notifications: typeof req.body.emailNotifications === 'boolean' ? req.body.emailNotifications : current.email_notifications !== false };
       await db.update('users', { id: current.id }, { $set: { ...fields, ...(changed ? { email_verified: false } : {}) }, ...(changed ? { $unset: { email_code_hash: '', email_code_expires: '' } } : {}) });
       const updated = await getUser(current.id);
       if (changed) await verification(updated);

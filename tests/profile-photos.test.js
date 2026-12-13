@@ -7,6 +7,40 @@ import {normalizePhoto} from '../server/profile-photos.js';
 const picture = (background='red') => sharp({create:{width:280,height:120,channels:3,background}})
   .withMetadata({orientation:6}).jpeg().toBuffer();
 
+test('admins can change a registered username by ID without changing the account or its bills',async t=>{
+  const s=await offlineServer();
+  t.after(()=>s.close());
+  for(const id of ['alice','bob','namesake'])await s.user(id);
+  await s.db.update('users',{id:'namesake'},{$set:{name:'Bob'}});
+  await s.link('alice','bob');
+  const bill=await s.publish('alice','bob');
+  const patch=async(path,user,body)=>{
+    const response=await fetch(s.base+'/api'+path,{method:'PATCH',
+      headers:{Authorization:'Bearer '+user,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    return {status:response.status,data:await response.json()};
+  };
+  const path='/admin/users/bob/username';
+  assert.equal((await patch(path,'alice',{username:'new_bob'})).status,403);
+  await s.db.update('users',{id:'alice'},{$set:{is_admin:true}});
+  assert.equal((await patch(path,'alice',{username:'invalid name'})).status,400);
+  assert.equal((await patch(path,'alice',{username:'NAMESAKE'})).status,409);
+  assert.equal((await patch('/admin/users/missing/username','alice',{username:'new_bob'})).status,404);
+  assert.deepEqual(await patch(path,'alice',{username:' New_Bob '}),{status:200,data:{id:'bob',username:'new_bob'}});
+  assert.equal((await patch(path,'alice',{username:'new_bob'})).status,200);
+  assert.equal((await patch('/profile','bob',{name:'Bob',paymentDetails:'cash'})).status,200);
+  const {user,bills,events}= (await s.call('/state','bob')).data;
+  assert.equal(user.username,'new_bob');
+  assert.ok(bills.some(b=>b.id===bill.id));
+  assert.equal(events.filter(e=>e.message==='An admin changed your username to @new_bob.').length,1);
+  assert.equal((await s.db.one('users',{id:'namesake'})).username,'namesake');
+  const audit=await s.db.many('admin_audit',{action:'username changed',subject:'bob'});
+  assert.equal(audit.length,1);
+  assert.equal(audit[0].previousUsername,'bob');
+  assert.equal(audit[0].username,'new_bob');
+  const search=await s.call('/admin/users?q=new_bob','alice');
+  assert.deepEqual(search.data.users.map(u=>u.id),['bob']);
+});
+
 test('photo processing rejects invalid formats and oversized dimensions, and outputs a metadata-free square',async()=>{
   const original = await picture();
   assert.equal((await sharp(original).metadata()).orientation,6);

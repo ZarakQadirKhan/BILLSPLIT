@@ -532,7 +532,6 @@ export default function App({voiceServices}={}) {
               outings={outings}
               people={editorPeople.filter(p=>p.guest||(!editor.outingId||outings.find(o=>o.id===editor.outingId)?.members.includes(p.id))&& (p.claimed||editor.participants.includes(p.id)))}
               user={user}
-              onAddFriend={() => setModal({ type: "addFriend" })}
               onProfile={() => setModal({ type: "profile" })}
               onClose={() => nav.back()}
               onSaved={async (bill) => {

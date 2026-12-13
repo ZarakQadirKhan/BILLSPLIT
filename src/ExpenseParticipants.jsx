@@ -1,0 +1,47 @@
+import React,{useRef,useState} from 'react';
+import {Check, Plus, Search} from 'lucide-react';
+import {Avatar} from './Avatar.jsx';
+
+export default function ExpenseParticipants({people,userId,selected,onToggle,onCreate,onSelect,needsReview}){
+  const [query,setQuery]=useState('');
+  const [open,setOpen]=useState(false),[name,setName]=useState(''),[error,setError]=useState('');
+  const working=useRef(false);
+  const search=query.trim().replace(/^@/,'').toLowerCase();
+  const matches=people.filter(p=>[p.rawName||p.name,p.username].some(value=>value?.toLowerCase().includes(search)));
+  async function add(){
+    if(working.current)return;
+    working.current=true;
+    try{const p=await onCreate(name);onSelect(p.id);setQuery('');setName('');setOpen(false);setError('');}
+    catch(e){setError(e.message);}finally{working.current=false;}
+  }
+  return <>
+    <div className="participant-actions">
+      <div className="participant-search">
+        <Search size={16} aria-hidden="true"/>
+        <input type="search" aria-label="Search friends" placeholder="Search friends" value={query}
+          onChange={e=>setQuery(e.target.value)} autoCapitalize="none" spellCheck={false}/>
+      </div>
+      <button type="button" className="button" aria-expanded={open} onClick={()=>setOpen(!open)}>
+        <Plus size={16} aria-hidden="true"/> Add guest
+      </button>
+    </div>
+    {open&&<div className="guest-form"><label>Guest name<input autoFocus maxLength={60} value={name} onChange={e=>setName(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void add();}}}/></label>
+    <button type="button" className="button" disabled={!name.trim()} onClick={add}>Add to this bill</button>
+    <button type="button" className="text-button" onClick={()=>setOpen(false)}>Cancel</button>
+    <small>Saved for your future bills. Guests receive no messages.</small>{error&&<p role="alert">{error}</p>}</div>}
+    <div className={`participant-picker expense-participants${needsReview?' voice-needs-review':''}`}>
+      {matches.map((p,index)=>{
+        const checked=selected.includes(p.id);
+        return <button key={p.id} type="button" className={`participant-chip${checked?' selected':''}`}
+          aria-pressed={checked} onClick={()=>onToggle(p.id)}>
+          <Avatar person={p} index={index} small/>
+          <span className="participant-label">
+            {p.name}{p.id===userId?' (you)':''}{p.username&&<> <small>@{p.username}</small></>}
+          </span>
+          {checked&&<Check size={15}/>}
+        </button>;
+      })}
+    </div>
+    {search&&!matches.length&&<p className="muted" role="status">No matching friends or guests.</p>}
+  </>;
+}

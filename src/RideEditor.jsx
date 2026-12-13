@@ -1,15 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, Car, Users, Save, Send, Check, AlertCircle, Loader2 } from 'lucide-react';
+import { ArrowLeft, Car, Users, Save, Send, AlertCircle, Loader2 } from 'lucide-react';
 import { billAudience, calculate, normalizeBill, validateBill, money } from '../shared/calculations.js';
 import { request } from './api.js';
 import { Avatar, MoneyInput } from './ui.jsx';
 import { PayerPicker, TransferSummary, receiversReady } from './Payers.jsx';
 import { useDraftAutosave } from './drafts.js';
-import AddGuest from './AddGuest.jsx';
+import ExpenseParticipants from './ExpenseParticipants.jsx';
 import VoiceReview from './VoiceReview.jsx';
 import {OutingPicker} from './Outings.jsx';
 
-export default function RideEditor({ initial, people, user, onAddGuest, onAddFriend, onProfile, onClose, onSaved, outings=[], onPersist, initialVoice, flushRef, offline=false }) {
+export default function RideEditor({ initial, people, user, onAddGuest, onProfile, onClose, onSaved, outings=[], onPersist, initialVoice, flushRef, offline=false }) {
   const [bill, setBill] = useState(() => normalizeBill(structuredClone(initial)));
   const [review,setReview]=useState(initialVoice?.review);
   const [error, setError] = useState(''), [busy, setBusy] = useState(false);
@@ -59,20 +59,10 @@ export default function RideEditor({ initial, people, user, onAddGuest, onAddFri
       </div>{result.receiptDifference!==0&&<p className="notice">Check the difference of {money(Math.abs(result.receiptDifference))} against the total fare.</p>}<p className="muted">Enter the complete amount paid, including any tolls or tip.</p></section>
       <section className="card">
         <div className="section-heading"><h2><Users size={19}/> Who was in the car?</h2></div>
-        <AddGuest onCreate={onAddGuest} onAddFriend={onAddFriend} offline={offline}
+        <ExpenseParticipants people={people} userId={user.id} selected={bill.participants}
+          onToggle={toggle} onCreate={onAddGuest} needsReview={!passengers.length}
           onSelect={id=>setBill(b=>normalizeBill({...b,participants:[...new Set([...b.participants,id])]}))}/>
-        <div className={'participant-picker expense-participants '+(!passengers.length?'voice-needs-review':'')}>
-        {people.map((p, i) => (
-          <button key={p.id} className={`participant-chip ${bill.participants.includes(p.id) ? 'selected' : ''}`}
-            aria-pressed={bill.participants.includes(p.id)} onClick={() => toggle(p.id)}>
-            <Avatar person={p} index={i} small/>
-            <span className="participant-label">
-              {p.name}{p.username && <> <small>@{p.username}</small></>}{p.id === user.id ? ' (you)' : ''}
-            </span>
-            {bill.participants.includes(p.id) && <Check size={15}/>}
-          </button>
-        ))}
-      </div><PayerPicker bill={bill} result={result} people={people} change={change} onProfile={onProfile}/></section>
+        <PayerPicker bill={bill} result={result} people={people} change={change} onProfile={onProfile}/></section>
       <section className="card"><div className="section-heading"><h2>Passengers’ shares</h2><span className="badge">Split equally · {passengers.length} {passengers.length === 1 ? 'person' : 'people'}</span></div>{passengers.map((p, i) => <div className="share-preview" key={p.id}><Avatar person={p} index={i}/><div className="row-description"><strong>{p.name}{p.id === user.id && ' (you)'}</strong><small>{result.balances[p.id] > 0 ? 'Receives ' + money(result.balances[p.id]) : result.balances[p.id] < 0 ? 'Still pays ' + money(-result.balances[p.id]) : 'Already covered'}</small></div><strong>{money(result.shares[p.id]?.total || 0)}</strong></div>)}<p className="footnote">When the fare doesn’t divide exactly, a leftover paisa goes to the first selected passengers. The shares always add up to the fare.</p></section>
     </div><aside className="editor-summary"><section className="card summary-card"><h2>The fare, settled</h2><div className="breakdown"><div><span>Total fare</span><strong>{money(result.total)}</strong></div><div><span>People in the car</span><strong>{passengers.length}</strong></div></div>{validationError && <p className="inline-error">{validationError}</p>}<TransferSummary result={result} people={people}/>{result.complete && <p className="muted" data-testid="ride-to-collect">Total repayments: {money(result.transfers.reduce((sum, t) => sum + t.amount, 0))}</p>}<button className="button primary full" disabled={busy || !!validationError || !result.complete || !receiversReady(result, people)} onClick={() => save(true)}>{busy ? <Loader2 className="spin" size={17}/> : <Send size={17}/>} Send ride shares</button><button className="button full" disabled={busy||!autosave.canSave} onClick={() => save(false)}><Save size={17}/> Save as draft</button><p className="footnote">Each passenger sees who to pay. Each payer sees everyone who owes them money.</p></section></aside></div>
   </>;

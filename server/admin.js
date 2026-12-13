@@ -4,6 +4,7 @@ import {randomUUID,randomInt} from 'node:crypto';
 import {calculate,money} from '../shared/calculations.js';
 import {confirmedAmount,payableAmount,pendingAmount,offsetAmount} from '../shared/payments.js';
 import {guestLabel} from '../shared/guests.js';
+import {normalizeUsername} from '../shared/identity.js';
 import {reminderQuote,reminderBalance} from './reminders.js';
 import {reminderQuotes} from './reminder-quotes.js';
 import {lockLedgerUsers} from './ledger-locks.js';
@@ -226,12 +227,13 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
   return {recipients,preview,confirm,next,take,ack,batch};
 }
 
-export function mountAdmin(api,db,reminders,photos){
+export function mountAdmin(api,db,reminders,photos,event){
   const router=express.Router();
   router.use(async(req,res,next)=>{
     res.set('Cache-Control','private, no-store');
     const authorized=isAdmin(req.user);
-    const operation=req.path.startsWith('/batches/')?(req.method==='POST'?'confirm batch':'view batch'):
+    const operation=req.method==='PATCH'&&/^\/users\/[^/]+\/username$/.test(req.path)?'change username':
+      req.path.startsWith('/batches/')?(req.method==='POST'?'confirm batch':'view batch'):
       ({'/ledger':'view ledger','/preview':'preview batch','/reminder-recipients':'list reminder recipients','/history':'view history','/users':'search registered users'}[req.path]||'unknown operation');
     await audit(db,req.user.id,authorized?'admin access':'admin access denied',{operation});
     if(!authorized)return res.status(403).json({error:'Admin access required.'});
@@ -249,6 +251,22 @@ export function mountAdmin(api,db,reminders,photos){
   });
   router.put('/users/:id/photo',photoBody,(req,res)=>photos.write(req,res,req.params.id,true));
   router.delete('/users/:id/photo',(req,res)=>photos.write(req,res,req.params.id,true));
+  router.patch('/users/:id/username',async(req,res)=>{
+    const username=normalizeUsername(req.body?.username);
+    const actorId=req.user.id, targetId=req.params.id;
+    await db.transaction(async()=>{
+      // Serialize with changes to the acting account's admin authorization.
+      const actor=await db.update('users',{id:actorId,claimed:true,email_verified:true,is_admin:true},{$inc:{admin_username_revision:1}});
+      if(!actor.matchedCount)fail(403,'Admin access required.');
+      const target=await db.one('users',{id:targetId,claimed:true},{projection:{username:1}});
+      if(!target)fail(404,'Registered user not found.');
+      if(target.username===username)return;
+      await db.update('users',{id:targetId},{$set:{username}});
+      await audit(db,actorId,'username changed',{subject:targetId,previousUsername:target.username??null,username});
+      await event(targetId,null,`An admin changed your username to @${username}.`);
+    });
+    res.json({id:targetId,username});
+  });
   router.get('/ledger',async(req,res)=>res.json(await db.transaction(()=>ledger(db,req.query))));
   router.get('/reminder-recipients',async(_req,res)=>res.json(await reminders.recipients()));
   router.post('/preview',async(req,res)=>res.json(await reminders.preview(req.user.id,req.body?.recipients)));

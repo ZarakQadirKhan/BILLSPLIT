@@ -573,6 +573,11 @@ export default function App({voiceServices}={}) {
               user={user}
               onBack={() => nav.back({screen:"bills"})}
               onEdit={() => nav.openEditor(detail)}
+              onEnableClaims={()=>run(async()=>{
+                await request(`/bills/${detail.id}/claim-code`,{method:'POST',body:{version:detail.version}});
+                await refresh({sync:false});
+              })}
+              onRefreshClaims={()=>refresh({sync:false})}
               onAction={(debt, type) =>
                 type === "accept"
                   ? run(() => action(debt, type))

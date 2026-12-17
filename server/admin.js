@@ -9,6 +9,7 @@ import {reminderQuote,reminderBalance} from './reminders.js';
 import {reminderQuotes} from './reminder-quotes.js';
 import {lockLedgerUsers} from './ledger-locks.js';
 import {hash} from './whatsapp/meta.js';
+import {billShareText} from './whatsapp/bill-claims.js';
 
 const HOUR=3600000, RELAY_INTERVAL=5*60000;
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
@@ -158,14 +159,14 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
   async function expire(){
     // Past the handoff boundary a crash or timeout may conceal a successful send.
     for(const [status,filter,next,reason] of [
-      ['dispatching',{started:{$lt:timestamp()-120000}},'uncertain','No Gateway result. Check the private chat before sending another reminder.'],
-      ['queued',{$or:[{expiresAt:{$lte:clock()}},{expiresAt:{$exists:false},createdAt:{$lt:new Date(timestamp()-HOUR)}}]},'skipped','Relay did not collect this reminder before it expired.']
+      ['dispatching',{started:{$lt:timestamp()-120000}},'uncertain','No Gateway result. Check the private chat before sending again.'],
+      ['queued',{$or:[{expiresAt:{$lte:clock()}},{expiresAt:{$exists:false},createdAt:{$lt:new Date(timestamp()-HOUR)}}]},'skipped','Relay did not collect this message before it expired.']
     ]){
-      const stale=await db.many('reminder_jobs',{status,...filter},{projection:{id:1,actor:1,batch:1},limit:50});
+      const stale=await db.many('reminder_jobs',{status,...filter},{projection:{id:1,actor:1,batch:1,kind:1,billId:1},limit:50});
       for(const job of stale){
         await db.transaction(async()=>{
           const change=await db.update('reminder_jobs',{id:job.id,status,...filter},{$set:{status:next,reason}});
-          if(change.modifiedCount)await audit(db,job.actor,'reminder '+next,{batch:job.batch,job:job.id,reason});
+          if(change.modifiedCount)await audit(db,job.actor,job.kind==='bill-share'?'bill share '+next:'reminder '+next,{batch:job.batch,bill:job.billId,job:job.id,reason});
         });
       }
     }
@@ -175,9 +176,24 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
     const [j]=await db.many('reminder_jobs',{status:'queued'},{sort:{createdAt:1,id:1},limit:1,projection:{id:1,_id:0}});
     return {job:j?.id||null};
   }
+  async function takeBillShare(job){
+    const row=await db.one('bills',{id:job.billId,status:'published','data.participants':job.user});
+    const recipient=await db.one('users',{id:job.user,claimed:true});
+    const linked=await db.update('wa_links',{userId:job.user,binding:job.binding},{$inc:{billShareChecks:1}});
+    const link=linked.matchedCount&&await db.one('wa_links',{userId:job.user,binding:job.binding});
+    const phone=link&&pilotNumbers.get(link.id);
+    if(!row||!recipient||!phone||timestamp()>=Number(job.expiresAt)){
+      await db.update('reminder_jobs',{id:job.id,status:'queued'},{$set:{status:'skipped',reason:'Bill or verified WhatsApp link unavailable, or message expired.'}});
+      return {done:true};
+    }
+    const receipt=randomUUID(),text=await billShareText(db,row,job.user);
+    await db.update('reminder_jobs',{id:job.id,status:'queued'},{$set:{status:'dispatching',started:timestamp(),receipt}});
+    return {id:job.id,receipt,to:'+'+phone,text,validUntil:timestamp()+15000};
+  }
   async function take(id){
     return db.transaction(async()=>{
       const job=await db.one('reminder_jobs',{id,status:'queued'});if(!job)return {done:true};
+      if(job.kind==='bill-share')return takeBillShare(job);
       // Serialize the final ledger read with publication, repayments and offsets.
       const actor=await db.one('users',{id:job.actor});
       const debtor=await db.one('users',{id:job.user});
@@ -220,7 +236,7 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
       const reason=status==='uncertain'?'Gateway outcome unknown. Inspect the one-to-one WhatsApp chat before any new send.':
         status==='failed'?'Relay could not send within its local allowlist or Gateway configuration.':null;
       await db.update('reminder_jobs',{id},{$set:{status,reason,...status==='accepted'?{outboundId}:{}}});
-      await audit(db,j.actor,'relay '+status,{batch:j.batch,job:id});
+      await audit(db,j.actor,j.kind==='bill-share'?'bill share '+status:'relay '+status,{batch:j.batch,bill:j.billId,job:id});
     });
   }
   async function batch(id){await expire();const b=await db.one('reminder_batches',{id});if(!b)fail(404,'Batch unavailable.');return view(b);}

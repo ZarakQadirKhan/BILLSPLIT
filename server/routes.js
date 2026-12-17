@@ -24,6 +24,7 @@ import {mountAdmin,createAdminReminders,isAdmin} from './admin.js';
 import {createProfilePhotos,photoBody,photoFields} from './profile-photos.js';
 import { mountFriends, pendingFriendRequests } from './friends.js';
 import { readScoreboard } from './scoreboard.js';
+import {createBillClaims} from './whatsapp/bill-claims.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('hex');
@@ -31,7 +32,8 @@ const now = () => new Date().toISOString();
 const fail = (message, status = 400) => { const error = Error(message); error.status = status; throw error; };
 const clean = (value, max = 200) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const publicUser = row => ({ id: row.id, name: row.name, username: row.username || null, claimed: !!row.claimed, ...photoFields(row), paymentDetails: row.payment_details || '' });
-const billResult = row => ({ ...row.data, id: row.id, creatorId: row.creator_id, status: row.status, version: row.version, createdAt: row.created_at, publishedAt: row.published_at || null });
+const billResult = row => ({ ...row.data, id: row.id, creatorId: row.creator_id, status: row.status, version: row.version, createdAt: row.created_at, publishedAt: row.published_at || null,
+  ...row.status==='draft'&&row.claim_code?{claimCode:row.claim_code}:{} });
 const debtResult = row => ({ ...row, paymentStatus: row.status === 'confirmed' ? 'paid' : row.status === 'marked_paid' ? 'pending_confirmation' : 'unpaid' });
 
 export async function createApi(dataDirectory, options = {}) {
@@ -42,7 +44,7 @@ export async function createApi(dataDirectory, options = {}) {
   // One read-only SMTP handshake per server instance. No test messages are sent.
   if (options.background && mail.enabled) options.background(mail.verifySender());
   const getUser = id => db.one('users', { id });
-  const selfUser = row => ({ ...publicUser(row), isAdmin:isAdmin(row), email: row.email || '', emailVerified: !!row.email_verified, emailNotifications: row.email_notifications !== false, emailConfigured: mail.enabled, whatsAppPilot:pilot.enabled });
+  const selfUser = row => ({ ...publicUser(row), isAdmin:isAdmin(row), email: row.email || '', emailVerified: !!row.email_verified, emailNotifications: row.email_notifications !== false, emailConfigured: mail.enabled, whatsAppPilot:pilot.enabled, whatsAppClaims:claimEnabled });
   async function deliver() {
     const task = mail.flush().catch(() => { console.error('Email delivery deferred; notifications remain in the outbox.'); });
     if (options.background) options.background(task); else await task;
@@ -130,7 +132,9 @@ export async function createApi(dataDirectory, options = {}) {
   const assistant=createBillAssistant({db,knownPeople,validatePublication,publishSavedBill,payments,deliver,processVoice,clock:options.clock,
     model:options.assistant?.model??createAssistantModel(db),scanPhoto:options.assistant?.scanPhoto??createOpenAIReceiptScanner(db,{...options.openaiScanner,purpose:'assistant'})});
   const config=options.whatsapp?.config??pilotConfig();
-  const pilot=createPilot({db,assistant,clock:options.clock,...options.whatsapp,config});
+  const billClaims=createBillClaims(db,options.clock);
+  const pilot=createPilot({db,assistant,clock:options.clock,...options.whatsapp,config,billClaims:config.transport==='openclaw'?billClaims:null});
+  const claimEnabled=pilot.enabled&&config.transport==='openclaw';
   const reminders=createAdminReminders(db,config,pilot.enabled,options.clock);
   api.use('/whatsapp/relay',relayRouter(pilot,config,reminders));
   api.all('/whatsapp/webhook',express.raw({type:'application/json',limit:'1mb',inflate:false}),async(req,res)=>{
@@ -412,6 +416,11 @@ export async function createApi(dataDirectory, options = {}) {
   }
   api.post('/bills', async (req, res) => res.status(201).json(await saveBill(req)));
   api.put('/bills/:id', async (req, res) => res.json(await saveBill(req, req.params.id)));
+  api.post('/bills/:id/claim-code',async(req,res)=>{
+    if(!claimEnabled)fail('WhatsApp claims are unavailable.',503);
+    await billClaims.activate(req.user.id,req.params.id,req.body?.version);
+    res.json(billResult(await db.one('bills',{id:req.params.id,creator_id:req.user.id})));
+  });
   api.post('/bills/:id/discard',async(req,res)=>{
     const id=req.params.id,creator_id=req.user.id,version=req.body?.version;
     if(!Number.isSafeInteger(version)||version<1)fail('Refresh this draft and try again.');
@@ -470,6 +479,7 @@ export async function createApi(dataDirectory, options = {}) {
       }));
       if (notices.length) await db.insertMany('events', notices);
       await mail.queueBillShares(await db.many('debts', { bill_id: row.id }));
+      if(claimEnabled)await billClaims.queueFinal(row,config.recipients);
       return billResult(await db.one('bills', { id: row.id }));
     });
   }

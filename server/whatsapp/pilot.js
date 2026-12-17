@@ -1,7 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {hash,metaClient,ChannelError} from './meta.js';
 import {inboundContext} from '../assistant-inbound.js';
-import {renderResult} from './render.js';
+import {paginateMessage,renderResult} from './render.js';
 
 const DAY=86400000;
 const linkHelp='Open Paisay Dou and sign in. Generate a code on the linking screen and send the LINK message here.';
@@ -56,7 +56,7 @@ export function parseInbound(body,config){
   }
   return events;
 }
-export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfig(),enqueue,fetcher}){
+export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfig(),enqueue,fetcher,billClaims}){
   const relay=config.transport==='openclaw';
   const enabled=relay ? /^[a-f0-9]{64}$/.test(config.key||'') && config.recipients.length>0 &&
     config.recipients.every(n=>/^[1-9]\d{6,14}$/.test(n)) : pilotEnabled(config);
@@ -138,6 +138,10 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
       if(!link.more?.pages?.length||link.more.until<=now())return {pages:['There are no more pages. Send REVIEW to see the active bill.'],keep:true};
       if(job.pageWitness!==link.more.after)return {pages:['Reply directly to the last review page with NEXT.'],keep:true};
       return link.more;
+    }
+    if(billClaims&&job.input.kind==='text'&&!['yes','review','new bill','cancel','change','keep details'].includes(command)){
+      const claimReply=await billClaims.turn(job,link);
+      if(claimReply)return {pages:paginateMessage(claimReply)};
     }
     const authorizeChannel=async()=>{
       const access=await db.update('wa_links',{id:job.senderId,binding:job.binding},{$inc:{turns:1}});

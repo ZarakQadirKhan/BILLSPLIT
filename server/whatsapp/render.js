@@ -38,6 +38,10 @@ export function renderResult(result){
   if(review)lines.push(review.kind==='publish'?'Reply YES to send this bill. Use WhatsApp’s Reply on this message, or describe a change.':'Reply YES to report this external payment, or describe a change.');
   // Paginate on user demand. Confirmation becomes available only after Meta
   // acknowledges the final page, including all allocations.
+  return paginateMessage(lines);
+}
+
+export function paginateMessage(lines){
   const chars=[...lines.filter(Boolean).join('\n')],pages=[];
   for(let start=0;start<chars.length;start+=3500)pages.push(chars.slice(start,start+3500).join(''));
   return pages.length?pages:['Open Paisay Dou to continue.'];

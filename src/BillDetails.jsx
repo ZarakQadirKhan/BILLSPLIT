@@ -29,12 +29,15 @@ export default function BillDetails({
   onEdit,
   onAction,
   onCopy,
+  onEnableClaims,
+  onRefreshClaims,
   onRepeat,
   outing,
   onOpenOuting,
   onMoveOuting,
   onOffsets, offline=false,
 }) {
+  const [openingClaims,setOpeningClaims]=React.useState(false);
   const isRide = bill.kind === "ride";
   const result = calculate(bill),
     isPayer = result.payments.some(p => p.personId === user.id),
@@ -82,12 +85,36 @@ export default function BillDetails({
         <div className="notice">
           <AlertCircle size={18} />
           <span>
-            This draft is only visible to you. Shares have not been sent.
+            {bill.claimCode?'Invited participants can claim available items on WhatsApp. The full draft is only visible to you.':'This draft is only visible to you. Shares have not been sent.'}
           </span>
         </div>
       )}
       <div className="editor-layout">
         <div className="editor-main">
+          {!isRide&&bill.status==='draft'&&bill.creatorId===user.id&&(user.whatsAppClaims||bill.claimCode)&&
+            <section className="card">
+              <h2>WhatsApp item claims</h2>
+              {bill.claimCode ? <>
+                <p>Share <strong>BILL {bill.claimCode}</strong> with participants. Only selected participants with a linked WhatsApp account can use it. They see the quantities still available.</p>
+                <div className="action-row">
+                  <button className="button" onClick={()=>onCopy('BILL '+bill.claimCode)}><Copy size={16}/> Copy bill code</button>
+                  <button className="button" disabled={offline} onClick={onRefreshClaims}>Refresh assignments</button>
+                </div>
+                <ul>
+                  {bill.items.map(item=>{
+                    const assigned=item.allocations.filter(a=>a.quantity>0);
+                    const left=Math.max(0,item.quantity-assigned.reduce((sum,a)=>sum+a.quantity,0));
+                    return <li key={item.id}><strong>{item.name}</strong>{assigned.map(a=><span key={a.personId}> · {Number(a.quantity.toFixed(6))} × {person(a.personId).name}</span>)}{left>0.000001&&<span> · {Number(left.toFixed(6))} unassigned</span>}</li>;
+                  })}
+                </ul>
+                <p>Review or change assignments in the editor before sending. Linked participants will receive their final share on WhatsApp.</p>
+                <button className="button" onClick={onEdit}><Pencil size={16}/> Edit assignments</button>
+              </> : <>
+                <p>Choose your friends in the editor and leave the items they’ll claim unassigned.</p>
+                <button className="button" disabled={offline||openingClaims||!onEnableClaims||result.unassignedUnits<=0.000001||!bill.participants.some(id=>id!==user.id&&person(id).claimed)}
+                  onClick={async()=>{setOpeningClaims(true);try{await onEnableClaims();}finally{setOpeningClaims(false);}}}>Create WhatsApp bill code</button>
+              </>}
+            </section>}
           {isPayer && bill.status !== "draft" && (
             <section className="payer-banner">
               <div>

@@ -19,6 +19,7 @@ import {
   Utensils,
   Car,
   MapPin,
+  Trash2,
 } from "lucide-react";
 import {
   calculate, billAudience,
@@ -178,6 +179,18 @@ export default function App({voiceServices}={}) {
   const guestView=g=>({...g,rawName:g.name,name:guestLabel(g)});
   const ownGuests=(state?.guests||[]).map(guestView);
   const editorPeople=[...people,...ownGuests];
+  const historicalGuests=(state?.billGuests||[]).map(guestView);
+  const [deletingGuest,setDeletingGuest]=useState(null);
+  async function removeGuest(guest){
+    if(deletingGuest||!window.confirm(`Delete ${guest.rawName} from your guest list? Their existing bills and balances will stay available.`))return;
+    setDeletingGuest(guest.id);
+    try{
+      await request('/guests/'+encodeURIComponent(guest.id),{method:'DELETE'});
+      await refresh();
+      notify('Guest deleted from your list');
+    }catch(e){setError(e.message);}
+    finally{setDeletingGuest(null);}
+  }
   async function addGuest(name){
     const guest=connection.storageError&&!connection.offline?
       await request('/guests',{method:'POST',body:{id:newGuestId(),name}}):await queueGuest(user.id,name);
@@ -186,7 +199,7 @@ export default function App({voiceServices}={}) {
     if(!connection.offline)void refresh();
     return guest;
   }
-  const visiblePeople=[...editorPeople,...(state?.billGuests||[]).map(guestView)];
+  const visiblePeople=[...editorPeople,...historicalGuests];
   const person = (personId) =>
     visiblePeople.find((p) => p.id === personId) || { name: "Friend", id: personId };
   const outstanding = debts.filter((d) => d.status !== "confirmed");
@@ -531,7 +544,8 @@ export default function App({voiceServices}={}) {
               initialVoice={nav.voice}
               onAddMoreVoice={nav.voice&&!connection.offline ? ()=>nav.open({screen:'overview',correctDraftId:editor._localDraftId},{replace:true}) : undefined}
               outings={outings}
-              people={editorPeople.filter(p=>p.guest||(!editor.outingId||outings.find(o=>o.id===editor.outingId)?.members.includes(p.id))&& (p.claimed||editor.participants.includes(p.id)))}
+              people={[...editorPeople,...historicalGuests.filter(p=>billAudience(editor).includes(p.id))]
+                .filter(p=>p.guest||(!editor.outingId||outings.find(o=>o.id===editor.outingId)?.members.includes(p.id))&& (p.claimed||editor.participants.includes(p.id)))}
               user={user}
               onProfile={() => setModal({ type: "profile" })}
               onClose={() => nav.back()}
@@ -683,6 +697,20 @@ export default function App({voiceServices}={}) {
               {view === "friends" && (
                 <>
                 <FriendRequests visiblePeople={people} offline={connection.offline} requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
+                {ownGuests.length>0&&<section className="card">
+                  <div className="section-heading"><h2>Guests</h2></div>
+                  <div className="friends-grid">
+                    {ownGuests.map(guest=><div className="card friend-card" key={guest.id}>
+                      <div className="friend-top"><Avatar person={guest}/><span className="badge">{guest.pending?'Guest · Sync pending':'Guest'}</span></div>
+                      <h3>{guest.rawName}</h3>
+                      <button className="button danger full" type="button" aria-label={`Delete guest ${guest.rawName}`}
+                        disabled={connection.offline||guest.pending||!!deletingGuest} onClick={()=>removeGuest(guest)}>
+                        <Trash2 size={16}/> {deletingGuest===guest.id?'Deleting…':'Delete guest'}
+                      </button>
+                    </div>)}
+                  </div>
+                  {connection.offline&&<p className="footnote">Connect to delete a guest.</p>}
+                </section>}
                 <Scoreboard rows={state.scoreboard} people={people} userId={user.id}/>
                 <div className="friends-grid">
                   {people

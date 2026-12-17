@@ -27,8 +27,11 @@ export async function syncGuests(auth,store=offlineStore,fetcher=fetch){
       const response=await fetcher('/api/guests',{method:'POST',headers:{Authorization:'Bearer '+auth.token,'Content-Type':'application/json'},
         body:JSON.stringify({id:row.id,name:row.guest.name}),signal:AbortSignal.timeout(10000)});
       if(response.status===401){await store.invalidate(auth.token);throw Error('Sign in again.');}
-      if(!response.ok||(await response.json()).id!==row.id)throw Error('Guest sync pending.');
+      if(!response.ok)throw Error('Guest sync pending.');
+      const guest=await response.json();
+      if(guest.id!==row.id)throw Error('Guest sync pending.');
       await store.transaction(['guest_queue'],async(t,r)=>{
+        if(guest.removed){await r(t('guest_queue').delete(row.id));return;}
         if(await r(t('guest_queue').get(row.id)))await r(t('guest_queue').put({...row,synced:true}));
       });
     }catch{pending.add(row.id);}

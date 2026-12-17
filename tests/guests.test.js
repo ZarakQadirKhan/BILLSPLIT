@@ -10,6 +10,7 @@ import {enqueue} from '../src/offline/outbox.js';
 import {syncOutbox} from '../src/offline/sync.js';
 import {queueDailyReminders} from '../server/reminders.js';
 import {receiptPatch} from '../server/assistant-drafts.js';
+import {PUBLICATION_VERSION,publicationPayload} from '../shared/publication.js';
 
 test('exact names resolve only when unique; similar names need a choice; receipt staff and shop labels cannot assign a share',()=>{
   const guest={id:newGuestId(),name:'Adeel',guest:true},friend={id:'adil',name:'Adil',username:'adil'};
@@ -96,4 +97,36 @@ test('offline guest creation, draft reload, lost response and worker replay publ
     await store.bind((await app.call('/state','owner')).data,'owner');assert.equal((await store.list('guest_queue','owner')).length,0);
     await assert.rejects(queueGuest('other','Passenger',store),/Reopen your profile/);
   }finally{await store.close();await app.close();}
+});
+
+test('only the owner can delete a guest, with existing drafts and repayments preserved',async()=>{
+  const app=await offlineServer();
+  try{
+    await app.user('owner');await app.user('stranger');
+    const id=newGuestId(),sameName=newGuestId(),name='Ali';
+    await app.call('/guests','owner',{id,name});
+    await app.call('/guests','owner',{id:sameName,name});
+    const published=await app.publish('owner',id,10000);
+    const bill=app.bill('owner',id,15000);
+    const saved=await app.call('/bills','owner',{bill});
+    assert.equal(saved.status,201);
+    const deleteAs=actor=>fetch(app.base+'/api/guests/'+id,{method:'DELETE',headers:{Authorization:'Bearer '+actor}});
+    const debts=await app.db.many('debts',{bill_id:published.id});
+    assert.equal((await deleteAs('stranger')).status,404);
+    assert.equal((await deleteAs('owner')).status,200);
+    assert.equal((await deleteAs('owner')).status,200);
+    assert.equal((await app.call('/guests','owner',{id,name})).data.removed,true);
+    const {data:state}=await app.call('/state','owner');
+    assert.deepEqual(state.guests.map(g=>g.id),[sameName]);
+    assert.deepEqual(state.billGuests.map(g=>[g.id,g.name]),[[id,name]]);
+    assert.deepEqual(await app.db.many('debts',{bill_id:published.id}),debts);
+    assert.equal((await app.call('/bills','owner',{bill})).status,400);
+    const queued=await app.call('/offline-publications','owner',{
+      ...publicationPayload(bill,{id:saved.data.id,version:saved.data.version}),schemaVersion:PUBLICATION_VERSION,requestId:crypto.randomUUID()
+    });
+    assert.equal(queued.status,200,JSON.stringify(queued.data));
+    assert.equal(queued.data.bill.status,'published');
+    const paid=await app.call('/repayments/received','owner',{debtIds:[debts[0].id],amountCents:2000,requestId:crypto.randomUUID()});
+    assert.equal(paid.status,201);
+  }finally{await app.close();}
 });

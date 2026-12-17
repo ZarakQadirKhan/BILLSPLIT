@@ -1,6 +1,6 @@
 import {relayRouter} from './whatsapp/relay.js';
 import {isGuestId,guestCreditorMessage} from '../shared/guests.js';
-import {saveGuest,guestProfile} from './guests.js';
+import {activeGuests,deleteGuest,guestProfile,lockNewBillGuests,saveGuest} from './guests.js';
 import express from 'express';
 import {createPilot,pilotConfig} from './whatsapp/pilot.js';
 import {webhook} from './whatsapp/webhook.js';
@@ -76,7 +76,7 @@ export async function createApi(dataDirectory, options = {}) {
   }
   async function knownBillPeople(owner){
     const known=await knownPeople(owner);
-    for(const guest of await db.many('guests',{owner_id:owner}))known.add(guest.id);
+    for(const guest of await db.many('guests',{owner_id:owner,...activeGuests}))known.add(guest.id);
     return known;
   }
   async function checkOuting(outingId,userId,participants) {
@@ -216,6 +216,10 @@ export async function createApi(dataDirectory, options = {}) {
   api.get('/people/:id/photo/:version',photos.read);
   mountAdmin(api,db,reminders,photos,event);
   api.post('/guests', async(req,res)=>res.json(await saveGuest(db,req.user.id,req.body)));
+  api.delete('/guests/:id',async(req,res)=>{
+    await deleteGuest(db,req.user.id,req.params.id);
+    res.json({ok:true});
+  });
   api.use('/assistant',(req,res,next)=>String(req.body?.conversationId||req.path.slice(1)).startsWith('wa-')?res.sendStatus(403):next());
   api.get('/assistant/:conversationId',async(req,res)=>res.json(await assistant.state({account:req.user,conversationId:req.params.conversationId})));
   for(const action of ['turn','confirm']){
@@ -233,7 +237,7 @@ export async function createApi(dataDirectory, options = {}) {
     if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string'||id.length>100)) fail('Choose up to 100 people for voice processing.');
     const known=await knownPeople(req.user.id);
     const people=await db.many('users',{id:{$in:ids.filter(id=>known.has(id))}});
-    people.push(...(await db.many('guests',{owner_id:req.user.id,id:{$in:ids}})).map(guestProfile));
+    people.push(...(await db.many('guests',{owner_id:req.user.id,id:{$in:ids},...activeGuests})).map(guestProfile));
     const controller=new AbortController();
     const disconnect=()=>controller.abort();
     res.once('close',disconnect);
@@ -264,8 +268,9 @@ export async function createApi(dataDirectory, options = {}) {
       for (const row of rows) { visible.add(row.creator_id); for (const p of row.participants) visible.add(p); }
       for(const outing of outings)for(const id of outing.members)visible.add(id);
       const people = await db.many('users', { id: { $in: [...visible] } });
-      const guests=await db.many('guests',{owner_id:userId});
-      const billGuests=await db.many('guests',{id:{$in:[...visible].filter(isGuestId)},owner_id:{$ne:userId}});
+      const guests=await db.many('guests',{owner_id:userId,...activeGuests});
+      const activeGuestIds=new Set(guests.map(guest=>guest.id));
+      const billGuests=await db.many('guests',{id:{$in:[...visible].filter(id=>isGuestId(id)&&!activeGuestIds.has(id))}});
       const debts = await db.many('debts', { bill_id: { $in: rows.map(row => row.id) } });
       const repayments = await db.many('repayments', { $or: [{ debtor_id: userId }, { creditor_id: userId }] }, { sort: { created_at: -1 } });
       const events = await db.many('events', { user_id: userId }, { sort: { created_at: -1 }, limit: 200 });
@@ -406,6 +411,7 @@ export async function createApi(dataDirectory, options = {}) {
       const audience = billAudience(bill);
       await checkOuting(bill.outingId,req.user.id,audience);
       for (const p of audience) if (!known.has(p) && !priorParticipants.includes(p)) fail('Choose people from your friends list.');
+      await lockNewBillGuests(db,req.user.id,audience,priorParticipants);
       const people = await db.updateMany('users', { id: { $in: audience } }, { $inc: { bill_revision: 1 } });
       if (people.matchedCount !== audience.filter(id=>!isGuestId(id)).length) fail('A participant changed their profile. Refresh your friends list.', 409);
       const billId = existing?.id || draftKey || randomUUID();
@@ -518,10 +524,11 @@ export async function createApi(dataDirectory, options = {}) {
         await lockLedgerUsers(db,[req.user.id,...billAudience(payload.bill)]);
         const key=operationId(req.user.id,req.body.requestId),prior=await db.one('offline_publications',{id:key});
         if(prior){if(prior.fingerprint!==digest)throw Object.assign(Error('Conflict'),{status:409,category:'payload_conflict'});return publicationResult(prior);}
+        const base=payload.base&&await db.one('bills',{id:payload.base.id,creator_id:req.user.id});
+        if(payload.base&&(!base||base.status!=='draft'||base.version!==payload.base.version))throw Object.assign(Error('Draft changed'),{status:409,category:'draft_conflict'});
         const known=await knownBillPeople(req.user.id);
-        if(billAudience(payload.bill).some(id=>!known.has(id)))throw Object.assign(Error('Friend changed'),{status:422,category:'friend_changed'});
+        if(billAudience(payload.bill).some(id=>!known.has(id)&&!(isGuestId(id)&&base?.participants.includes(id))))throw Object.assign(Error('Participant changed'),{status:422,category:'friend_changed'});
         try{await checkOuting(payload.bill.outingId,req.user.id,billAudience(payload.bill));}catch{throw Object.assign(Error('Outing changed'),{status:422,category:'outing_changed'});}
-        if(payload.base){const base=await db.one('bills',{id:payload.base.id,creator_id:req.user.id});if(!base||base.status!=='draft'||base.version!==payload.base.version)throw Object.assign(Error('Draft changed'),{status:409,category:'draft_conflict'});}
         const receivers=calculate(payload.bill).transfers.map(t=>t.creditorId);
         if(receivers.some(isGuestId))throw Object.assign(Error(guestCreditorMessage),{status:422,category:'guest_creditor'});
         const joined=await db.many('users',{id:{$in:[...new Set(receivers)]},claimed:true});

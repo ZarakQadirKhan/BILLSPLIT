@@ -1,5 +1,5 @@
 import {CREATE_GUEST,newGuestId,guestLabel} from '../shared/guests.js';
-import {guestProfile,saveGuest} from './guests.js';
+import {activeGuests,guestProfile,lockNewBillGuests,saveGuest} from './guests.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {billAudience,money,calculate} from '../shared/calculations.js';
 import {canonical} from '../shared/publication.js';
@@ -59,7 +59,8 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
   async function profiles(user,row){
     const ids=await knownPeople(user);
     const users=await db.many('users',{id:{$in:[...ids,...(row?.participants||[])]},$or:[{claimed:true},{id:{$in:row?.participants||[]}}]},{projection:{id:1,name:1,username:1,claimed:1,_id:0}});
-    return [...users,...(await db.many('guests',{owner_id:user})).map(guestProfile)];
+    const guests=await db.many('guests',{owner_id:user,$or:[activeGuests,{id:{$in:row?.participants||[]}}]});
+    return [...users,...guests.map(guestProfile)];
   }
   function scope(account,conversationId){
     if(!account?.id)fail('Sign in first.',401);
@@ -247,6 +248,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
     if(updated.bill.tax.confirmed)s.receiptOptions=[];
     const data=draftSnapshot(updated.bill),participants=billAudience(data).filter(Boolean);
     if(participants.some(id=>!people.some(p=>p.id===id)&&!row?.participants.includes(id)))fail('Choose people from your eligible friends.');
+    await lockNewBillGuests(db,user.id,participants,row?.participants);
     if(row){
       const changed=await db.update('bills',{id:row.id,creator_id:user.id,version:row.version,status:'draft'},{$set:{data,participants},$inc:{version:1}});
       if(!changed.matchedCount)fail('Your draft changed. Reopen it before applying this edit.',409);

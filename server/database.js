@@ -93,7 +93,7 @@ export async function openDatabase(_directory, options = {}) {
           await this.update('ai_budget', { id: 'openai-lifetime' }, { $inc: { chargedNano: chargedNano - row.reservedNano } });
         });
       },
-      claimEmail: () => mongo.collection('email_outbox').findOneAndUpdate({ kind: { $ne: 'reminder' }, $or: [{ status: 'pending', retry_at: { $lte: new Date() } }, { status: 'sending', lease_until: { $lt: new Date() } }] }, { $set: { status: 'sending', lease_until: new Date(Date.now() + 60000) }, $inc: { attempts: 1 } }, { returnDocument: 'after', sort: { created_at: 1 }, projection: { _id: 0 } }),
+      claimEmail: kinds => mongo.collection('email_outbox').findOneAndUpdate({ kind: { $in: kinds }, $or: [{ status: 'pending', retry_at: { $lte: new Date() } }, { status: 'sending', lease_until: { $lt: new Date() } }] }, { $set: { status: 'sending', lease_until: new Date(Date.now() + 60000) }, $inc: { attempts: 1 } }, { returnDocument: 'after', sort: { created_at: 1 }, projection: { _id: 0 } }),
       async reserveEmailAttempt(limit) {
         const cutoff = new Date(Date.now() - 86400000);
         const row = await mongo.collection('mail_control').findOneAndUpdate({ _id: 'budget' }, [

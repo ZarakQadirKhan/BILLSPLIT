@@ -15,7 +15,8 @@ const definitions={
   answer_fields:{description:'Answer pending structured questions by key. For selects use the exact option value, for money use rupees.',schema:object({answers:list(object({key:text,value:text}),30)})},
   preview:{description:'Calculate and review the active draft. Cannot publish it.',schema:object({})},
   balances:{description:'Read current authorized balances or pending reports. Optionally filter friend and bill by name or ID.',schema:object({view:choice('I owe','Owed to me','Outstanding','Pending'),friend:optional(text),bill:optional(text)})},
-  prepare_repayment:{description:'Prepare a report of an external transfer. Use explicit recipient, amount and bill selections; null means missing. Empty bills means no bill specified.',schema:object({recipient:optional(text),amountCents:optional(number),bills:list(text,50)})},
+  prepare_repayment:{description:'Report money the speaker sent to someone else. Use explicit recipient, amount and bill selections; null means missing. Empty bills means no bill specified.',schema:object({recipient:optional(text),amountCents:optional(number),bills:list(text,50)})},
+  prepare_received_payment:{description:'Review money someone else repaid to the speaker. For “Emaan paid me for Doomsday” or “Emaan to me”, payer is Emaan. Use any named bill and explicit amount. Use null for an unstated amount so the server can offer the outstanding share for confirmation. Continue this tool when a follow-up answers an incoming payment question.',schema:object({payer:optional(text),amountCents:optional(number),bills:list(text,50)})},
   help:{description:'Explain an existing Paisay Dou feature from the server help catalog.',schema:object({topic:choice('bills','discounts','rides','payments','offsets','claiming','privacy','friends','recovery')})},
   ask:{description:'Ask one essential clarification if no other tool can progress, especially bill payer versus external repayment.',schema:object({question:text})},
 };
@@ -32,7 +33,8 @@ export function createAssistantModel(db,options={}){
   const budget=openAIBudget(options.budgetUsd);
   return async (message,context,signal=AbortSignal.timeout(55000))=>{
     if(!key||!budget)throw Error('AI is unavailable. Continue in the bill editor.');
-    const common={model:FORMAT_MODEL,instructions,input:JSON.stringify({message,context}),parallel_tool_calls:false,tool_choice:'required',
+    const paymentDirection=' For “they paid me”, “I received payment from them”, and “them to me”, use prepare_received_payment. For “I paid them” use prepare_repayment. Keep the known person, amount and bill from the conversation and let the server review the payment. A bill name in that request identifies an existing bill. ';
+    const common={model:FORMAT_MODEL,instructions:instructions+paymentDirection,input:JSON.stringify({message,context}),parallel_tool_calls:false,tool_choice:'required',
       tools:Object.entries(definitions).map(([name,d])=>({type:'function',name,description:d.description,strict:true,parameters:wireSchema(d.schema)}))};
     async function post(path,body){
       const r=await send('https://api.openai.com/v1/responses'+path,{method:'POST',signal,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(body)});

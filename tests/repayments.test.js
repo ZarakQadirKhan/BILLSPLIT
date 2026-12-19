@@ -6,7 +6,7 @@ import {MongoMemoryReplSet} from 'mongodb-memory-server-core';
 import {createApi} from '../server/api.js';
 import {confirmedAmount,pendingAmount,payableAmount,remainingAmount} from '../shared/payments.js';
 
-test('partial and combined repayments are atomic, private, bounded, retry-safe and emailed accurately',async t=>{
+test('partial and combined repayments are atomic, private, bounded and email only rejections',async t=>{
   const replica=await MongoMemoryReplSet.create({replSet:{count:1}}),sent=[];
   const {api,db}=await createApi(undefined,{uri:replica.getUri(),databaseName:'repayments_test',mail:{enabled:true,from:'sender@example.test',baseUrl:'https://example.test',transport:{async sendMail(m){sent.push(m);return {messageId:m.messageId};}}}});
   const app=express();app.use('/api',api);const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
@@ -33,7 +33,7 @@ test('partial and combined repayments are atomic, private, bounded, retry-safe a
   assert.equal((await report(['first'],120001,'overpayment')).status,409);
   const first=await report(['first'],50000,'first-payment');assert.equal(first.status,201);const p=first.data;
   assert.equal(pendingAmount(await read('first')),50000);assert.equal(payableAmount(await read('first')),70000);assert.equal(remainingAmount(await read('first')),120000);
-  const emailCount=sent.length;
+  const emailCount=sent.length;assert.equal(emailCount,0);
   assert.equal((await report(['first'],50000,'first-payment')).data.id,p.id);assert.equal(sent.length,emailCount);
   assert.equal((await report(['first'],40000,'first-payment')).status,409);
   assert.equal((await decide(p,'confirm',alice.token)).status,403);
@@ -41,8 +41,7 @@ test('partial and combined repayments are atomic, private, bounded, retry-safe a
   assert.equal((await decide(p)).status,200);
   assert.equal(confirmedAmount(await read('first')),50000);assert.equal(payableAmount(await read('first')),70000);assert.equal((await read('first')).status,'accepted');
   assert.equal((await decide(p)).status,409);
-  assert.deepEqual(sent.slice(-2).map(m=>m.to).sort(),['alice@example.test','bob@example.test']);
-  assert.ok(sent.slice(-2).every(m=>/500\.00/.test(m.text)&&/700\.00/.test(m.text)),'confirmation explains this amount and remaining balance');
+  assert.equal(sent.length,emailCount);
   const second=(await report(['first'],20000,'second-payment')).data;
   const third=(await report(['first'],50000,'third-payment')).data;
   assert.equal(payableAmount(await read('first')),0);assert.equal((await report(['first'],1,'extra-payment')).status,409);
@@ -58,7 +57,9 @@ test('partial and combined repayments are atomic, private, bounded, retry-safe a
   await decide(combined,'reject');assert.equal(payableAmount(await read('a')),40000);assert.equal(payableAmount(await read('b')),60000);
   const retry=(await report(['a','b'],70000,'combined-retry')).data;await decide(retry);
   assert.equal((await read('a')).status,'confirmed');assert.equal(payableAmount(await read('b')),30000);
-  assert.equal(sent.at(-1).to,'bob@example.test');assert.match(sent.at(-1).text,/Meal a/);assert.match(sent.at(-1).text,/Meal b/);
+  assert.equal(sent.length,2);
+  assert.ok(sent.every(m=>m.to==='alice@example.test'&&/Payment not yet confirmed/.test(m.subject)));
+  assert.match(sent.at(-1).text,/Meal a/);assert.match(sent.at(-1).text,/Meal b/);
   const concurrent=await Promise.all([report(['b'],30000,'concurrent-one'),report(['b'],30000,'concurrent-two')]);
   assert.deepEqual(concurrent.map(x=>x.status).sort(),[201,409]);assert.equal(pendingAmount(await read('b')),30000);
   const approvals=await Promise.all([decide(concurrent.find(x=>x.status===201).data),decide(concurrent.find(x=>x.status===201).data)]);
@@ -80,9 +81,9 @@ test('partial and combined repayments are atomic, private, bounded, retry-safe a
   assert.ok(direct.data.created_at&&direct.data.reviewed_at);
   assert.equal(confirmedAmount(await read('received')),50000);assert.equal(pendingAmount(await read('received')),0);
   assert.equal(payableAmount(await read('received')),70000);assert.equal((await read('received')).assigned_at,'2026-11-01T12:00:00.000Z');
-  assert.equal(sent.length,beforeReceivedMail+2);assert.ok(sent.slice(-2).every(m=>/Payment confirmed/.test(m.subject)&&/500\.00/.test(m.text)&&/700\.00/.test(m.text)));
+  assert.equal(sent.length,beforeReceivedMail);
   assert.equal((await receive(['received'],50000,'direct-received')).data.id,direct.data.id);
-  assert.equal(sent.length,beforeReceivedMail+2,'retry does not duplicate email');
+  assert.equal(sent.length,beforeReceivedMail);
   assert.equal((await receive(['received'],40000,'direct-received')).status,409);
   assert.equal((await decide(direct.data)).status,409,'direct receipt is already confirmed');
   assert.equal((await report(['received'],50000,'direct-received',bob.token)).status,409,'idempotency key cannot cross action types');

@@ -12,7 +12,7 @@ export function sanitizeState(state){
  if(!state?.user?.id)throw Error('No active profile');
  const person=p=>({...pick(p,['id','name','username','claimed']),...typeof p.photoVersion==='string'?{photoVersion:p.photoVersion}:{}});
  const photoVersion=typeof state.user.photoVersion==='string'?state.user.photoVersion:null;
- const bills=(state.bills||[]).slice(0,100).flatMap(b=>{try{return [{...draftSnapshot(b),publishedAt:b.publishedAt,createdAt:b.createdAt}];}catch{return [];}});
+ const bills=(state.bills||[]).slice(0,100).flatMap(b=>{try{return [{...draftSnapshot(b),publishedAt:b.publishedAt,createdAt:b.createdAt,...b.directDebt===true?{directDebt:true}:{}}];}catch{return [];}});
  return {user:{...person(state.user),photoVersion,whatsAppLinked:state.user.whatsAppLinked===true},guests:(state.guests||[]).map(g=>({...person(g),guest:true})),billGuests:(state.billGuests||[]).map(g=>({...person(g),guest:true})),people:(state.people||[]).map(person),outings:(state.outings||[]).map(o=>({id:o.id,title:o.title,members:[...o.members],creatorId:o.creatorId,version:o.version})),bills,
   debts:(state.debts||[]).filter(d=>d.debtor_id===state.user.id||d.creditor_id===state.user.id||(state.guests||[]).some(g=>g.id===d.debtor_id)).map(d=>pick(d,['id','bill_id','debtor_id','creditor_id','guest_owner_id','amount','paid_amount','offset_amount','pending_amount','status','assigned_at'])),repayments:[],events:[],scoreboard:[],friendRequests:[],emailDelivery:null};
 }

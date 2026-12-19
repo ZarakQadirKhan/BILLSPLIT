@@ -15,7 +15,7 @@ const help={
   bills:'Describe the items, who shared each serving, who paid, and any tax or discount. Review the split, then press Confirm & send.',
   discounts:'You can specify a percentage on the first part of eligible spending. For a maximum-saving promotion on a new bill, supply the actual rupees saved.',
   rides:'Tell me the inDrive fare, who rode, and who paid. Passengers split the fare equally. Funding can be split between multiple people.',
-  payments:'Transfer money outside Paisay Dou. Tell me the recipient, bill and amount, then confirm the report. The recipient approves it in Payments.',
+  payments:'To report money you sent, tell me the recipient, bill and amount. The recipient approves it in Payments. If someone paid you, tell me who and for which bill. I’ll show you the amount to confirm.',
   offsets:'Smart Offset cancels eligible amounts when two people owe each other. Outstanding shows what is still payable after offsets.',
   claiming:'Assign portions yourself in the chat or editor, then review and send. This version has no self-claiming option.',
   friends:'Open Friends, search for their profile, and send a friend request. They can accept inside Paisay Dou.',
@@ -28,6 +28,24 @@ const safeId=v=>typeof v==='string'&&/^[\w-]{1,100}$/.test(v);
 
 const plain = text => text.trim().replace(/[“”"]/g,'').replace(/[.!?]+$/,'').trim().toLowerCase();
 const rupees = value => /^(?:(?:rs\.?|pkr)\s*)?(\d[\d,]*(?:\.\d{1,2})?)(?:\s*(?:rs\.?|rupees|pkr))?$/i.exec(value.trim())?.[1].replaceAll(',','');
+function incomingPayment(text,intent){
+  const statement=text.replace(/\s+so (?:confirm|mark) (?:that|it)(?: as)? (?:paid|payed)[.!]?$/i,'');
+  const explicit=/^([\p{L}\p{M}@][\p{L}\p{M}\d_@ .’'-]{0,79}?) (?:already )?(?:paid|payed) me(?: back)?(?: for (.{1,120}?))?[.!]?$/iu.exec(statement);
+  const lines=text.split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
+  const transfer=lines.length===3&&/^(.{1,80}?) to me$/i.exec(lines[0]);
+  const amount=rupees(transfer?lines[2]:text);
+  const amountCents=amount==null?null:Math.round(Number(amount)*100);
+  if(transfer&&amountCents>0&&amountCents<=10000000000&&lines[1].length<=200){
+    return {payer:transfer[1],amountCents,bills:[lines[1].replace(/ bill$/i,'')],newReceipt:true};
+  }
+  if(explicit)return {payer:explicit[1],amountCents:null,bills:explicit[2]?[explicit[2]]:[],newReceipt:true};
+  if(intent?.direction!=='received')return null;
+  if(/^all bills[.!]?$/i.test(text))return {payer:null,amountCents:null,bills:['*']};
+  const bill=/^for (.{1,200})$/i.exec(text)?.[1];
+  if(bill)return {payer:null,amountCents:null,bills:[bill]};
+  if(amountCents>0&&amountCents<=10000000000)return {payer:null,amountCents,bills:[]};
+  return null;
+}
 function directAnswer(text,fields){
   const explicit=/^answer\s+(.+)$/i.exec(text);
   const first=fields[0];
@@ -87,6 +105,11 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
     if(input.kind==='text'){
       if(typeof input.text!=='string'||!input.text.trim()||input.text.length>4000)fail('Enter a message of up to 4,000 characters.');
       const text=input.text.trim(),view=shortcuts.find(v=>v.toLowerCase()===text.toLowerCase());
+      const receipt=incomingPayment(text,s.intent);
+      if(receipt){
+        const {newReceipt,...args}=receipt;
+        return {...validAssistantCall({name:'prepare_received_payment',args}),newReceipt};
+      }
       const choices=directAnswer(text,s.needs);
       if(choices.length)return {name:'answer_fields',args:{answers:choices}};
       if(/^answer\s/i.test(text)&&s.needs.length)return {name:'ask',args:{question:'That answer did not match the expected format.'},invalidAnswer:true};
@@ -206,17 +229,19 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
       const bills=visible.filter(b=>b.data.title.toLowerCase().includes(query)).map(b=>({id:b.id,title:b.data.title,status:b.status}));
       return { ...resetReply(bills.length?'Choose the bill you mean.':'No matching bills.'),bills};
     }
-    if(name==='prepare_repayment'){
-      const previous=s.intent||{};
-      // A different recipient starts a different report.
-      const same=!args.recipient||!previous.recipient||args.recipient===previous.recipient;
-      s.intent={recipient:args.recipient??previous.recipient??null,amountCents:args.amountCents??(same?previous.amountCents:null)??null,
+    if(name==='prepare_repayment'||name==='prepare_received_payment'){
+      const received=name==='prepare_received_payment', direction=received?'received':'sent', key=received?'payer':'recipient';
+      const previous=!call.newReceipt&&(s.intent?.direction??'sent')===direction?s.intent||{}:{};
+      const same=!args[key]||!previous[key]||plain(args[key])===plain(previous[key]);
+      const changedBills=received&&args.bills.length&&previous.bills?.length&&
+        (args.bills.length!==previous.bills.length||args.bills.some((bill,i)=>plain(bill)!==plain(previous.bills[i])));
+      s.intent={direction,[key]:args[key]??previous[key]??null,amountCents:args.amountCents??(same&&!changedBills?previous.amountCents:null)??null,
         bills:args.bills.length?args.bills:same?previous.bills||[]:[]};
       let p;
       try{p=await preparePayment(db,user.id,s.intent);}
       catch(e){if(!e.ambiguous)throw e;p={reply:e.message};}
-      s.review=p.summary?seal('repayment',p.summary):null;
-      return resetReply(p.reply||'Review this external payment report.');
+      s.review=p.summary?seal(received?'received_payment':'repayment',p.summary):null;
+      return resetReply(p.reply||(received?'Review the payment you received.':'Review this external payment report.'));
     }
     let job;
     if(name==='answer_fields'){
@@ -281,10 +306,14 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
     }else{
       const current=await preparePayment(db,user.id,s.intent);
       if(!current.summary||digest(current.summary)!==digest(review.summary)){
-        s.review=current.summary?seal('repayment',current.summary):null;s.last=current.reply||'The balance changed. Review the updated allocation.';return {};
+        s.review=current.summary?seal(review.kind,current.summary):null;s.last=current.reply||'The balance changed. Review the updated allocation.';return {};
       }
-      const report=await payments.report(user,{requestId:review.token,debtIds:current.summary.allocations.map(r=>r.debtId),amountCents:current.summary.amount});
-      s.last='Reported, awaiting '+current.summary.recipient+'’s confirmation.';s.review=null;s.intent=null;extra={reportedId:report.id};
+      const received=review.kind==='received_payment';
+      const report=await payments[received?'receive':'report'](user,{requestId:review.token,debtIds:current.summary.allocations.map(r=>r.debtId),amountCents:current.summary.amount});
+      if(received)s.last=`Recorded ${money(report.amount)} received from ${current.summary.payer}. Balances updated.`;
+      else if(report.status==='confirmed')s.last=`Recorded ${money(report.amount)} paid to ${current.summary.recipient}. Balances updated.`;
+      else s.last='Reported, awaiting '+current.summary.recipient+'’s confirmation.';
+      s.review=null;s.intent=null;extra={reportedId:report.id};
     }
     return extra;
   }
@@ -294,7 +323,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
     const id=scope(account,conversationId);
     if(!safeId(messageId))fail('A unique incoming message ID is required.');
     if(!input||typeof input!=='object')fail('Choose a message or confirmation.');
-    if(confirmation&&(!['publish','repayment'].includes(input.action)||!safeId(input.token)))fail('Invalid confirmation.');
+    if(confirmation&&(!['publish','repayment','received_payment'].includes(input.action)||!safeId(input.token)))fail('Invalid confirmation.');
     const messageKey=JSON.stringify([id,messageId]),hash=digest({confirmation,input});
     const confirmationKey=confirmation?JSON.stringify([id,input.action,input.token]):null;
     async function replay(){

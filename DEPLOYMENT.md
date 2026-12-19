@@ -47,7 +47,7 @@ The function reuses its MongoDB connection pool (maximum five application connec
    | `APP_BASE_URL` | Your exact HTTPS `.vercel.app` origin, with no trailing slash |
 
    These are server-only secrets. Do not paste the App Password into chat or GitHub. Use the same private `.env.local` variables if testing locally; use `http://localhost:5173` for local email links.
-4. In the app, save your recipient email in Profile and choose **Send a new code**. Enter the code from Gmail (check spam too). Test with two verified users: a new share sends an owed email; **I’ve paid** sends an approval request to the recipient; **Confirm received** sends confirmation to both people and marks the debt paid.
+4. In the app, save your recipient email in Profile and choose **Send a new code**. Enter the code from Gmail (check spam too). To test with two verified users, publish a share and check for an owed email. **I’ve paid** notifies the recipient in the app. **Confirm received** updates the balance, and **Not received** emails the person who reported the payment.
 
 Google documents a [personal Gmail sending limit](https://support.google.com/mail/answer/22839). This app caps itself more conservatively at **100 attempts in a rolling 24 hours**, including verification and failed attempts. Extra notifications stay queued. No paid sending plan or purchased domain is needed for this setup. Gmail can still block a login from a new server, throttle, or classify mail as spam; successful real delivery must be tested after configuration.
 

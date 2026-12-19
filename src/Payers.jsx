@@ -1,4 +1,4 @@
-import {guestCreditorMessage,isGuestId} from '../shared/guests.js';
+import {isGuestId} from '../shared/guests.js';
 import React,{useId,useRef} from 'react';
 import {PersonName} from './Avatar.jsx';
 import { ArrowRight, ChevronDown, Plus, Trash2 } from 'lucide-react';
@@ -7,7 +7,7 @@ import { MoneyInput } from './ui.jsx';
 
 export const receiversReady = (result, people) => result.transfers.every(t => {
   const p = people.find(p => p.id === t.creditorId);
-  return !!p?.claimed;
+  return !!(p?.claimed||p?.guest);
 });
 
 function PayerSelect({label,people,value,onChange}) {
@@ -67,7 +67,8 @@ export function PayerPicker({ bill, result, people, change, onProfile }) {
       <p className={result.paymentDifference ? 'notice' : 'footnote'} role="status">{result.paymentDifference > 0 ? `${money(result.paymentDifference)} still to account for` : result.paymentDifference < 0 ? `${money(-result.paymentDifference)} more than the bill total` : 'Contributions match the bill total.'}</p>
     </>}
     <small>Each person’s own share is deducted from what they paid. We calculate the remaining transfers.</small>
-    {!receiversReady(result, people) && <p className="notice">{result.transfers.some(t=>isGuestId(t.creditorId))?guestCreditorMessage:'Everyone receiving money needs to join the app first. Payment details are optional.'}</p>}
+    {!receiversReady(result, people) && <p className="notice">Friends receiving money need to join the app first. Payment details are optional.</p>}
+    {result.transfers.some(t=>isGuestId(t.creditorId))&&<p className="footnote">Pay guests outside Paisay Dou, then use I’ve paid to record the amount immediately.</p>}
   </div>;
 }
 

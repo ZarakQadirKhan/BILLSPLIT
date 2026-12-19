@@ -19,7 +19,7 @@ test('email diagnostics only expose allowlisted codes, never SMTP text or creden
   assert.ok(!JSON.stringify(reports).includes('@'));
 });
 
-test('verified email notifications follow owed → pending approval → confirmed, with durable retries', async t => {
+test('verification and new share emails still send, while retired notifications are canceled', async t => {
   const replica = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   const sent = []; let failSending = false;
   const transport = { async sendMail(message) { if (failSending) throw Error('Simulated SMTP outage'); sent.push(message); return { messageId: message.messageId }; } };
@@ -32,7 +32,14 @@ test('verified email notifications follow owed → pending approval → confirme
     const response = await fetch(base + route, { method, headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
     return { status: response.status, data: await response.json() };
   }
+  const retired=['reminder','approval','confirmed','offset'];
+  await db.insertMany('email_outbox',retired.map((kind,index)=>({id:kind,kind,status:['pending','failed','sending'][index%3],text:'Old queued email'})));
   const a = (await call('/register', null, { name: 'Ali', username: 'ali', email: 'ali@example.test' })).data;
+  for(const kind of retired){
+    const stopped=await db.one('email_outbox',{id:kind});
+    assert.equal(stopped.status,'canceled');assert.equal(stopped.text,undefined);
+  }
+  assert.equal(sent.length,1);
   await linkTestProfiles(db,a.user.id);
   assert.equal(a.user.emailVerified, false);
   const codeA = sent.at(-1).text.match(/code is (\d{6})/)[1];
@@ -65,26 +72,27 @@ test('verified email notifications follow owed → pending approval → confirme
   const state = (await call('/state', b.token)).data, debt = state.debts[0];
   assert.equal(debt.paymentStatus, 'unpaid');
   assert.ok(state.people.every(p => !('email' in p) && !('email_code_hash' in p)), 'friends cannot see private email data');
+  const countBefore = sent.length;
   assert.equal((await call(`/debts/${debt.id}/action`, a.token, { action: 'paid' })).status, 403);
   assert.equal((await call(`/debts/${debt.id}/action`, b.token, { action: 'paid' })).data.paymentStatus, 'pending_confirmation');
-  assert.equal(sent.at(-1).to, 'ali@example.test'); assert.match(sent.at(-1).subject, /please confirm receipt/);
-  assert.match(sent.at(-1).text, /Check your bank/);
+  assert.equal(sent.length,countBefore);
   assert.equal((await call(`/debts/${debt.id}/action`, b.token, { action: 'confirm' })).status, 403);
   assert.equal((await call(`/debts/${debt.id}/action?confirm=true`, a.token)).status, 404, 'GET links never approve payments');
-  const countBefore = sent.length;
   assert.equal((await call(`/debts/${debt.id}/action`, a.token, { action: 'confirm' })).data.paymentStatus, 'paid');
-  assert.equal(sent.length, countBefore + 2, 'both sides receive confirmation');
-  assert.deepEqual(sent.slice(-2).map(m => m.to).sort(), ['ali@example.test', 'sara@example.test']);
-  assert.ok(sent.slice(-2).every(m => m.subject.includes('Payment confirmed')));
   for (const token of [a.token, b.token]) assert.equal((await call('/state', token)).data.debts[0].paymentStatus, 'paid');
   assert.equal((await call(`/debts/${debt.id}/action`, a.token, { action: 'confirm' })).status, 409);
-  assert.equal(sent.length, countBefore + 2, 'repeated confirmation sends no extra email');
+  assert.equal(sent.length,countBefore);
+  assert.equal((await db.many('email_outbox',{kind:{$in:retired}})).length,retired.length);
   // Changing an address revokes verification; a queued debt email to the old address is canceled.
-  await mail.queueDebt('confirmed', await db.one('debts', { id: debt.id }), b.user.id);
+  const another=(await call('/bills',a.token,{bill:{...ride,title:'Another ride'}})).data;
+  failSending=true;
+  await call(`/bills/${another.id}/publish`,a.token,{version:another.version});
+  failSending=false;
+  await db.updateMany('email_outbox',{kind:'owed',bill_id:another.id},{$set:{retry_at:new Date(0)}});
   await db.update('users', { id: b.user.id }, { $set: { email_code_sent: new Date(0) } });
   const changed = await call('/profile', b.token, { name: 'Sara', username: 'sara', email: 'new@example.test' }, 'PATCH');
   assert.equal(changed.data.emailVerified, false);
-  assert.ok((await db.many('email_outbox', { user_id: b.user.id, status: 'canceled' })).length > 0);
+  assert.equal((await db.one('email_outbox',{kind:'owed',bill_id:another.id})).status,'canceled');
   const newCode = sent.at(-1).text.match(/code is (\d{6})/)[1];
   for (let i = 0; i < 5; i++) await call('/email/verify', b.token, { code: 'wrong' });
   assert.equal((await call('/email/verify', b.token, { code: newCode })).status, 400, 'five failed attempts invalidate the code');

@@ -1,4 +1,5 @@
 import {money} from '../../shared/calculations.js';
+import {isGuestId} from '../../shared/guests.js';
 
 const transfers=rows=>rows.length?rows.map(r=>r.from+' → '+r.to+' '+money(r.amount)).join('\n'):'None';
 export function renderResult(result){
@@ -22,8 +23,10 @@ export function renderResult(result){
       'Paid by '+bill.payments.map(p=>(p.person||'Unknown')+' '+money(p.amount)).join(', '),
       'Shares '+bill.shares.map(p=>p.person+' '+money(p.amount)).join(', '),'Before Smart Offset',transfers(bill.transfers));
   }
-  if(review?.kind==='repayment'){
-    const p=review.summary;lines.push('Report '+money(p.amount)+' sent to '+p.recipient,...p.allocations.filter(a=>a.amount).map(a=>a.title+' '+money(a.amount)));
+  if(['repayment','received_payment'].includes(review?.kind)){
+    const p=review.summary;
+    lines.push(review.kind==='received_payment'?'Received '+money(p.amount)+' from '+p.payer:'Report '+money(p.amount)+' sent to '+p.recipient,
+      ...p.allocations.filter(a=>a.amount).map(a=>a.title+' · '+money(a.amount)));
   }
   if(result.balance){
     const b=result.balance,t=b.totals;
@@ -35,7 +38,13 @@ export function renderResult(result){
   for(const b of result.bills||[])lines.push(b.title+' · '+b.status+(b.status==='draft'?' · OPEN '+b.id:''));
   if(result.preview&&!review)lines.push('Reply here with the missing details or corrections.');
   if(result.canKeepDetails)lines.push('If you have checked the flagged details, send KEEP DETAILS.');
-  if(review)lines.push(review.kind==='publish'?'Reply YES to send this bill. Use WhatsApp’s Reply on this message, or describe a change.':'Reply YES to report this external payment, or describe a change.');
+  if(review)lines.push({
+    publish:'Reply YES to send this bill. Use WhatsApp’s Reply on this message, or describe a change.',
+    repayment:isGuestId(review.summary.recipientId)
+      ?'Use WhatsApp’s Reply on this message and send YES to record the payment to the guest.'
+      :'Reply YES to report this external payment, or describe a change.',
+    received_payment:'Use WhatsApp’s Reply on this message and send YES to record the payment. If the amount is different, send the amount you actually received.'
+  }[review.kind]);
   // Paginate on user demand. Confirmation becomes available only after Meta
   // acknowledges the final page, including all allocations.
   return paginateMessage(lines);

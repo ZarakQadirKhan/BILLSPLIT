@@ -1,4 +1,4 @@
-import {guestLabel,isGuestId,guestCreditorMessage} from '../shared/guests.js';
+import {guestLabel,isGuestId} from '../shared/guests.js';
 import {newBill,newRideBill,normalizeBill,calculate,validateBill,UNASSIGNED,money} from '../shared/calculations.js';
 import {previewVoiceBill,proposalForEditor} from '../shared/voice-bill.js';
 import {printedDiner} from '../shared/receipt-schema.js';
@@ -122,8 +122,7 @@ export function billReview(row,people,needs=[],notes=[]){
   if(!issues.length){
     try{validateBill(b);}catch(e){issues.push(e.message);}
     if(!r.complete)issues.push('Check the quantities, prices and payer contributions in the editor.');
-    if(r.transfers.some(t=>isGuestId(t.creditorId)))issues.push(guestCreditorMessage);
-    else if(r.transfers.some(t=>!people.find(p=>p.id===t.creditorId)?.claimed))issues.push('Everyone receiving repayments must join first.');
+    if(r.transfers.some(t=>!isGuestId(t.creditorId)&&!people.find(p=>p.id===t.creditorId)?.claimed))issues.push('Friends receiving repayments must join first.');
   }
   const summary={billId:row.id,version:row.version,title:b.title,date:b.date,
     items:b.items.map(i=>({name:i.name,quantity:i.quantity,total:i.lineTotalCents??Math.round(i.quantity*i.unitPriceCents),

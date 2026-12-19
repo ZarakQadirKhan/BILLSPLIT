@@ -12,11 +12,14 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
     if(!Array.isArray(debtIds)||!debtIds.length||debtIds.length>100||debtIds.some(x=>typeof x!=='string')||new Set(debtIds).size!==debtIds.length) fail('Choose up to 100 unique payments.');
     if(!Number.isSafeInteger(amountCents)||amountCents<=0||amountCents>10000000000) fail('Enter a valid payment amount greater than zero.');
     if(typeof requestId!=='string'||!/^[a-zA-Z0-9-]{8,100}$/.test(requestId)) fail('Refresh the payment form and try again.');
-    const id=`${user.id}:${requestId}`,reference=clean(body.reference,200),note=received?clean(body.note,500):'';
+    const id=`${user.id}:${requestId}`,reference=clean(body.reference,200),requestedNote=clean(body.note,500);
     return db.transaction(async()=>{
       const existing=await db.one('repayments',{id});
       if(existing) {
-        if(existing.amount!==amountCents||JSON.stringify(existing.requestedDebtIds)!==JSON.stringify(debtIds)||existing.reference!==reference||(existing.note||'')!==note&&received||!!(existing.recorded_by_creditor||existing.recorded_by_guest_owner)!==received) fail('This payment request was already used. Reopen the form.',409);
+        const checksNote=received||existing.recorded_by_debtor;
+        if(existing.amount!==amountCents||JSON.stringify(existing.requestedDebtIds)!==JSON.stringify(debtIds)||existing.reference!==reference||
+          (checksNote&&(existing.note||'')!==requestedNote)||!!(existing.recorded_by_creditor||existing.recorded_by_guest_owner)!==received)
+          fail('This payment request was already used. Reopen the form.',409);
         return existing;
       }
       const requested=await db.many('debts',{id:{$in:debtIds}});
@@ -33,27 +36,29 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
         debts.push(d);
       }
       if(amountCents>debts.reduce((s,d)=>s+payableAmount(d),0)) fail('This amount exceeds what is still payable. Refresh your balances.',409);
+      const {debtor_id,creditor_id}=debts[0];
+      const guestCreditor=isGuestId(creditor_id), immediate=received||guestCreditor, at=now();
+      const note=immediate?requestedNote:'';
       let left=amountCents; const allocations=[];
       for(const d of debts) {
         const amount=Math.min(left,payableAmount(d)); if(!amount) continue;
-        const paid=confirmedAmount(d)+(received?amount:0),pending=pendingAmount(d)+(received?0:amount);
+        const paid=confirmedAmount(d)+(immediate?amount:0),pending=pendingAmount(d)+(immediate?0:amount);
         allocations.push({debtId:d.id,billId:d.bill_id,amount}); left-=amount;
         assertDebtAmounts({...d,paid_amount:paid,pending_amount:pending});
-        const changed=await db.update('debts',{id:d.id},{$set:{paid_amount:paid,pending_amount:pending,status:paymentStatus(d.amount,paid,pending),reference,...note?{note}:{},marked_paid_at:now(),updated_at:now(),...(received?{confirmed_at:now()}:{})}});
+        const changed=await db.update('debts',{id:d.id},{$set:{paid_amount:paid,pending_amount:pending,status:paymentStatus(d.amount,paid,pending),reference,...note?{note}:{},marked_paid_at:at,updated_at:at,...(immediate?{confirmed_at:at}:{})}});
         if(changed.matchedCount!==1)fail('Payment records changed.',409);
       }
-      const payment={id,debtor_id:debts[0].debtor_id,creditor_id:debts[0].creditor_id,amount:amountCents,allocations,requestedDebtIds:debtIds,reference,note,status:received?'confirmed':'pending',created_at:now(),...(received?{recorded_by_creditor:debts[0].creditor_id===user.id,...debts[0].creditor_id!==user.id?{recorded_by_guest_owner:true}:{},recorded_by:user.id,reviewed_at:now()}:{})};
+      const recording=received?creditor_id===user.id?{recorded_by_creditor:true}:{recorded_by_guest_owner:true}:{recorded_by_debtor:true};
+      const payment={id,debtor_id,creditor_id,amount:amountCents,allocations,requestedDebtIds:debtIds,reference,note,
+        status:immediate?'confirmed':'pending',created_at:at,...(immediate?{...recording,recorded_by:user.id,reviewed_at:at}:{})};
       await db.insert('repayments',payment);
       if(received) {
-        if(!isGuestId(payment.debtor_id)){
+        if(!isGuestId(debtor_id)&&!guestCreditor){
           await offset(payment.debtor_id,payment.creditor_id,'payment_received');
           await event(payment.debtor_id,allocations[0].billId,`${user.name} confirmed receiving your payment. Balances updated.`);
-          await mail.queueRepayment('confirmed',payment,payment.debtor_id);
         }
-        await mail.queueRepayment('confirmed',payment,payment.creditor_id);
-      } else {
+      } else if(!guestCreditor) {
         await event(payment.creditor_id,allocations[0].billId,`${user.name} reported a payment. Please confirm the amount received.`);
-        await mail.queueRepayment('approval',payment,payment.creditor_id);
       }
       return payment;
     });
@@ -82,8 +87,7 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
       if(reviewed.matchedCount!==1)fail('Payment records changed.',409);
       await offset(p.debtor_id,p.creditor_id,action==='confirm'?'payment_confirmed':'payment_rejected');
       await event(p.debtor_id,p.allocations[0].billId,`${user.name} ${action==='confirm'?'confirmed your payment':'could not confirm your payment'}.`);
-      await mail.queueRepayment(action==='confirm'?'confirmed':'rejected',updated,p.debtor_id);
-      if(action==='confirm') await mail.queueRepayment('confirmed',updated,p.creditor_id);
+      if(action==='reject')await mail.queueRejectedRepayment(updated);
       return updated;
     });
   }

@@ -1,7 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {calculate,money} from '../../shared/calculations.js';
 import {payableAmount} from '../../shared/payments.js';
-import {isGuestId} from '../../shared/guests.js';
+import {guestLabel,isGuestId} from '../../shared/guests.js';
 import {hash} from './meta.js';
 
 const minute=60_000;
@@ -68,7 +68,9 @@ export async function billShareText(db,row,userId){
   const share=calculate(row.data).shares[userId];
   const debts=await db.many('debts',{bill_id:row.id,debtor_id:userId});
   const owed=debts.filter(d=>payableAmount(d)>0);
-  const creditors=new Map((await db.many('users',{id:{$in:owed.map(d=>d.creditor_id)}})).map(u=>[u.id,u.name]));
+  const creditorIds=owed.map(d=>d.creditor_id);
+  const creditors=new Map((await db.many('users',{id:{$in:creditorIds.filter(id=>!isGuestId(id))}})).map(u=>[u.id,u.name]));
+  for(const guest of await db.many('guests',{id:{$in:creditorIds.filter(isGuestId)}}))creditors.set(guest.id,guestLabel(guest));
   const final=owed.length?['Still to pay '+money(owed.reduce((sum,d)=>sum+payableAmount(d),0))+' after repayments and Smart Offset.',
     ...owed.map(d=>'Pay '+(creditors.get(d.creditor_id)||'the bill payer')+' '+money(payableAmount(d)))]:['Nothing left to pay on this bill.'];
   const lines=[row.data.title+' · final bill','Your share '+money(share.total),

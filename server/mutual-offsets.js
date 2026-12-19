@@ -9,7 +9,7 @@ const sum = rows => rows.reduce((n, row) => { const next=n+row; if(!Number.isSaf
 const pairFilter = (a,b) => ({ $or: [{debtor_id:a,creditor_id:b},{debtor_id:b,creditor_id:a}] });
 const currencyOf = (debt,bill) => debt.currency ?? bill?.currency ?? bill?.data?.currency ?? 'PKR';
 
-export async function applyMutualOffset(db, userAId, userBId, { trigger='backfill', currency='PKR', preview=false, mail, clock=()=>new Date() }={}) {
+export async function applyMutualOffset(db, userAId, userBId, { trigger='backfill', currency='PKR', preview=false, clock=()=>new Date() }={}) {
   if(typeof userAId!=='string'||typeof userBId!=='string'||!userAId||!userBId||userAId===userBId)return null;
   if(!['bill_published','payment_confirmed','payment_rejected','payment_received','debt_accepted','invitation_claimed','backfill'].includes(trigger))throw Error('Invalid offset trigger.');
   const [a,b]=[userAId,userBId].sort();
@@ -55,7 +55,6 @@ export async function applyMutualOffset(db, userAId, userBId, { trigger='backfil
     for(const user of users) {
       const friend=users.find(u=>u.id!==user.id);
       await db.insert('events',{id:`offset:${record.id}:${user.id}`,user_id:user.id,bill_id:null,offset_id:record.id,message:`${money(amount)} was automatically offset between your balances with ${friend.name}. ${offsetRelationship(record,user.id,friend.name)} No money was transferred.`,is_read:false,created_at:record.created_at});
-      if(trigger!=='backfill')await mail?.queueOffset(record,user.id);
     }
     return record;
   });

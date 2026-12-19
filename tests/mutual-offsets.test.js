@@ -19,22 +19,22 @@ async function setup(t,name){
 }
 const total=xs=>xs.reduce((s,x)=>s+x.amount,0);
 
-test('Smart Offset exact example, immutable audit, fresh emails and reminders',async t=>{
+test('Smart Offset keeps its audit and current owed emails without sending settlement notices',async t=>{
  const {db,pair,debt,read}=await setup(t,'offset_example');const [a,b]=await pair();
  const first=await debt(a,b,50000),second=await debt(b,a,20000,{}, {data:{title:'Other outing',outingId:'trip-two'}});
  const originals=await db.many('bills');const sent=[];
  const mail=createEmailService(db,{enabled:true,from:'sender@example.test',baseUrl:'https://example.test',clock,transport:{async sendMail(m){sent.push(m);}}});
- await mail.queueDebt('owed',first,a);await mail.queueDebt('owed',second,b);
+ await mail.queueBillShares([first,second]);
  await queueDailyReminders(db,{now:clock(),choose:()=>0});
- const row=await applyMutualOffset(db,b,a,{trigger:'bill_published',clock,mail});
+ const row=await applyMutualOffset(db,b,a,{trigger:'bill_published',clock});
  assert.equal(row.amount,20000);assert.equal(row.user_a_id,a);assert.equal(total(row.a_to_b_allocations),20000);assert.equal(total(row.b_to_a_allocations),20000);
  assert.equal(payableAmount(await read(first.id)),30000);assert.equal(payableAmount(await read(second.id)),0);
  assert.equal((await read(first.id)).status,'assigned');assert.equal((await read(second.id)).status,'confirmed');
  assert.equal(externalConfirmedAmount(await read(first.id)),0);assert.equal(offsetAmount(await read(second.id)),20000);
  assert.equal((await read(first.id)).amount,50000);assert.deepEqual(await db.many('bills'),originals);
  assert.equal((await db.many('events',{offset_id:row.id})).length,2);
- assert.equal((await db.many('email_outbox',{kind:'offset'})).length,2);
- const before=await db.many('users');assert.equal(await applyMutualOffset(db,a,b,{clock,mail}),null);assert.deepEqual(await db.many('users'),before,'idempotent no-op changes nothing');
+ assert.equal((await db.many('email_outbox',{kind:'offset'})).length,0);
+ const before=await db.many('users');assert.equal(await applyMutualOffset(db,a,b,{clock}),null);assert.deepEqual(await db.many('users'),before,'idempotent no-op changes nothing');
  await assert.rejects(async()=>db.update('mutual_offsets',{id:row.id},{$set:{amount:1}}),/immutable/);
  await assert.rejects(async()=>db.remove('mutual_offsets',{id:row.id}),/immutable/);
  assert.equal((await reminderBalance(db,a)).total,30000);assert.equal((await reminderBalance(db,b)).total,0);
@@ -42,7 +42,7 @@ test('Smart Offset exact example, immutable audit, fresh emails and reminders',a
  await db.updateMany('email_outbox',{kind:'reminder'},{$set:{retry_at:new Date(0)}});
  await mail.flush();
  const owed=sent.filter(m=>m.subject.includes('new bill share'));assert.equal(owed.length,1);assert.match(owed[0].text,/300\.00/);assert.doesNotMatch(owed[0].text,/500\.00/);
- const emails=sent.filter(m=>m.subject.includes('Smart Offset'));assert.equal(emails.length,2);assert.ok(emails.every(m=>m.text.includes('No money was transferred')&&m.text.includes(first.bill_id)&&m.text.includes('Other outing')));
+ assert.equal(sent.filter(m=>m.subject.includes('Smart Offset')).length,0);
  assert.equal(sent.filter(m=>/still to pay/.test(m.subject)).length,0);
  assert.ok((await db.many('email_outbox',{kind:'owed',user_id:b})).every(m=>m.status==='canceled'));
 });

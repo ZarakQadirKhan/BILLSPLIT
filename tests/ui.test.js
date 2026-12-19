@@ -330,6 +330,16 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     await act(async()=>fireEvent.click(screen.getByRole('button',{name:'I’ve paid — notify Sara'})));
     assert.equal(paymentBody.amountCents,10000);assert.deepEqual(paymentBody.debtIds,['partial']);assert.ok(paymentBody.requestId);cleanup();
 
+    paymentBody=null;
+    const guest={id:'guest-test',name:'Nadia · Guest',guest:true};
+    const guestDebt={...anotherDebt,id:'guest-debt',creditor_id:guest.id};
+    render(React.createElement(PaymentModal,{modal:{debt:guestDebt,action:'paid'},person:()=>guest,onClose(){},onSubmit:async body=>{paymentBody=body;}}));
+    assert.ok(screen.getByText(/will be marked paid immediately/));
+    assert.equal(screen.queryByText(/will await confirmation/),null);
+    fireEvent.change(screen.getByLabelText('Amount you paid'),{target:{value:'125'}});
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:'I’ve paid — record payment'})));
+    assert.equal(paymentBody.amountCents,12500);assert.deepEqual(paymentBody.debtIds,['guest-debt']);cleanup();
+
     render(React.createElement(HomeOverview,{paymentsPage:true,debts:[partiallyPaid,anotherDebt],repayments:[report],user:sara,person:pid=>pid==='ali'?user:sara,bills:paymentBills,onOpen(){},onAction:(d,a)=>{grouped=d;selectedAction=a;},onCreate(){},onBills(){}}));
     fireEvent.click(screen.getByRole('button',{name:'Owed to you',exact:true}));
     fireEvent.click(screen.getByRole('button',{name:'Mark as paid',exact:true}));

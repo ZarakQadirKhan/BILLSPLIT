@@ -18,7 +18,7 @@ export default function PaymentCelebration({payment,audio,onClose}) {
     <div className="dollar-rain" aria-hidden="true">{Array.from({length:26},(_,i)=><span key={i} className="falling-dollar" style={{left:`${(i*41)%100}%`,'--delay':`${(i%8)*.18}s`,'--duration':`${3.5+(i%6)*.25}s`,'--drift':`${(i%2?1:-1)*(20+i%4*15)}px`,'--rotation':`${(i%2?1:-1)*(80+i*13)}deg`}}><span>$</span></span>)}</div>
     <section className="payment-thanks" aria-label="Payment celebration">
       <button type="button" className="icon-button celebration-close" aria-label="Close celebration" onClick={onClose}><X size={20}/></button>
-      <div role="status" aria-live="polite"><span className="celebration-check"><Check size={24}/></span><h2>Thank you for paying!</h2><p>{money(payment.amount)} reported to {payment.recipient}.</p><small>Waiting for confirmation</small></div>
+      <div role="status" aria-live="polite"><span className="celebration-check"><Check size={24}/></span><h2>Thank you for paying!</h2><p>{payment.confirmed?`${money(payment.amount)} paid to ${payment.recipient}.`:`${money(payment.amount)} reported to ${payment.recipient}.`}</p><small>{payment.confirmed?'Payment recorded':'Waiting for confirmation'}</small></div>
       {audio.configured&&<div className="celebration-sound"><button type="button" className="text-button" onClick={()=>{const next=!muted;audio.setMuted(next);setMuted(next);if(!next){audio.prime();void audio.play().then(setPlaying);}else setPlaying(false);}}>{muted?<VolumeX size={17}/>:<Volume2 size={17}/>} {muted?'Sound off':'Mute sound'}</button>{!muted&&!playing&&<button type="button" className="text-button" onClick={()=>{audio.prime();void audio.play().then(setPlaying);}}>Play celebration sound</button>}</div>}
     </section>
   </div>;

@@ -68,6 +68,8 @@ import OffsetHistory from './SmartOffset.jsx';
 
 import {useAppNavigation} from "./useAppNavigation.js";
 
+const RecordDebt=React.lazy(()=>import('./RecordDebt.jsx'));
+
 export default function App({voiceServices}={}) {
   const flushEditor=useRef(null);
   const [celebrationAudio]=useState(()=>createCelebrationAudio());
@@ -352,7 +354,7 @@ export default function App({voiceServices}={}) {
       method: "POST",
       body: ['paid','received'].includes(type)?{debtIds:fields.debtIds||[debt.id],amountCents:fields.amountCents??payableAmount(debt),requestId:fields.requestId||id(),reference:fields.reference,note:fields.note}:{ action: type, ...fields },
     });}catch(error){if(type==='paid')celebrationAudio.stop();throw error;}
-    if(type==='paid')setModal({type:'celebration',payment:{id:result.id,amount:result.amount,recipient:person(debt.creditor_id).name}});
+    if(type==='paid')setModal({type:'celebration',payment:{id:result.id,amount:result.amount,recipient:person(debt.creditor_id).name,confirmed:result.status==='confirmed'}});
     else setModal(null);
     await refresh();
     if(type!=='paid')notify(
@@ -577,7 +579,7 @@ export default function App({voiceServices}={}) {
               outing={outings.find(o=>o.id===detail.outingId)}
               onOpenOuting={()=>openOuting(detail.outingId)}
               onMoveOuting={()=>setModal({type:'moveOuting',bill:detail})}
-              onRepeat={()=>{
+              onRepeat={detail.directDebt?undefined:()=>{
                 const foreign=billAudience(detail).filter(id=>state.billGuests?.some(g=>g.id===id));
                 nav.openEditor(repeatBill(detail,foreign));
                 notify(foreign.length?'Choose your own guests and review the open shares and payers.':'New draft ready. Review the amount and payer before sending.');
@@ -628,8 +630,10 @@ export default function App({voiceServices}={}) {
                 </div>
               )}
               {view==='admin'&&user.isAdmin&&!connection.offline&&<AdminDashboard key={user.id} onUpdated={()=>refresh({sync:false})}/>}
-              {view!=='admin'&&view!=='overview' && <div className="page-heading"><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
+              {view!=='admin'&&view!=='overview' && <div className={view==='payments'?'page-heading payments-heading':'page-heading'}><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
                 {view==='friends' && <button className="button" onClick={()=>setModal({type:'addFriend'})}>Add a friend</button>}
+                {view==='payments' && <button className="button primary" disabled={connection.offline} title={connection.offline?'Connect to record a debt':undefined}
+                  onClick={()=>setModal({type:'recordDebt',direction:paymentTab==='owed'?'they_owe':'i_owe'})}><Plus size={17}/> Record a debt</button>}
                 {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
               </div>}
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
@@ -873,6 +877,14 @@ export default function App({voiceServices}={}) {
       {modal?.type==='renameOuting'&&<NameModal title="Rename outing" label="Outing name" initialName={modal.outing.title} maxLength={120} button="Save name" onClose={()=>setModal(null)} onSubmit={async title=>{await request(`/outings/${modal.outing.id}`,{method:'PATCH',body:{title,version:modal.outing.version}});await refresh();setModal(null);notify('Outing renamed');}}/>}
       {modal?.type==='moveOuting'&&<MoveBillOuting bill={modal.bill} outings={outings} onClose={()=>setModal(null)} onSubmit={async target=>{await request(`/bills/${modal.bill.id}/outing`,{method:'PATCH',body:{outingId:target,version:modal.bill.version}});await refresh();setModal(null);notify('Bill organization updated. Repayments are unchanged.');}}/>}
       {modal?.type==='existingOuting'&&<AddExistingBill outing={modal.outing} bills={bills} user={user} onClose={()=>setModal(null)} onSubmit={async bill=>{await request(`/bills/${bill.id}/outing`,{method:'PATCH',body:{outingId:modal.outing.id,version:bill.version}});await refresh();setModal(null);notify('Bill added to the outing');}}/>}
+      {modal?.type==='recordDebt'&&<React.Suspense fallback={null}><RecordDebt people={people.filter(p=>p.id!==user.id&&p.claimed)}
+        initialDirection={modal.direction} onClose={()=>setModal(null)} onSubmit={async fields=>{
+          const recorded=await request('/direct-debts',{method:'POST',body:fields});
+          setState(s=>s?.user.id===user.id?{...s,bills:[recorded,...s.bills.filter(b=>b.id!==recorded.id)]}:s);
+          await refresh({sync:false});
+          nav.open({screen:'bill',id:recorded.id},{replace:true});
+          notify('Debt recorded');
+        }}/></React.Suspense>}
       {modal?.type === "profile" && (
         <Profile
           user={user}
@@ -978,14 +990,14 @@ function BillList({ bills, debts, person, onOpen, onCreate }) {
         return (
           <button className="bill-row" key={b.id} onClick={() => onOpen(b.id)}>
             <span className="bill-icon">
-              {b.kind === "ride" ? <Car size={19} /> : <Utensils size={19} />}
+              {b.directDebt ? <Wallet size={19}/> : b.kind === "ride" ? <Car size={19} /> : <Utensils size={19} />}
             </span>
             <span className="row-description">
               <strong>{b.title}</strong>
               <small>
-                {shortDate(b.date)} <span>·</span> {b.participants.length}{" "}
+                {b.directDebt ? <>{shortDate(b.date)} · Recorded debt</> : <>{shortDate(b.date)} <span>·</span> {b.participants.length}{" "}
                 {b.participants.length === 1 ? "person" : "people"}{" "}
-                <span>·</span> Paid by {(b.payments || [{ personId: b.paidBy }]).map(p => person(p.personId).name).join(" & ")}
+                <span>·</span> Paid by {(b.payments || [{ personId: b.paidBy }]).map(p => person(p.personId).name).join(" & ")}</>}
               </small>
             </span>
             <span className="bill-row-right">

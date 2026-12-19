@@ -1,14 +1,14 @@
 import {relayRouter} from './whatsapp/relay.js';
-import {isGuestId,guestCreditorMessage} from '../shared/guests.js';
+import {isGuestId} from '../shared/guests.js';
 import {activeGuests,deleteGuest,guestProfile,lockNewBillGuests,saveGuest} from './guests.js';
 import express from 'express';
 import {createPilot,pilotConfig} from './whatsapp/pilot.js';
 import {webhook} from './whatsapp/webhook.js';
 import { createHash, randomBytes, randomUUID, randomInt } from 'node:crypto';
-import { calculate, billAudience, validateBill, UNASSIGNED } from '../shared/calculations.js';
+import { calculate, billAudience, newBill, validateBill, UNASSIGNED } from '../shared/calculations.js';
 import { openDatabase } from './database.js';
 import { normalizeUsername, normalizeEmail } from '../shared/identity.js';
-import { createEmailService } from './email.js';
+import { createEmailService, emailKinds } from './email.js';
 import { createReceiptScanner, validReceiptImage } from './receipt-scan.js';
 import { createVoiceProcessor } from './voice-bill.js';
 import { createAssistantModel } from './assistant-model.js';
@@ -33,6 +33,7 @@ const fail = (message, status = 400) => { const error = Error(message); error.st
 const clean = (value, max = 200) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const publicUser = row => ({ id: row.id, name: row.name, username: row.username || null, claimed: !!row.claimed, ...photoFields(row), paymentDetails: row.payment_details || '' });
 const billResult = row => ({ ...row.data, id: row.id, creatorId: row.creator_id, status: row.status, version: row.version, createdAt: row.created_at, publishedAt: row.published_at || null,
+  ...row.direct_debt_key?{directDebt:true}:{},
   ...row.status==='draft'&&row.claim_code?{claimCode:row.claim_code}:{} });
 const debtResult = row => ({ ...row, paymentStatus: row.status === 'confirmed' ? 'paid' : row.status === 'marked_paid' ? 'pending_confirmation' : 'unpaid' });
 
@@ -57,7 +58,7 @@ export async function createApi(dataDirectory, options = {}) {
     await mail.queueVerification(user, code, codeHash);
   }
   const event = (user_id, bill_id, message) => db.insert('events', { id: randomUUID(), user_id, bill_id, message, is_read: false, created_at: now() });
-  const offsets=createOffsetService(db,{mail,clock:options.clock});
+  const offsets=createOffsetService(db,{clock:options.clock});
   const payments = createRepaymentService(db,mail,event,{clock:options.clock,offset:offsets.apply});
   async function issueSession(user_id) {
     const token = secret();
@@ -275,7 +276,7 @@ export async function createApi(dataDirectory, options = {}) {
       const repayments = await db.many('repayments', { $or: [{ debtor_id: userId }, { creditor_id: userId }] }, { sort: { created_at: -1 } });
       const events = await db.many('events', { user_id: userId }, { sort: { created_at: -1 }, limit: 200 });
       const scoreboard = await readScoreboard(db, people, rows, debts, (options.clock?.() ?? new Date()).getTime());
-      const emailQueue = await db.many('email_outbox', { user_id: userId, kind: { $ne:'reminder' }, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } });
+      const emailQueue = await db.many('email_outbox', { user_id: userId, kind: { $in:emailKinds }, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } });
       return { user: {...selfUser(await getUser(userId)),whatsAppLinked:true}, people: people.map(publicUser), guests:guests.map(guestProfile),billGuests:billGuests.map(guestProfile), scoreboard, friendRequests, outings, bills: rows.map(billResult), debts: debts.map(debtResult), repayments, events, emailDelivery: { queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null } };
     });
     res.json(state);
@@ -317,16 +318,16 @@ export async function createApi(dataDirectory, options = {}) {
       }
       await db.update('users', { id: user.id }, { $set: { email_verified: true }, $unset: { email_code_hash: '', email_code_expires: '' } });
       // Catch up on shares assigned before this person joined or verified.
-      for (const debt of await db.many('debts', { debtor_id: user.id, status: { $in: ['assigned','accepted','disputed'] } })) await mail.queueDebt('owed', debt, user.id);
-      for (const debt of await db.many('debts', { creditor_id: user.id, status: 'marked_paid', pending_amount: { $exists: false } })) await mail.queueDebt('approval', debt, user.id);
-      for (const payment of await db.many('repayments', { creditor_id: user.id, status: 'pending' })) await mail.queueRepayment('approval', payment, user.id);
+      const owed=await db.many('debts',{debtor_id:user.id,status:{$in:['assigned','accepted','disputed']}});
+      const directBills=new Set((await db.many('bills',{id:{$in:owed.map(d=>d.bill_id)},direct_debt_key:{$exists:true}},{projection:{id:1}})).map(b=>b.id));
+      await mail.queueBillShares(owed.filter(d=>!directBills.has(d.bill_id)));
       return { user: selfUser(await getUser(user.id)) };
     });
     if (result.error) fail(result.error);
     await deliver(); res.json(result);
   });
   api.post('/email/retry', limited, async (req, res) => {
-    await db.updateMany('email_outbox', { user_id: req.user.id, kind: { $ne:'reminder' }, status: 'failed' }, { $set: { status: 'pending', attempts: 0, retry_at: new Date() } });
+    await db.updateMany('email_outbox', { user_id: req.user.id, kind: { $in:emailKinds }, status: 'failed' }, { $set: { status: 'pending', attempts: 0, retry_at: new Date() } });
     await deliver(); res.json({ ok: true });
   });
   api.post('/recovery-code', async (req, res) => {
@@ -451,8 +452,7 @@ export async function createApi(dataDirectory, options = {}) {
     await checkOuting(bill.outingId,userId,billAudience(bill));
     if (result.taxMissing) fail('Enter tax before sending. Enter 0 if there was no tax.');
     if (!result.complete) fail('Assign every item, make payer contributions match the total, and resolve calculation differences before sending.');
-    for (const receiver of new Set(result.transfers.map(t => t.creditorId))) {
-      if(isGuestId(receiver))fail(guestCreditorMessage);
+    for (const receiver of new Set(result.transfers.map(t => t.creditorId).filter(id=>!isGuestId(id)))) {
       const payer = await getUser(receiver);
       if (!payer?.claimed) fail('Everyone receiving repayments needs to join the app first. Payment details are optional.');
     }
@@ -471,7 +471,7 @@ export async function createApi(dataDirectory, options = {}) {
       if(published.matchedCount!==1)fail('Bill changed. Refresh and try again.',409);
       const newDebts = result.transfers.map(transfer => ({ id: randomUUID(), bill_id: row.id, debtor_id: transfer.debtorId, ...(isGuestId(transfer.debtorId)?{guest_owner_id:userId}:{}), creditor_id: transfer.creditorId, amount: transfer.amount, status: 'assigned', reference: '', note: '', assigned_at: publishedAt, updated_at: publishedAt }));
       if (newDebts.length) await db.insertMany('debts', newDebts);
-      const pairs=new Map(result.transfers.filter(t=>!isGuestId(t.debtorId)).map(t=>[JSON.stringify([t.debtorId,t.creditorId].sort()),[t.debtorId,t.creditorId]]));
+      const pairs=new Map(result.transfers.filter(t=>!isGuestId(t.debtorId)&&!isGuestId(t.creditorId)).map(t=>[JSON.stringify([t.debtorId,t.creditorId].sort()),[t.debtorId,t.creditorId]]));
       if (pairs.size) {
         // All participants are locked in this transaction. Only a reverse debt can produce an offset.
         const reverse = await db.many('debts', {$or: [...pairs.values()].map(([debtor,creditor]) =>
@@ -481,10 +481,10 @@ export async function createApi(dataDirectory, options = {}) {
         for (const key of [...candidates].sort()) await offsets.apply(...pairs.get(key),'bill_published');
       }
       const notices = billAudience(bill).filter(id=>!isGuestId(id)).map(user_id => ({
-        id:randomUUID(), user_id, bill_id:row.id, message:`${bill.title}: review your share and repayments.`, is_read:false, created_at:publishedAt
+        id:randomUUID(), user_id, bill_id:row.id, message:row.direct_debt_key?`Debt recorded: ${bill.title}. Review the balance in Payments.`:`${bill.title}: review your share and repayments.`, is_read:false, created_at:publishedAt
       }));
       if (notices.length) await db.insertMany('events', notices);
-      await mail.queueBillShares(await db.many('debts', { bill_id: row.id }));
+      if(!row.direct_debt_key)await mail.queueBillShares(await db.many('debts', { bill_id: row.id }));
       if(claimEnabled)await billClaims.queueFinal(row,config.recipients);
       return billResult(await db.one('bills', { id: row.id }));
     });
@@ -492,6 +492,40 @@ export async function createApi(dataDirectory, options = {}) {
   api.post('/bills/:id/publish',async(req,res)=>{const result=await publishSavedBill(req.user.id,req.params.id,req.body.version);await deliver();res.json(result);});
   const operationId=(userId,requestId)=>JSON.stringify([userId,requestId]);
   const validRequestId=id=>typeof id==='string'&&/^[a-zA-Z0-9-]{16,100}$/.test(id);
+  api.post('/direct-debts',limited,async(req,res)=>{
+    const {personId,direction,amountCents,note='',requestId}=req.body??{};
+    const owner=req.user.id;
+    if(!validRequestId(requestId))fail('Refresh the form and try again.');
+    if(typeof personId!=='string'||!personId||personId.length>100||personId===owner||isGuestId(personId))
+      fail('Choose a friend who has joined Paisay Dou.');
+    if(!['they_owe','i_owe'].includes(direction))fail('Choose who owes the money.');
+    if(!Number.isSafeInteger(amountCents)||amountCents<1||amountCents>10000000000)fail('Enter a valid amount greater than zero.');
+    if(typeof note!=='string'||note.length>120)fail('Keep the note to 120 characters or fewer.');
+    const description=note.trim(),id='debt-'+hash(operationId(owner,requestId)).slice(0,40);
+    const key=hash(canonical({personId,direction,amountCents,description}));
+    const result=await db.transaction(async()=>{
+      const previous=await db.one('bills',{id});
+      if(previous){
+        if(previous.creator_id!==owner||previous.direct_debt_key!==key||previous.status!=='published')
+          fail('This request was already used. Check your existing balances before recording another debt.',409);
+        return billResult(previous);
+      }
+      if(!(await knownPeople(owner)).has(personId)||!(await getUser(personId))?.claimed)
+        fail('Choose a friend who has joined Paisay Dou.',403);
+      // Serialize concurrent retries before writing the bill and its ledger entries.
+      await lockLedgerUsers(db,[owner,personId]);
+      const [debtor,creditor]=direction==='they_owe'?[personId,owner]:[owner,personId];
+      const createdAt=(options.clock?.()??new Date()).toISOString(),base=newBill(creditor);
+      const bill=validateBill({...base,title:description||'Recorded debt',date:createdAt.slice(0,10),participants:[owner,personId],
+        tax:{...base.tax,confirmed:true},
+        items:[{id:'debt',name:'Recorded debt',quantity:1,unitPriceCents:amountCents,allocations:[{personId:debtor,quantity:1}]}]});
+      await db.insert('bills',{id,creator_id:owner,status:'draft',data:bill,participants:billAudience(bill),version:1,
+        created_at:createdAt,direct_debt_key:key});
+      return publishSavedBill(owner,id,1);
+    });
+    await deliver();
+    res.json(result);
+  });
   const publicationResult=async row=>row.rejection?{requestId:row.request_id,status:'rejected',code:row.rejection,statusCode:row.status_code}:({requestId:row.request_id,bill:billResult(await db.one('bills',{id:row.bill_id})),debts:await db.many('debts',{bill_id:row.bill_id})});
   api.get('/offline-publications/:requestId',async(req,res)=>{
     if(!validRequestId(req.params.requestId))return res.status(404).json({code:'not_found'});
@@ -529,8 +563,7 @@ export async function createApi(dataDirectory, options = {}) {
         const known=await knownBillPeople(req.user.id);
         if(billAudience(payload.bill).some(id=>!known.has(id)&&!(isGuestId(id)&&base?.participants.includes(id))))throw Object.assign(Error('Participant changed'),{status:422,category:'friend_changed'});
         try{await checkOuting(payload.bill.outingId,req.user.id,billAudience(payload.bill));}catch{throw Object.assign(Error('Outing changed'),{status:422,category:'outing_changed'});}
-        const receivers=calculate(payload.bill).transfers.map(t=>t.creditorId);
-        if(receivers.some(isGuestId))throw Object.assign(Error(guestCreditorMessage),{status:422,category:'guest_creditor'});
+        const receivers=calculate(payload.bill).transfers.map(t=>t.creditorId).filter(id=>!isGuestId(id));
         const joined=await db.many('users',{id:{$in:[...new Set(receivers)]},claimed:true});
         if(joined.length!==new Set(receivers).size)throw Object.assign(Error('Recipient not joined'),{status:422,category:'recipient_unjoined'});
         const saved=await saveBill({user:req.user,body:{bill:payload.bill,version:payload.base?.version}},payload.base?.id);
@@ -587,7 +620,8 @@ export async function createApi(dataDirectory, options = {}) {
       const verb = { accept: 'accepted their share', dispute: 'questioned their share' }[action];
       const changed=await db.update('debts', { id: debt.id, status:debt.status }, { $set: { status: transition.to, note: note || debt.note, updated_at: now() } });
       if(changed.matchedCount!==1)fail('Payment records changed. Refresh and try again.',409);
-      await event(isDebtor ? debt.creditor_id : debt.debtor_id, debt.bill_id, `${req.user.name} ${verb}.`);
+      const otherId=isDebtor?debt.creditor_id:debt.debtor_id;
+      if(!isGuestId(otherId))await event(otherId,debt.bill_id,`${req.user.name} ${verb}.`);
       await event(req.user.id, debt.bill_id, `You ${verb.replace('their', 'your')}.`);
       if(action==='accept')await offsets.apply(debt.debtor_id,debt.creditor_id,'debt_accepted');
       const updated = await db.one('debts', { id: debt.id });

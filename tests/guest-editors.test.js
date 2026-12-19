@@ -52,6 +52,15 @@ test('both editors immediately select a new guest, and voice review requires an 
       assert.equal(chip.getAttribute('aria-pressed'),'true');
       if(!ride)fireEvent.click(screen.getByRole('button',{name:/Assign Tea to Ali · Guest/}));
       assert.equal(screen.getByRole('button',{name:ride?'Send ride shares':'Review before sending'}).disabled,false);
+      if(!ride){
+        fireEvent.click(screen.getByRole('button',{name:'Edit assignments for Tea'}));
+        fireEvent.click(screen.getByRole('button',{name:/Assign Tea to Owner/}));
+      }
+      const payer=document.querySelector('.payer-person-picker details');
+      payer.open=true;
+      fireEvent.click(within(payer).getByRole('button',{name:/Ali · Guest/}));
+      assert.ok(screen.getByText(/Pay guests outside Paisay Dou/));
+      assert.equal(screen.getByRole('button',{name:ride?'Send ride shares':'Review before sending'}).disabled,false);
       cleanup();
     }
     const {default:Review}=await vite.ssrLoadModule('/src/VoiceReview.jsx');

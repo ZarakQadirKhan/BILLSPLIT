@@ -1,6 +1,5 @@
 export const isGuestId = id => typeof id === 'string' && id.startsWith('guest-');
 export const newGuestId = () => 'guest-' + crypto.randomUUID();
-export const guestCreditorMessage = 'A guest would receive a repayment. Check who paid and their contributions before sending.';
 export function guestName(value) {
   const name = typeof value === 'string' ? value.trim() : '';
   if (!name || name.length > 60 || /[\u0000-\u001f\u007f]/.test(name)) throw Error('Enter a guest name of 1–60 characters.');

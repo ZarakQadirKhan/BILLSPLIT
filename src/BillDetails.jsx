@@ -39,6 +39,7 @@ export default function BillDetails({
 }) {
   const [openingClaims,setOpeningClaims]=React.useState(false);
   const isRide = bill.kind === "ride";
+  const direct=bill.directDebt;
   const result = calculate(bill),
     isPayer = result.payments.some(p => p.personId === user.id),
     myDebts = debts.filter((d) => d.debtor_id === user.id);
@@ -59,14 +60,15 @@ export default function BillDetails({
       <div className="page-heading">
         <div>
           <div className="eyebrow">
-            {shortDate(bill.date)} · {bill.participants.length} PEOPLE
+            {shortDate(bill.date)} · {direct?'Recorded debt':bill.participants.length+' PEOPLE'}
           </div>
           <h1>
             {bill.title}
             <span>.</span>
           </h1>
           <p>
-            Paid by {result.payments.map(p => person(p.personId).name).join(" & ")} <span>·</span> Created by{" "}
+            {!direct&&<>Paid by {result.payments.map(p => person(p.personId).name).join(" & ")} <span>·</span> </>}
+            {direct?'Recorded by':'Created by'}{" "}
             {person(bill.creatorId).name}
           </p>
         </div>
@@ -115,7 +117,7 @@ export default function BillDetails({
                   onClick={async()=>{setOpeningClaims(true);try{await onEnableClaims();}finally{setOpeningClaims(false);}}}>Create WhatsApp bill code</button>
               </>}
             </section>}
-          {isPayer && bill.status !== "draft" && (
+          {isPayer && !direct && bill.status !== "draft" && (
             <section className="payer-banner">
               <div>
                 <span>
@@ -159,7 +161,7 @@ export default function BillDetails({
                   {myDebt.last_rejected_at && payableAmount(myDebt) > 0 && <p className="notice">Payment not confirmed: {myDebt.last_rejection_note}. This amount is still owed; the clock runs from when this bill was first sent.</p>}
                 </div>
               </div>
-              <details className="optional-breakdown"><summary>How your share was calculated</summary><Breakdown result={result.shares[user.id]} compact /></details>
+              {!direct&&<details className="optional-breakdown"><summary>How your share was calculated</summary><Breakdown result={result.shares[user.id]} compact /></details>}
               {myDebt.note && <p className="notice">Note: {myDebt.note}</p>}
               {myDebt.reference && (
                 <p className="muted">Transfer reference: {myDebt.reference}</p>
@@ -178,7 +180,7 @@ export default function BillDetails({
                     className="button"
                     disabled={offline} title={offline?"Connect to update payments":undefined} onClick={() => onAction(myDebt, "dispute")}
                   >
-                    Question this share
+                    {direct?'Question this debt':'Question this share'}
                   </button>
                 )}
                 {myDebt.status === "marked_paid" && (
@@ -194,12 +196,12 @@ export default function BillDetails({
               </div>
             </section>
           ); })}
-          <section className="card">
+          {(!direct||isPayer)&&<section className="card">
             <div className="section-heading">
-              <h2>{isRide ? "Passenger payments" : "Everyone’s share"}</h2>
-              <span className="badge">{bill.participants.length} people</span>
+              <h2>{direct?'Repayment':isRide ? "Passenger payments" : "Everyone’s share"}</h2>
+              {!direct&&<span className="badge">{bill.participants.length} people</span>}
             </div>
-            {bill.participants
+            {bill.participants.filter(id=>!direct||debts.some(d=>d.debtor_id===id))
               .map((personId, i) => {
                 const p = person(personId),
                   share = result.shares[personId],
@@ -223,7 +225,7 @@ export default function BillDetails({
                       </div>
                       <strong>{money(share.total)}</strong>
                     </div>
-                    <details className="participant-breakdown optional-breakdown"><summary>See items & calculation</summary>
+                    {!direct&&<details className="participant-breakdown optional-breakdown"><summary>See items & calculation</summary>
                       {bill.items
                         .filter((item) =>
                           item.allocations.some(
@@ -245,7 +247,7 @@ export default function BillDetails({
                         {money(share.discount)} + tax {money(share.tax)} + fees{" "}
                         {money(share.fees)}
                       </p>
-                    </details>
+                    </details>}
                     {personDebts.map(debt => (
                       <div className="debt-footer" key={debt.id}><strong>To <PersonName person={person(debt.creditor_id)}/></strong><DebtSettlement debt={debt} userId={user.id} onOffsets={offline?undefined:onOffsets}/>
                         {offsetAmount(debt)>0&&debt.status==='confirmed'?<span className="badge">{settlementLabel(debt)}</span>:<Badge status={debt.status} />}
@@ -275,8 +277,8 @@ export default function BillDetails({
                   </div>
                 );
               })}
-          </section>
-          <details className="card optional-fields">
+          </section>}
+          {!direct&&<details className="card optional-fields">
             <summary>{isRide ? "Ride details" : "Original bill items"}</summary>
             <div className="table-scroll">
               <table>
@@ -312,10 +314,10 @@ export default function BillDetails({
                 </tbody>
               </table>
             </div>
-          </details>
+          </details>}
         </div>
         <aside className="editor-summary">
-          <section className="card">
+          {!direct&&<section className="card">
             <h2>The bill, explained</h2>
             <Breakdown result={result} />
             {bill.discount.type === "percent" && (
@@ -339,7 +341,7 @@ export default function BillDetails({
                 {bill.adjustmentReason}
               </p>
             )}
-          </section>
+          </section>}
           {[...new Set(myDebts.filter(d => d.status !== "confirmed").map(d => d.creditor_id))].map(creditorId => { const payer = person(creditorId); return (
             <section className="card payment-destination" key={creditorId}>
               <div className="section-heading">

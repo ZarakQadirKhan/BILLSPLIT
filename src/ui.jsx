@@ -1,3 +1,4 @@
+import Appearance from './Appearance.jsx';
 import React, { useEffect, useId, useRef, useState } from "react";
 import {
   X,
@@ -35,7 +36,7 @@ export { Avatar } from './Avatar.jsx';
 export const Badge = ({ status }) => (
   <span className={`badge status-${status}`}>
     {statuses[status] ||
-      (status === "draft" ? "Draft" : status === "published" ? "Open" : status)}
+      (status === "cancelled" ? "Cancelled" : status === "draft" ? "Draft" : status === "published" ? "Open" : status)}
   </span>
 );
 export function Modal({ title, children, onClose, wide = false, className = "" }) {
@@ -325,6 +326,7 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
     [busy, setBusy] = useState(false);
   return (
     <Modal title="Your profile" onClose={onClose}>
+      <Appearance/>
       <ProfilePhotoEditor person={user} path="/profile/photo" onSaved={()=>onUpdated?.()}/>
       <form
         className="form-stack"

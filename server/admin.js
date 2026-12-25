@@ -29,7 +29,7 @@ function totals(debts){
 }
 async function ledger(db,filters){
   const people=await directory(db),who=id=>label(people.get(id));
-  const rows=await db.many('bills',['draft','published'].includes(filters.status)?{status:filters.status}:{},{sort:{created_at:-1,id:1}});
+  const rows=await db.many('bills',['draft','published','cancelled'].includes(filters.status)?{status:filters.status}:{},{sort:{created_at:-1,id:1}});
   const byBill=new Map();
   for(const d of await db.many('debts',{bill_id:{$in:rows.map(b=>b.id)}},{projection:{bill_id:1,debtor_id:1,creditor_id:1,status:1,amount:1,paid_amount:1,offset_amount:1,pending_amount:1,_id:0}})){
     if(!byBill.has(d.bill_id))byBill.set(d.bill_id,[]);
@@ -41,7 +41,7 @@ async function ledger(db,filters){
     const participants=row.participants.map(who),creator=who(row.creator_id),b=row.data;
     if(q&&![b.title,b.date,creator,...participants].some(v=>v?.toLowerCase().includes(q)))continue;
     const debts=byBill.get(row.id)||[],amounts=totals(debts);
-    const state=row.status==='draft'?'draft':amounts.payable?'payable':amounts.pending?'pending':'settled';
+    const state=row.status!=='published'?row.status:amounts.payable?'payable':amounts.pending?'pending':'settled';
     if(filters.payment && !(filters.payment==='pending'?amounts.pending>0:state===filters.payment))continue;
     for(const d of debts){
       const key=JSON.stringify([d.debtor_id,d.creditor_id]);

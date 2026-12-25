@@ -1179,8 +1179,7 @@ export default function BillEditor({
                   Review before sending
                 </button>
                 <p className="footnote">
-                  Review before sending. Sent bills are locked to keep accepted
-                  shares consistent.
+                  Review before sending. You can correct this bill later from Your bills.
                 </p>
               </>
             )}

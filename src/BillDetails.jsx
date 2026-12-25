@@ -19,7 +19,7 @@ import {DebtSettlement} from './SmartOffset.jsx';
 import { BalanceList } from './HomeOverview.jsx';
 
 export default function BillDetails({
-  bill,
+  bill, controls,
   bills = [bill],
   debts,
   repayments = [],
@@ -82,7 +82,8 @@ export default function BillDetails({
           )}
         </div>
       </div>
-      <div className="outing-actions">{outing&&<button className="button" onClick={onOpenOuting}>In {outing.title}</button>}{bill.creatorId===user.id&&onMoveOuting&&<button className="text-button" disabled={offline} title={offline?"Connect to change outings":undefined} onClick={onMoveOuting}>{outing?'Change outing':'Add to an outing'}</button>}</div>
+      {controls}
+      {bill.status!=="cancelled"&&<div className="outing-actions">{outing&&<button className="button" onClick={onOpenOuting}>In {outing.title}</button>}{bill.creatorId===user.id&&onMoveOuting&&<button className="text-button" disabled={offline} title={offline?"Connect to change outings":undefined} onClick={onMoveOuting}>{outing?'Change outing':'Add to an outing'}</button>}</div>}
       {bill.status === "draft" && (
         <div className="notice">
           <AlertCircle size={18} />
@@ -117,7 +118,7 @@ export default function BillDetails({
                   onClick={async()=>{setOpeningClaims(true);try{await onEnableClaims();}finally{setOpeningClaims(false);}}}>Create WhatsApp bill code</button>
               </>}
             </section>}
-          {isPayer && !direct && bill.status !== "draft" && (
+          {isPayer && !direct && bill.status === "published" && (
             <section className="payer-banner">
               <div>
                 <span>
@@ -161,7 +162,7 @@ export default function BillDetails({
                   {myDebt.last_rejected_at && payableAmount(myDebt) > 0 && <p className="notice">Payment not confirmed: {myDebt.last_rejection_note}. This amount is still owed; the clock runs from when this bill was first sent.</p>}
                 </div>
               </div>
-              {!direct&&<details className="optional-breakdown"><summary>How your share was calculated</summary><Breakdown result={result.shares[user.id]} compact /></details>}
+              {!direct&&result.shares[user.id]&&<details className="optional-breakdown"><summary>How your share was calculated</summary><Breakdown result={result.shares[user.id]} compact /></details>}
               {myDebt.note && <p className="notice">Note: {myDebt.note}</p>}
               {myDebt.reference && (
                 <p className="muted">Transfer reference: {myDebt.reference}</p>
@@ -201,10 +202,10 @@ export default function BillDetails({
               <h2>{direct?'Repayment':isRide ? "Passenger payments" : "Everyone’s share"}</h2>
               {!direct&&<span className="badge">{bill.participants.length} people</span>}
             </div>
-            {bill.participants.filter(id=>!direct||debts.some(d=>d.debtor_id===id))
+            {[...new Set([...bill.participants,...debts.map(d=>d.debtor_id)])].filter(id=>!direct||debts.some(d=>d.debtor_id===id))
               .map((personId, i) => {
                 const p = person(personId),
-                  share = result.shares[personId],
+                  share = result.shares[personId] || {total:0,items:0,discount:0,tax:0,fees:0},
                   personDebts = debts.filter((d) => d.debtor_id === personId);
                 return (
                   <div className="participant-detail" key={personId}>
@@ -219,13 +220,13 @@ export default function BillDetails({
                           {(() => {
                             const incoming = debts.filter(d => d.creditor_id === personId).reduce((sum, d) => sum + payableAmount(d), 0);
                             const outgoing = personDebts.reduce((sum, d) => sum + payableAmount(d), 0);
-                            return bill.status === 'draft' ? 'Draft share' : incoming > 0 ? 'Still receives ' + money(incoming) : outgoing > 0 ? 'Still pays ' + money(outgoing) : debts.some(d=>(d.debtor_id===personId||d.creditor_id===personId)&&pendingAmount(d)>0) ? 'Awaiting confirmation' : 'Settled';
+                            return bill.status==='cancelled'?'Cancelled':bill.status === 'draft' ? 'Draft share' : incoming > 0 ? 'Still receives ' + money(incoming) : outgoing > 0 ? 'Still pays ' + money(outgoing) : debts.some(d=>(d.debtor_id===personId||d.creditor_id===personId)&&pendingAmount(d)>0) ? 'Awaiting confirmation' : 'Settled';
                           })()}
                         </small>
                       </div>
-                      <strong>{money(share.total)}</strong>
+                      <strong>{result.shares[personId]?money(share.total):"Transfer"}</strong>
                     </div>
-                    {!direct&&<details className="participant-breakdown optional-breakdown"><summary>See items & calculation</summary>
+                    {!direct&&result.shares[personId]&&<details className="participant-breakdown optional-breakdown"><summary>See items & calculation</summary>
                       {bill.items
                         .filter((item) =>
                           item.allocations.some(

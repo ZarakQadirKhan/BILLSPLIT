@@ -1,3 +1,4 @@
+import {mountChanges,changeState} from './bill-changes.js';
 import {relayRouter} from './whatsapp/relay.js';
 import {isGuestId} from '../shared/guests.js';
 import {activeGuests,deleteGuest,guestProfile,lockNewBillGuests,saveGuest} from './guests.js';
@@ -189,7 +190,7 @@ export async function createApi(dataDirectory, options = {}) {
   });
   api.use(requireUser);
   function visibleBillFilter(userId,outings) {
-    return {$or:[{creator_id:userId},{participants:userId,status:'published'},
+    return {$or:[{creator_id:userId},{participants:userId,status:{$in:['published','cancelled']}},
       {'data.outingId':{$in:outings.map(o=>o.id)},status:'published'}]};
   }
   const photos = createProfilePhotos(db,{
@@ -277,7 +278,7 @@ export async function createApi(dataDirectory, options = {}) {
       const events = await db.many('events', { user_id: userId }, { sort: { created_at: -1 }, limit: 200 });
       const scoreboard = await readScoreboard(db, people, rows, debts, (options.clock?.() ?? new Date()).getTime());
       const emailQueue = await db.many('email_outbox', { user_id: userId, kind: { $in:emailKinds }, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } });
-      return { user: {...selfUser(await getUser(userId)),whatsAppLinked:true}, people: people.map(publicUser), guests:guests.map(guestProfile),billGuests:billGuests.map(guestProfile), scoreboard, friendRequests, outings, bills: rows.map(billResult), debts: debts.map(debtResult), repayments, events, emailDelivery: { queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null } };
+      return { ...await changeState(db,userId,rows,contacts), user: {...selfUser(await getUser(userId)),whatsAppLinked:true}, people: people.map(publicUser), guests:guests.map(guestProfile),billGuests:billGuests.map(guestProfile), scoreboard, friendRequests, outings, bills: rows.map(billResult), debts: debts.map(debtResult), repayments, events, emailDelivery: { queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null } };
     });
     res.json(state);
   });
@@ -381,7 +382,7 @@ export async function createApi(dataDirectory, options = {}) {
     const bill=await db.transaction(async()=>{
       const row=await db.one('bills',{id:req.params.id});
       if(!row||row.creator_id!==req.user.id)fail('Only the bill creator can move this bill.',403);
-      if(row.version!==req.body.version)fail('This bill changed. Reopen it before moving it.',409);
+      if(row.status==='cancelled'||row.version!==req.body.version)fail('This bill changed. Reopen it before moving it.',409);
       await checkOuting(outingId,req.user.id,row.participants);
       await db.update('bills',{id:row.id},{$set:{'data.outingId':outingId},$inc:{version:1}});
       return billResult(await db.one('bills',{id:row.id}));
@@ -586,6 +587,7 @@ export async function createApi(dataDirectory, options = {}) {
       });res.status(rejected.statusCode||200).json(rejected);
     }
   });
+  mountChanges(api,{db,validatePublication,knownBillPeople,event,offsets});
   api.post('/repayments', async (req,res) => { const result=await payments.report(req.user,req.body); await deliver(); res.status(201).json(result); });
   api.post('/repayments/received', async (req,res) => { const result=await payments.receive(req.user,req.body); await deliver(); res.status(201).json(result); });
   api.post('/repayments/:id/action', async (req,res) => { const result=await payments.decide(req.user,req.params.id,req.body.action,req.body.note); await deliver(); res.json(result); });

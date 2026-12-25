@@ -10,7 +10,7 @@ function BillCard({bill}) {
   const settled=bill.status==='published' && bill.state==='settled';
   return <details className={`admin-bill ${settled?'admin-bill-settled':''}`}>
     <summary>
-      <span className="admin-bill-title">{bill.title}</span>
+      <span className="admin-bill-title">{bill.title}{bill.status==='cancelled'?' · Cancelled':''}</span>
       <strong className="admin-bill-total">{money(bill.total)}</strong>
       {settled&&<span className="admin-sr-only">Fully settled</span>}
     </summary>
@@ -110,7 +110,7 @@ export default function AdminDashboard({onUpdated}){
     </details>
     <section className="card"><h2>Bills and repayments</h2>
       <label>Search by bill, person or date<input value={q} onChange={e=>{search(e.target.value);setPage(0);setPairPage(0);}}/></label>
-      <div className="form-grid"><label>Bill status<select value={status} onChange={e=>{setStatus(e.target.value);setPage(0);setPairPage(0);}}><option value="">All</option><option>draft</option><option>published</option></select></label>
+      <div className="form-grid"><label>Bill status<select value={status} onChange={e=>{setStatus(e.target.value);setPage(0);setPairPage(0);}}><option value="">All</option><option>draft</option><option>published</option><option>cancelled</option></select></label>
       <label>Payment state<select value={payment} onChange={e=>{setPayment(e.target.value);setPage(0);setPairPage(0);}}><option value="">All</option>{['payable','pending','settled'].map(k=><option key={k} value={k}>{title(k)}</option>)}</select></label></div>
       {ledger&&<>
         {!ledger.count&&<p>No bills match these filters.</p>}

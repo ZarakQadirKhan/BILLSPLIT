@@ -1,0 +1,120 @@
+.bill-tools,
+.change-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow-wrap: anywhere;
+  margin-bottom: 18px;
+}
+.bill-tools article + article {
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.bill-tools details > summary {
+  font-weight: 700;
+  cursor: pointer;
+  padding-block: 12px;
+}
+.bill-tools label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.94rem;
+  font-weight: 600;
+}
+.bill-tools :is(input, textarea, select) {
+  min-width: 0;
+  max-width: 100%;
+  font-size: 1rem;
+}
+.bill-tools .button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.change-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.change-summary {
+  background: #f2efff;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px;
+  gap: 8px;
+  margin: 12px 0;
+  font-variant-numeric: tabular-nums;
+}
+.bill-tools :is([role="alert"], .danger) {
+  color: #a42240;
+}
+.appearance {
+  border: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+  padding: 5px;
+  margin: 0 0 22px;
+  border-radius: 16px;
+  background: #f2efff;
+  min-width: 0;
+}
+.appearance legend {
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+.appearance button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: transparent;
+  color: inherit;
+  border-radius: 12px;
+  font-size: 0.88rem;
+  min-height: 48px;
+  padding: 7px;
+}
+.appearance button[aria-pressed="true"],
+.bill-tools .change-actions button[aria-pressed="true"] {
+  background: #4326cc;
+  color: white;
+  font-weight: 700;
+}
+:focus-visible {
+  outline: 3px solid #6249ea;
+  outline-offset: 3px;
+}
+html[data-theme="dark"] .paisay-option-one {
+  --paisay-ink: #f4efff;
+  --paisay-indigo: #563bdd;
+  --paisay-lime: #d5fa4c;
+  --paisay-mint: #153f39;
+  --paisay-peach: #452e2c;
+  --paisay-lavender: #352c56;
+  --paisay-line: #50486a;
+  background: #131222;
+}
+html[data-theme="dark"]
+  :is(
+    .paisay-wordmark b,
+    .paisay-food .bill-participants .participant-chip.selected,
+    .paisay-home .quick-create .create-expense > svg:last-child
+  ) {
+  color: #20115c;
+}
+html[data-theme="dark"] :is(.button.primary, .home-mic) {
+  background: #563bdd;
+  color: white;
+}
+html[data-theme="dark"] :is(input, select, textarea) {
+  color: #f4efff;
+}
+html[data-theme="dark"] ::placeholder {
+  color: #b6b0c7;
+}
+html[data-theme="dark"] :focus-visible {
+  outline: 3px solid #cebaff;
+  outline-offset: 3px;
+}

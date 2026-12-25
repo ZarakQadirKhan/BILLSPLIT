@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { MongoClient } from 'mongodb';
 
-export const collections = ['users', 'profile_photos', 'guests', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'discarded_drafts', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage', 'assistant_chats', 'assistant_messages', 'wa_links', 'wa_codes', 'wa_inbox', 'wa_streams', 'wa_receipts','wa_bill_claims','admin_audit','reminder_batches','reminder_jobs','reminder_limits'];
+export const collections = ['bill_changes','users', 'profile_photos', 'guests', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'discarded_drafts', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage', 'assistant_chats', 'assistant_messages', 'wa_links', 'wa_codes', 'wa_inbox', 'wa_streams', 'wa_receipts','wa_bill_claims','admin_audit','reminder_batches','reminder_jobs','reminder_limits'];
 
 export async function openDatabase(_directory, options = {}) {
   const uri = options.uri ?? process.env.MONGODB_URI;
@@ -19,6 +19,8 @@ export async function openDatabase(_directory, options = {}) {
     await mongo.collection('friend_requests').createIndex({ recipient_id: 1, status: 1 });
     await mongo.collection('friend_requests').createIndex({ sender_id: 1, status: 1 });
     await mongo.collection('invitations').createIndex({ person_id: 1 }, { unique: true });
+    await mongo.collection('bill_changes').createIndex({bill:1,at:1});
+    await mongo.collection('bill_changes').createIndex({parties:1,status:1});
     await mongo.collection('bills').createIndex({ creator_id: 1, created_at: -1 });
     await mongo.collection('bills').createIndex({claim_code:1},{unique:true,sparse:true});
     await mongo.collection('wa_bill_claims').createIndex({expiresAt:1},{expireAfterSeconds:0});

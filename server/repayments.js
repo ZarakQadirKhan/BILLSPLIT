@@ -31,6 +31,7 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
       for(const id of debtIds) {
         const d=await db.one('debts',{id});
         if(!d||!allowed(d)) fail(received?'You can only mark payments owed to you as received.':'You can only report your own repayments.',403);
+        if(body.revisions && body.revisions[id] !== (d.revision||0))fail("This bill changed. Refresh and review the new balance.",409);
         if(debts.length&&(d.debtor_id!==debts[0].debtor_id||d.creditor_id!==debts[0].creditor_id)) fail('A combined payment must be between the same two people.');
         assertDebtAmounts(d);
         debts.push(d);

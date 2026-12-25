@@ -1,3 +1,4 @@
+import BillChanges,{TransferInbox} from './BillChanges.jsx';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
@@ -352,7 +353,7 @@ export default function App({voiceServices}={}) {
     let result;
     try {result=await request(type==='received'?'/repayments/received':type==='paid'?'/repayments':debt.repaymentId?`/repayments/${encodeURIComponent(debt.repaymentId)}/action`:`/debts/${debt.id}/action`, {
       method: "POST",
-      body: ['paid','received'].includes(type)?{debtIds:fields.debtIds||[debt.id],amountCents:fields.amountCents??payableAmount(debt),requestId:fields.requestId||id(),reference:fields.reference,note:fields.note}:{ action: type, ...fields },
+      body: ['paid','received'].includes(type)?{revisions:Object.fromEntries((debt.debts||[debt]).map(d=>[d.id,d.revision||0])),debtIds:fields.debtIds||[debt.id],amountCents:fields.amountCents??payableAmount(debt),requestId:fields.requestId||id(),reference:fields.reference,note:fields.note}:{ action: type, ...fields },
     });}catch(error){if(type==='paid')celebrationAudio.stop();throw error;}
     if(type==='paid')setModal({type:'celebration',payment:{id:result.id,amount:result.amount,recipient:person(debt.creditor_id).name,confirmed:result.status==='confirmed'}});
     else setModal(null);
@@ -484,6 +485,7 @@ export default function App({voiceServices}={}) {
               </button>
             </div>
           )}
+          {user&&!loading&&!editor&&!outing&&<TransferInbox state={state} refresh={refresh} offline={connection.offline}/>}
           {user&&!loading&&!editor&&!detail&&!outing&&homeDrafts.length>0&&<section className="resume-drafts">
             <strong>Saved drafts</strong>
             {homeDrafts.map(d=>{
@@ -571,7 +573,7 @@ export default function App({voiceServices}={}) {
               notify={notify}
             />
           ) : detail ? (
-            <BillDetails offline={connection.offline}
+            <BillDetails controls={<BillChanges key={detail.id+':'+detail.version} state={state} bill={detail} user={user} person={person} people={visiblePeople} debts={debts.filter(d=>d.bill_id===detail.id)} offline={connection.offline} refresh={refresh} discard={()=>discardDraft(homeDrafts.find(d=>d.bill.id===detail.id)||{id:detail.id,bill:detail,serverOnly:true},detail)}/>} offline={connection.offline}
               bills={bills}
               onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})}
               repayments={state.repayments || []}
@@ -686,7 +688,7 @@ export default function App({voiceServices}={}) {
                         (filter === "recent" || filter === "all" ||
                           (filter === "draft" && b.status === "draft") ||
                           (filter === "open" &&
-                            b.status !== "draft" &&
+                            b.status === "published" &&
                             !settled) ||
                           (filter === "settled" && settled))
                       );

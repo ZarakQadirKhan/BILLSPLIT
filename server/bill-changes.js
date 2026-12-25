@@ -127,6 +127,7 @@ export function mountChanges(
           403,
         );
       requireThat(row.status === "published");
+      requireThat(!row.group_plan_id,"Approved group settlements cannot be edited.");
       const debts = await db.many("debts", { bill_id: row.id });
       const fingerprint = snapshot(debts);
       const previous = await db.many(

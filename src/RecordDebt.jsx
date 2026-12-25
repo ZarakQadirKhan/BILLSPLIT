@@ -15,6 +15,7 @@ export default function RecordDebt({
   people,
   initialDirection,
   initialDebt,
+  initialPerson,
   user,
   offline,
   voiceServices,
@@ -24,7 +25,7 @@ export default function RecordDebt({
   onSubmit,
 }) {
   const [draft, setDraft] = useState(() =>
-    mergeDebt({ direction: initialDirection }, initialDebt || {}, people),
+    mergeDebt({ direction: initialDirection, ...(initialPerson ? {personId:initialPerson} : {}) }, initialDebt || {}, people),
   );
   const { personId = "", direction, amountCents = null, note = "" } = draft;
   const [review, setReview] = useState(

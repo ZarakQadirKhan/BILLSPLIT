@@ -107,7 +107,7 @@ export default function BillDetails({
                   {bill.items.map(item=>{
                     const assigned=item.allocations.filter(a=>a.quantity>0);
                     const left=Math.max(0,item.quantity-assigned.reduce((sum,a)=>sum+a.quantity,0));
-                    return <li key={item.id}><strong>{item.name}</strong>{assigned.map(a=><span key={a.personId}> · {Number(a.quantity.toFixed(6))} × {person(a.personId).name}</span>)}{left>0.000001&&<span> · {Number(left.toFixed(6))} unassigned</span>}</li>;
+                    return <li key={item.id}><strong>{bill.receipts&&bill.receipts[item.receiptIndex].title+' · '}{item.name}</strong>{assigned.map(a=><span key={a.personId}> · {Number(a.quantity.toFixed(6))} × {person(a.personId).name}</span>)}{left>0.000001&&<span> · {Number(left.toFixed(6))} unassigned</span>}</li>;
                   })}
                 </ul>
                 <p>Review or change assignments in the editor before sending. Linked participants will receive their final share on WhatsApp.</p>
@@ -240,7 +240,7 @@ export default function BillDetails({
                                 .find((a) => a.personId === personId)
                                 .quantity.toFixed(3),
                             )}{" "}
-                            × {item.name}
+                            × {bill.receipts&&bill.receipts[item.receiptIndex].title+' · '}{item.name}
                           </span>
                         ))}
                       <p>
@@ -295,7 +295,7 @@ export default function BillDetails({
                   {bill.items.map((item) => (
                     <tr key={item.id}>
                       <td>
-                        {item.name}
+                        {bill.receipts&&bill.receipts[item.receiptIndex].title+' · '}{item.name}
                         {item.eligible === false && (
                           <small className="block">
                             Excluded from discount
@@ -321,6 +321,7 @@ export default function BillDetails({
           {!direct&&<section className="card">
             <h2>The bill, explained</h2>
             <Breakdown result={result} />
+            {bill.receipts?.map((r,i)=><details key={i}><summary>{r.title} · {money(result.parts[i].total)}</summary><Breakdown result={result.parts[i]}/></details>)}
             {bill.discount.type === "percent" && (
               <p className="footnote">
                 {bill.discount.rate}% off {money(result.eligibleBase)} of
@@ -331,7 +332,7 @@ export default function BillDetails({
                 .
               </p>
             )}
-            <p className="footnote" hidden={isRide}>
+            <p className="footnote" hidden={isRide||!!bill.receipts}>
               Tax uses item shares {bill.tax.basis} discount. {bill.calculationVersion === 2
                 ? "Delivery and tip follow item subtotals. Service and packaging are shared equally."
                 : `Extra fees are split ${bill.chargeSplit === "equal" ? "equally" : "in proportion to food shares"}.` }

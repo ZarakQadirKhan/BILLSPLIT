@@ -1,3 +1,6 @@
+import GroupSettlements from './GroupSettlements.jsx';
+import {HomeTools,Ledger,GlobalSearch,Spending} from './Insights.jsx';
+import {billMatches} from '../shared/insights.js';
 import BillChanges,{TransferInbox} from './BillChanges.jsx';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -394,6 +397,9 @@ export default function App({voiceServices}={}) {
   return (
     <div className={`app-shell ${editor && editor.kind !== 'ride' ? 'paisay-option-one paisay-food'
       : route.screen==='overview' ? 'paisay-option-one paisay-home' : ''}`}>
+      {modal?.type==='ledger'&&<Modal title={person(modal.id).name} onClose={()=>setModal(null)}><Ledger state={state} friend={person(modal.id)} person={person} open={setModal} onBill={openBill} offline={connection.offline}/></Modal>}
+      {modal?.type==='searchAll'&&<Modal title="Search everything" onClose={()=>setModal(null)}><GlobalSearch state={state} people={visiblePeople} person={person} open={setModal} onBill={openBill}/></Modal>}
+      {modal?.type==='spending'&&<Modal title="My spending" onClose={()=>setModal(null)}><Spending state={state} onBill={openBill}/></Modal>}
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
       {modal?.type==='celebration'&&<PaymentCelebration key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
       {modal?.type==='navigation' && <Modal title="Menu" className="navigation-drawer" onClose={()=>setModal(null)}>
@@ -500,7 +506,7 @@ export default function App({voiceServices}={}) {
                     if(remote?.status==='published'){void deleteDeviceDraft(user.id,d.id);openBill(remote.id);return;}
                     nav.openEditor(!d.bill.id&&remote?.creatorId===user.id?{...d.bill,id:remote.id,version:1}:d.bill);
                   }}>Continue</button>
-                  {route.screen==='overview'&&!connection.offline&&<button className="text-button" aria-label={'Use microphone for '+title}
+                  {!d.bill.receipts&&route.screen==='overview'&&!connection.offline&&<button className="text-button" aria-label={'Use microphone for '+title}
                     onClick={()=>nav.open({screen:'overview',correctDraftId:d.id})}>Add more by voice</button>}
                   <button className="text-button draft-discard" disabled={needsConnection||discarding!==null}
                     onClick={()=>discardDraft(d,remote)}>{discarding===d.id?'Discarding…':'Discard'}</button>
@@ -574,7 +580,7 @@ export default function App({voiceServices}={}) {
               notify={notify}
             />
           ) : detail ? (
-            <BillDetails controls={<BillChanges key={detail.id+':'+detail.version} state={state} bill={detail} user={user} person={person} people={visiblePeople} debts={debts.filter(d=>d.bill_id===detail.id)} offline={connection.offline} refresh={refresh} discard={()=>discardDraft(homeDrafts.find(d=>d.bill.id===detail.id)||{id:detail.id,bill:detail,serverOnly:true},detail)}/>} offline={connection.offline}
+            <BillDetails controls={detail.groupSettlement?<p>Approved group settlement</p>:<BillChanges key={detail.id+':'+detail.version} state={state} bill={detail} user={user} person={person} people={visiblePeople} debts={debts.filter(d=>d.bill_id===detail.id)} offline={connection.offline} refresh={refresh} discard={()=>discardDraft(homeDrafts.find(d=>d.bill.id===detail.id)||{id:detail.id,bill:detail,serverOnly:true},detail)}/>} offline={connection.offline}
               bills={bills}
               onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})}
               repayments={state.repayments || []}
@@ -640,7 +646,8 @@ export default function App({voiceServices}={}) {
                 {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
               </div>}
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
-              {["overview","payments"].includes(view) && <HomeOverview key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
+              {view==='payments'&&!connection.offline&&<GroupSettlements state={state} person={person} onBill={openBill} refresh={refresh}/>}
+              {["overview","payments"].includes(view) && <HomeOverview tools={<HomeTools open={setModal} offline={connection.offline}/>} key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
               {route.screen==='overview' && !modal && (!route.correctDraftId||correction) &&
                 <SpeakBill key={user.id+':'+(route.correctDraftId||'new')} user={user} correction={correction} offline={connection.offline}
                   onReturn={()=>nav.openEditor(correction,{replace:true})} onResult={openVoiceResult} onDebt={debt=>setModal({type:'recordDebt',debt})} {...voiceServices}/>}
@@ -678,14 +685,14 @@ export default function App({voiceServices}={}) {
                     </div>
                   </div>
                   <BillList
-                    bills={(filter === "recent" ? bills.slice(0,4) : bills).filter((b) => {
+                    bills={(filter === "recent" && !search.trim() ? bills.slice(0,4) : bills).filter((b) => {
                       const settled =
                         b.status === "published" &&
                         debts
                           .filter((d) => d.bill_id === b.id)
                           .every((d) => d.status === "confirmed");
                       return (
-                        b.title.toLowerCase().includes(search.toLowerCase()) &&
+                        billMatches(b,search,debts,person) &&
                         (filter === "recent" || filter === "all" ||
                           (filter === "draft" && b.status === "draft") ||
                           (filter === "open" &&
@@ -709,7 +716,7 @@ export default function App({voiceServices}={}) {
                   <div className="friends-grid">
                     {ownGuests.map(guest=><div className="card friend-card" key={guest.id}>
                       <div className="friend-top"><Avatar person={guest}/><span className="badge">{guest.pending?'Guest · Sync pending':'Guest'}</span></div>
-                      <h3>{guest.rawName}</h3>
+                      <h3>{guest.rawName}</h3><button className="button full" onClick={()=>setModal({type:'ledger',id:guest.id})}>View ledger</button>
                       <button className="button danger full" type="button" aria-label={`Delete guest ${guest.rawName}`}
                         disabled={connection.offline||guest.pending||!!deletingGuest} onClick={()=>removeGuest(guest)}>
                         <Trash2 size={16}/> {deletingGuest===guest.id?'Deleting…':'Delete guest'}
@@ -745,7 +752,7 @@ export default function App({voiceServices}={}) {
                               {p.claimed ? "Joined" : "Invite pending"}
                             </span>
                           </div>
-                          <h2>{p.name}</h2>
+                          <h2>{p.name}</h2><button className="button full" onClick={()=>setModal({type:'ledger',id:p.id})}>View ledger</button>
                           {p.username && <p className="muted">@{p.username}</p>}
                           <div className="friend-balances">
                             <span>
@@ -881,7 +888,7 @@ export default function App({voiceServices}={}) {
       {modal?.type==='moveOuting'&&<MoveBillOuting bill={modal.bill} outings={outings} onClose={()=>setModal(null)} onSubmit={async target=>{await request(`/bills/${modal.bill.id}/outing`,{method:'PATCH',body:{outingId:target,version:modal.bill.version}});await refresh();setModal(null);notify('Bill organization updated. Repayments are unchanged.');}}/>}
       {modal?.type==='existingOuting'&&<AddExistingBill outing={modal.outing} bills={bills} user={user} onClose={()=>setModal(null)} onSubmit={async bill=>{await request(`/bills/${bill.id}/outing`,{method:'PATCH',body:{outingId:modal.outing.id,version:bill.version}});await refresh();setModal(null);notify('Bill added to the outing');}}/>}
       {modal?.type==='recordDebt'&&<React.Suspense fallback={null}><RecordDebt people={editorPeople.filter(p=>p.id!==user.id&&(p.claimed||p.guest&&!p.pending))}
-        user={user} initialDebt={modal.debt} bills={bills} voiceServices={voiceServices} offline={connection.offline}
+        user={user} initialPerson={modal.selectedPerson} initialDebt={modal.debt} bills={bills} voiceServices={voiceServices} offline={connection.offline}
         onAddGuest={async name=>{
           const guest=await request('/guests',{method:'POST',body:{id:newGuestId(),name}});
           setState(s=>s?.user.id===user.id?{...s,guests:[...(s.guests||[]).filter(p=>p.id!==guest.id),guest]}:s);

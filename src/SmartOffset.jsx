@@ -3,22 +3,23 @@ import {ArrowLeftRight} from 'lucide-react';
 import {request} from './api.js';
 import {money} from '../shared/calculations.js';
 import {offsetRelationship} from '../shared/offsets.js';
-import {offsetAmount,externalConfirmedAmount,pendingAmount,payableAmount,settlementLabel} from '../shared/payments.js';
+import {mutualOffsetAmount,offsetAmount,externalConfirmedAmount,pendingAmount,payableAmount,settlementLabel} from '../shared/payments.js';
 import './offsets.css';
 
 export function DebtSettlement({debt,onOffsets,userId}) {
   return <div className="debt-settlement">
     <dl><div><dt>Original share</dt><dd>{money(debt.amount)}</dd></div>
       <div><dt>External payments</dt><dd>{money(externalConfirmedAmount(debt))}</dd></div>
-      <div><dt>Smart Offset</dt><dd>{money(offsetAmount(debt))}</dd></div>
+      <div><dt>Smart Offset</dt><dd>{money(mutualOffsetAmount(debt))}</dd></div>
+      {!!debt.group_offset_amount&&<div><dt>Group settlement</dt><dd>{money(debt.group_offset_amount)}</dd></div>}
       <div><dt>Pending confirmation</dt><dd>{money(pendingAmount(debt))}</dd></div>
       <div><dt>Remaining payable</dt><dd>{money(payableAmount(debt))}</dd></div></dl>
     {offsetAmount(debt)>0&&<div className="offset-note"><strong>{settlementLabel(debt)||'Partly settled through Smart Offset'}</strong><small>No money was transferred for the offset.</small>
-      {onOffsets&&[debt.debtor_id,debt.creditor_id].includes(userId)&&<button className="text-button" onClick={()=>onOffsets({debt:debt.id})}>View offset breakdown</button>}</div>}
+      {mutualOffsetAmount(debt)>0&&onOffsets&&[debt.debtor_id,debt.creditor_id].includes(userId)&&<button className="text-button" onClick={()=>onOffsets({debt:debt.id})}>View offset breakdown</button>}</div>}
   </div>;
 }
 export function OffsetSummary({debts,user,onOpen}) {
-  const amount=debts.filter(d=>d.debtor_id===user.id).reduce((s,d)=>s+offsetAmount(d),0);
+  const amount=debts.filter(d=>d.debtor_id===user.id).reduce((s,d)=>s+mutualOffsetAmount(d),0);
   if(!amount)return null;
   return <section className="offset-summary" aria-label="Smart Offset"><ArrowLeftRight size={24}/><div><strong>{money(amount)} automatically cleared</strong><p>Against what your friends owed you. No money was transferred.</p><button className="text-button" onClick={()=>onOpen({})}>View breakdown</button></div></section>;
 }

@@ -10,6 +10,7 @@ export function repeatBill(source,excludedIds=[]) {
   bill.outingId=null;
   bill.receiptId=null;
   bill.receiptTotalCents=null;
+  for(const part of bill.receipts||[]){part.tax.confirmed=false;part.receiptTotalCents=null;part.adjustmentCents=0;part.adjustmentReason='';}
   delete bill.receiptReview;
   bill.tax = { ...bill.tax, confirmed: false };
   bill.adjustmentCents=0;

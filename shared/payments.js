@@ -6,6 +6,7 @@ export const paymentStatus = (amount, paid, pending) => paid === amount ? 'confi
 export const repaymentCard = p => ({ ...p, repaymentId: p.id, bill_id: p.allocations[0]?.billId,
   status: p.status === 'pending' ? 'marked_paid' : p.status === 'confirmed' ? 'confirmed' : 'accepted' });
 export const offsetAmount = d => d.offset_amount ?? 0;
+export const mutualOffsetAmount = d => offsetAmount(d) - (d.group_offset_amount || 0);
 export const externalConfirmedAmount = d => confirmedAmount(d) - offsetAmount(d);
 export function validDebtAmounts(d) {
   const paid = confirmedAmount(d), offset = offsetAmount(d), pending = pendingAmount(d);
@@ -15,6 +16,6 @@ export function validDebtAmounts(d) {
 export function assertDebtAmounts(d) {
   if (!validDebtAmounts(d)) throw Object.assign(Error('Payment records need review. No balance was changed.'), { status: 409 });
 }
-export const settlementLabel = d => d.status === 'confirmed' && offsetAmount(d) > 0
+export const settlementLabel = d => d.group_offset_amount ? 'Settled through group plan' : d.status === 'confirmed' && offsetAmount(d) > 0
   ? externalConfirmedAmount(d) === 0 ? 'Settled through Smart Offset' : 'Settled (payment + offset)'
   : d.status === 'confirmed' ? 'Paid' : null;

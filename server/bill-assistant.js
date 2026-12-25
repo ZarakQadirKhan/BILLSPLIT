@@ -288,6 +288,7 @@ export function createBillAssistant({db,recordDebt,model,processVoice,scanPhoto,
         return {...resetReply('The last change still needs an answer.'),clarificationHint:s.last};
       job={base:row?.data??null,args,answers:{},learn:input.kind==='audio'||input.kind==='text'};
     }else fail('Unknown assistant action.');
+    if(job.base?.receipts)return resetReply("Edit combined receipts in Paisay Dou to keep each receipt’s charges separate.");
     const updated=applyPatch(job.base,job.args,people,user.id,job.answers);
     s.review=null;s.intent=null;s.needs=updated.needs;s.clarify=s.needs.length?job:null;
     s.notes=(updated.notes||[]).filter(note=>!note.endsWith('enter the missing price in the editor.') && note!=='Enter the missing tax in the editor.');

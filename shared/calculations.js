@@ -1,3 +1,4 @@
+import {receiptPart,receiptFields} from './receipt-groups.js';
 // All stored money is integer paisa. No model or OCR output does arithmetic.
 import { receiptReviewErrors, validateReceiptReview, taxNeedsEntry } from './receipt-review.js';
 export const UNASSIGNED = '__unassigned__';
@@ -69,7 +70,27 @@ export function settlement(bill, total, shares) {
   }
   return { payments, balances, transfers, paymentDifference };
 }
+function combinedCalculation(b){
+ const parts=b.receipts.map((_,i)=>calculate(receiptPart(b,i)));
+ const sum=key=>parts.reduce((s,r)=>s+r[key],0);
+ const shares=Object.fromEntries([...b.participants,UNASSIGNED].map(id=>[id,{items:0,discount:0,tax:0,fees:0,total:0}]));
+ const errors=[];
+ for(const [i,r] of parts.entries()){
+  for(const [id,share] of Object.entries(r.shares))for(const k of Object.keys(share))shares[id][k]+=share[k];
+  const label='Receipt '+(i+1)+' · ';
+  errors.push(...r.errors.map(e=>label+e));
+  if(r.receiptDifference)errors.push(label+'Check the total. Difference '+money(r.receiptDifference)+'.');
+  if(!b.items.some(item=>item.receiptIndex===i))errors.push(label+'Add an item or remove this receipt.');
+ }
+ const total=sum('total'),unassigned=sum('unassigned'),unassignedUnits=sum('unassignedUnits');
+ const settled=settlement(b,total,shares);
+ const receiptDifference=b.receiptTotalCents==null?0:b.receiptTotalCents-total;
+ return {parts,subtotal:sum('subtotal'),eligibleBase:sum('eligibleBase'),eligibleSubtotal:sum('eligibleSubtotal'),taxable:sum('taxable'),tax:sum('tax'),discount:sum('discount'),fees:sum('fees'),taxMissing:parts.some(p=>p.taxMissing),total,shares,unassigned,unassignedUnits,assigned:total-unassigned,receiptDifference,...settled,errors,
+ complete:!errors.length&&!unassigned&&unassignedUnits<0.000001&&!receiptDifference&&!settled.paymentDifference&&total>0};
+}
+
 export function calculate(bill) {
+  if(bill.receipts)return combinedCalculation(bill);
   bill = normalizeBill(bill);
   const errors = receiptReviewErrors(bill), shares = {}, eligibleShares = {};
   const ensure = key => shares[key] ||= { items: 0, discount: 0, tax: 0, fees: 0, total: 0 };
@@ -179,6 +200,15 @@ export function validateBill(bill) {
   for (const k of ['deliveryCents', 'serviceCents', 'tipCents']) if (!cents(bill[k])) throw Error('Check your additional charges.');
   if (!cents(bill.adjustmentCents, true) || !str(bill.adjustmentReason || '', 200) || (bill.adjustmentCents !== 0 && !bill.adjustmentReason?.trim())) throw Error('Give your manual adjustment a reason.');
   if (!['equal', 'proportional'].includes(bill.chargeSplit) || (bill.receiptTotalCents != null && !cents(bill.receiptTotalCents))) throw Error('Invalid total or fee split.');
+  if(bill.receipts!=null){
+    if(!Array.isArray(bill.receipts)||!bill.receipts.length||bill.receipts.length>6||bill.kind==='ride'||bill.calculationVersion!==2||
+       bill.items.some(i=>!Number.isInteger(i.receiptIndex)||i.receiptIndex<0||i.receiptIndex>=bill.receipts.length))throw Error('Check the receipt for each item.');
+    for(const [index,part] of bill.receipts.entries()){
+      if(!str(part?.title,120)||!part.title.trim())throw Error('Name each receipt.');
+      validateBill({...receiptPart(bill,index),participants:bill.participants});
+    }
+    if(bill.discount.type!=='none'||bill.tax.amountCents||bill.tax.rate||bill.deliveryCents||bill.tipCents||bill.serviceCents||bill.adjustmentCents)throw Error('Enter charges on each receipt separately.');
+  }
   const result = calculate(bill);
   if (!Number.isSafeInteger(result.total) || result.total > 10000000000 || result.subtotal > 10000000000) throw Error('Bill total is too large.');
   // Only persist the reviewed bill fields, never client metadata or image blobs.
@@ -193,7 +223,8 @@ export function validateBill(bill) {
     stored.fareCents = bill.fareCents;
     if (bill.rideReceiptTotalCents != null) stored.rideReceiptTotalCents = bill.rideReceiptTotalCents;
   }
-  stored.items = bill.items.map(item => ({ id: item.id, name: item.name, quantity: item.quantity, unitPriceCents: item.unitPriceCents, lineTotalCents: item.lineTotalCents ?? null, priceMissing:!!item.priceMissing, eligible: item.eligible !== false, allocations: item.allocations.map(({ personId, quantity }) => ({ personId, quantity })) }));
+  if(bill.receipts)stored.receipts=bill.receipts.map(receiptFields);
+  stored.items = bill.items.map(item => ({ ...bill.receipts?{receiptIndex:item.receiptIndex}:{},id: item.id, name: item.name, quantity: item.quantity, unitPriceCents: item.unitPriceCents, lineTotalCents: item.lineTotalCents ?? null, priceMissing:!!item.priceMissing, eligible: item.eligible !== false, allocations: item.allocations.map(({ personId, quantity }) => ({ personId, quantity })) }));
   stored.discount = Object.fromEntries(['type', 'rate', 'amountCents', 'eligibleCapCents', 'maxDiscountCents'].map(key => [key, bill.discount[key]]));
   stored.tax = { ...Object.fromEntries(['type', 'rate', 'amountCents', 'basis'].map(key => [key, bill.tax[key]])), confirmed: bill.tax.confirmed === true };
   return stored;

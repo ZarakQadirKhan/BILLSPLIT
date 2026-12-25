@@ -24,7 +24,12 @@ test('offline editors persist food and ride drafts, retain tax/multiple payers, 
   assert.equal(screen.queryAllByRole('button',{name:'Sync now'}).length,0);
   cleanup();
   const ride={...newRideBill('a'),title:'Offline ride',fareCents:100000,participants:['a','b'],payments:[{personId:'a',amountCents:70000},{personId:'b',amountCents:30000}]};
-  render(React.createElement(Ride,{...props,initial:ride}));assert.equal(screen.getByRole('button',{name:'Add a friend'}).disabled,true);
+  render(React.createElement(Ride,{...props,initial:ride}));assert.equal(screen.queryByRole('button',{name:'Add a friend'}),null);
+  const search=screen.getByRole('searchbox',{name:'Search friends'});
+  fireEvent.change(search,{target:{value:'Bob'}});
+  assert.equal(document.querySelectorAll('.participant-chip').length,1);
+  assert.match(document.querySelector('.participant-chip').textContent,/Bob/);
+  fireEvent.change(search,{target:{value:''}});
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save as draft'})));await waitFor(()=>assert.equal(saved?._local,true));cleanup();
   await act(async()=>{await new Promise(r=>setTimeout(r,20));});let drafts=await store.list('drafts','a');assert.equal(drafts.length,1);assert.equal(calculate(drafts[0].bill).transfers[0].amount,20000);
   render(React.createElement(Ride,{...props,initial:{...drafts[0].bill,_localDraftId:drafts[0].localId}}));await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Send ride shares'})));await waitFor(()=>assert.equal(saved?._queued,true));cleanup();assert.equal((await store.list('outbox','a')).length,1);assert.equal((await store.list('drafts','a')).length,0);

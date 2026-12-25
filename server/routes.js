@@ -1,3 +1,4 @@
+import {mountGroups,settlementState} from './group-settlements.js';
 import {directory,rememberName} from './participant-identifier.js';
 import {mountChanges,changeState} from './bill-changes.js';
 import {relayRouter} from './whatsapp/relay.js';
@@ -35,6 +36,7 @@ const fail = (message, status = 400) => { const error = Error(message); error.st
 const clean = (value, max = 200) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 const publicUser = row => ({ id: row.id, name: row.name, username: row.username || null, claimed: !!row.claimed, ...photoFields(row), paymentDetails: row.payment_details || '' });
 const billResult = row => ({ ...row.data, id: row.id, creatorId: row.creator_id, status: row.status, version: row.version, createdAt: row.created_at, publishedAt: row.published_at || null,
+  ...row.group_plan_id?{groupSettlement:true}:{},
   ...row.direct_debt_key?{directDebt:true}:{},
   ...row.status==='draft'&&row.claim_code?{claimCode:row.claim_code}:{} });
 const debtResult = row => ({ ...row, paymentStatus: row.status === 'confirmed' ? 'paid' : row.status === 'marked_paid' ? 'pending_confirmation' : 'unpaid' });
@@ -234,6 +236,7 @@ export async function createApi(dataDirectory, options = {}) {
   }
   mountFriends(api, db, link);
   mountOffsetRoutes(api, db);
+  mountGroups(api,{db,limited,recordDebt,event,clock:options.clock});
   api.post('/participant-aliases',async(req,res)=>{
     const owner=req.user.id;
     if(!Array.isArray(req.body.choices)||req.body.choices.length>50)fail('Invalid name choices.');
@@ -288,7 +291,7 @@ export async function createApi(dataDirectory, options = {}) {
       const events = await db.many('events', { user_id: userId }, { sort: { created_at: -1 }, limit: 200 });
       const scoreboard = await readScoreboard(db, people, rows, debts, (options.clock?.() ?? new Date()).getTime());
       const emailQueue = await db.many('email_outbox', { user_id: userId, kind: { $in:emailKinds }, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } });
-      return { ...await changeState(db,userId,rows,contacts), user: {...selfUser(await getUser(userId)),whatsAppLinked:true}, people: people.map(publicUser), guests:guests.map(guestProfile),billGuests:billGuests.map(guestProfile), scoreboard, friendRequests, outings, bills: rows.map(billResult), debts: debts.map(debtResult), repayments, events, emailDelivery: { queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null } };
+      return { ...await settlementState(db,userId,options.clock??(()=>new Date())),...await changeState(db,userId,rows,contacts), user: {...selfUser(await getUser(userId)),whatsAppLinked:true}, people: people.map(publicUser), guests:guests.map(guestProfile),billGuests:billGuests.map(guestProfile), scoreboard, friendRequests, outings, bills: rows.map(billResult), debts: debts.map(debtResult), repayments, events, emailDelivery: { queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null } };
     });
     res.json(state);
   });

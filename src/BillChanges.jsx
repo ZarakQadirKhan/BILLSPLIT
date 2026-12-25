@@ -190,7 +190,7 @@ function EditSplit({ bill, user, people, set }) {
                   />
                 </div>
               ))}
-              {["delivery", "service", "tip"].map((k) => (
+              {!bill.receipts&&["delivery", "service", "tip"].map((k) => (
                 <label key={k}>
                   {k[0].toUpperCase() + k.slice(1)}
                   <MoneyInput
@@ -199,7 +199,7 @@ function EditSplit({ bill, user, people, set }) {
                   />
                 </label>
               ))}
-              {["tax", "discount"].map((k) => (
+              {!bill.receipts&&["tax", "discount"].map((k) => (
                 <label key={k}>
                   {k === "tax" ? "Tax" : "Discount"} · enter a fixed amount to
                   replace current rule

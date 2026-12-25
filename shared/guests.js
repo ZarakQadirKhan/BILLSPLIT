@@ -26,7 +26,11 @@ function similar(a,b){
 }
 export function resolveParticipant(token,people){
   const q=fold(token).replace(/^@/,'');
-  const exact=people.filter(p=>[p.rawName||p.name,p.username,p.id,p.guest?guestLabel({...p,name:p.rawName||p.name,pending:false}):null].some(n=>n&&fold(n)===q));
+  const explicit=people.filter(p=>token.trim().startsWith('@')?p.username&&fold(p.username)===q:p.id===token&&/^[0-9a-f-]{36}$|^guest-/.test(token));
+  if(explicit.length===1)return {id:explicit[0].id};
+  let exact=people.filter(p=>[p.rawName||p.name,p.username,p.id,p.guest?guestLabel({...p,name:p.rawName||p.name,pending:false}):null].some(n=>n&&fold(n)===q));
+  const given=people.filter(p=>fold(p.rawName||p.name).split(/\s+/)[0]===q);
+  if(given.length>1)exact=given;
   if(exact.length===1)return {id:exact[0].id};
   const close=people.filter(p=>{
     const name=fold(p.rawName||p.name);

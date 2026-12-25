@@ -1,5 +1,6 @@
+import {directory,identifyParticipants,rememberName} from './participant-identifier.js';
 import {CREATE_GUEST,newGuestId,guestLabel} from '../shared/guests.js';
-import {activeGuests,guestProfile,lockNewBillGuests,saveGuest} from './guests.js';
+import {lockNewBillGuests,saveGuest} from './guests.js';
 import {randomUUID,createHash} from 'node:crypto';
 import {billAudience,money,calculate} from '../shared/calculations.js';
 import {canonical} from '../shared/publication.js';
@@ -72,14 +73,8 @@ function directAnswer(text,fields){
 const fresh=()=>({draftId:null,version:null,clarify:null,needs:[],notes:[],receiptOptions:[],intent:null,review:null,last:'Describe a bill, attach a receipt, or ask about your balance.'});
 const asDraft=row=>row&&({...row.data,id:row.id,version:row.version,status:'draft',creatorId:row.creator_id,entryMode:'manual'});
 
-export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople,validatePublication,publishSavedBill,payments,deliver,clock=()=>new Date()}){
+export function createBillAssistant({db,model,processVoice,scanPhoto,validatePublication,publishSavedBill,payments,deliver,clock=()=>new Date()}){
   const owned=(user,id)=>id?db.one('bills',{id,creator_id:user,status:'draft'}):null;
-  async function profiles(user,row){
-    const ids=await knownPeople(user);
-    const users=await db.many('users',{id:{$in:[...ids,...(row?.participants||[])]},$or:[{claimed:true},{id:{$in:row?.participants||[]}}]},{projection:{id:1,name:1,username:1,claimed:1,_id:0}});
-    const guests=await db.many('guests',{owner_id:user,$or:[activeGuests,{id:{$in:row?.participants||[]}}]});
-    return [...users,...guests.map(guestProfile)];
-  }
   function scope(account,conversationId){
     if(!account?.id)fail('Sign in first.',401);
     if(!safeId(conversationId))fail('Invalid conversation.');
@@ -111,7 +106,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
         return {...validAssistantCall({name:'prepare_received_payment',args}),newReceipt};
       }
       const choices=directAnswer(text,s.needs);
-      if(choices.length)return {name:'answer_fields',args:{answers:choices}};
+      if(choices.length)return {name:'answer_fields',args:{answers:choices},explicit:true};
       if(/^answer\s/i.test(text)&&s.needs.length)return {name:'ask',args:{question:'That answer did not match the expected format.'},invalidAnswer:true};
       const create=/^create guest ["“]?([^"“”\n]{1,60}?)["”]?$/iu.exec(text);
       if(create)return {name:'create_guest',args:{name:create[1]}};
@@ -258,12 +253,16 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
           if(prior){job.answers[key]=job.answers[prior.key];continue;}
           const guest=await saveGuest(db,user.id,{id:newGuestId(),name:need.guestName});
           people.push(guest);job.answers[key]=guest.id;
-        }else job.answers[key]=value;
+        }else {
+          job.answers[key]=value;
+          if(need.guestName && (call.explicit||input.kind==='answers') && job.learn)
+            await rememberName(db,user.id,need.guestName,value,people);
+        }
       }
     }else if(name==='update_draft'){
       if(s.needs.length&&s.clarify)
         return {...resetReply('The last change still needs an answer.'),clarificationHint:s.last};
-      job={base:row?.data??null,args,answers:{}};
+      job={base:row?.data??null,args,answers:{},learn:input.kind==='audio'||input.kind==='text'};
     }else fail('Unknown assistant action.');
     const updated=applyPatch(job.base,job.args,people,user.id,job.answers);
     s.review=null;s.intent=null;s.needs=updated.needs;s.clarify=s.needs.length?job:null;
@@ -345,11 +344,15 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,knownPeople
       const again=await replay();if(again)return again;
       const snapshot=(await db.one('assistant_chats',{id,lock})).state;
       const before=await owned(account.id,snapshot.draftId);
-      const people=await profiles(account.id,before);
+      const people=await directory(db,account.id,before?.participants,before?.participants);
       if(!confirmation&&snapshot.draftId&&snapshot.version!==before?.version){
         Object.assign(snapshot,{version:before?.version??null,draftId:before?.id??null,needs:[],notes:[],clarify:null,review:null,receiptOptions:[]});
       }
-      const call=confirmation?null:await interpret(input,snapshot,before?.data,people,account);
+      let call=confirmation?null:await interpret(input,snapshot,before?.data,people,account);
+      if(input.kind==='text'&&call?.name==='update_draft'){
+        const aliases=await db.many('participant_aliases',{owner:account.id});
+        call={...call,args:{...call.args,patch:await identifyParticipants(call.args.patch,people,aliases)}};
+      }
       const result=await db.transaction(async()=>{
         if(authorizeChannel)await authorizeChannel();
         const s=structuredClone(snapshot);

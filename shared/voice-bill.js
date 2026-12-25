@@ -79,11 +79,16 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
     if(!needs.some(n=>n.key===key))needs.push(field);
     return null;
   }
+  const references=new Map();
   const person=(token,label,fieldKey,allowUnassigned=false)=>{
     const normalized=token.trim().toLowerCase();
     if(['@self','i','me','main','maine'].includes(normalized))return speaker;
-    const key=fieldKey+'/person';
     const resolution=resolveParticipant(token,people);
+    // Reuse one explicit answer for repeated unknown spellings across roles.
+    // Identical real names may refer to different people, so keep those separate.
+    const reusable=resolution.options?.some(([v])=>v===CREATE_GUEST);
+    const key=(reusable&&references.get(normalized))||fieldKey+'/person';
+    if(reusable)references.set(normalized,key);
     const chosen=decisions[key];
     // Keep an explicit choice if the directory changes before Apply.
     if(resolution.id){
@@ -234,7 +239,7 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
   if(next.items.length>200 || next.participants.length>50)throw Error('This change exceeds the bill’s item or participant limit.');
   if(p.payers?.length){
     const payments=p.payers.map((pay,i)=>({personId:person(pay.person,'Payer','payer/'+i),amountCents:pay.amountCents??
-      (p.payers.length>1?number('payer/'+i,'Amount paid by '+pay.person+' (Rs)','money'):null)}));
+      (p.payers.length>1?number('payer/'+i,'Amount paid by '+(people.find(p=>p.id===pay.person)?.name||pay.person)+' (Rs)','money'):null)}));
     if(payments.every(a=>a.personId)){
       if(new Set(payments.map(a=>a.personId)).size!==payments.length)throw Error('Each payer needs a separate profile.');
       next.paidBy=payments[0].personId;next.payments=payments.length===1&&payments[0].amountCents===null?null:payments;

@@ -261,10 +261,11 @@ export default function App({voiceServices}={}) {
     }
     signal.throwIfAborted();
     const patch=proposalForEditor(proposal,type,!!original._localDraftId);
-    const eligible=editorPeople.filter(p=>p.guest||(p.claimed||base.participants.includes(p.id))&&
+    const eligible=editorPeople.filter(p=>p.guest||(base.participants.includes(p.id)||p.claimed&&
+      (p.id===user.id||!state.friendIds||state.friendIds.includes(p.id)))&&
       (!base.outingId||outings.find(o=>o.id===base.outingId)?.members.includes(p.id)));
     const preview=previewVoiceBill(base,patch,eligible,user.id,{},original);
-    const review=stale||preview.needs.length?{proposal:patch,original,stale}:null;
+    const review=stale||preview.needs.length?{proposal:patch,original,stale,eligibleIds:eligible.map(p=>p.id)}:null;
     const next=review?base:preview.bill;
     nav.openEditor({...next,...!original._localDraftId?{_draftDefaults:draftDefaults(original)}:{},_localDraftId:draftId,entryMode:'manual',waitingForScan:false},{
       replace:!!original._localDraftId,voice:{review,notes:review?[]:patch.questions},

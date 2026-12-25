@@ -1,3 +1,4 @@
+import {request as profileRequest} from './api.js';
 import Appearance from './Appearance.jsx';
 import React, { useEffect, useId, useRef, useState } from "react";
 import {
@@ -327,6 +328,16 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
   return (
     <Modal title="Your profile" onClose={onClose}>
       <Appearance/>
+      <details className="optional-fields">
+        <summary>Remembered names</summary>
+        <p>When you resolve an uncertain spelling, Paisay Dou can remember your choice for voice bills and WhatsApp. Clearing these choices keeps your friends, guests and bills.</p>
+        <button type="button" className="button" disabled={busy} onClick={async()=>{
+          if(!window.confirm('Forget all saved name matches?'))return;
+          setBusy(true);
+          try{await profileRequest('/participant-aliases',{method:'DELETE'});setError('');window.alert('Saved name matches cleared.');}
+          catch(e){setError(e.message);}finally{setBusy(false);}
+        }}>Forget name matches</button>
+      </details>
       <ProfilePhotoEditor person={user} path="/profile/photo" onSaved={()=>onUpdated?.()}/>
       <form
         className="form-stack"

@@ -94,7 +94,7 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
   const keyIsHold=k=>k===' '||k==='Enter';
   return <div className="home-voice">
     {phase==='consent'&&<Modal title="Use voice for bills?" onClose={()=>reset()}>
-      <p>When you release the mic or reach 45 seconds, your recording goes to OpenAI to prepare an editable English bill. You can speak Urdu, English, or both.</p>
+      <p>When you release the mic or reach 45 seconds, your recording and friend and guest names go to OpenAI to prepare an editable English bill. Unclear names may get a second listen. You can speak Urdu, English, or both.</p>
       <button className="button primary" onClick={()=>{try{localStorage.setItem('paisay-voice-consent:'+user.id,'yes');}catch{}setConsented(true);reset('Ready. Hold the mic while you speak.');}}>Allow voice processing</button>
       <button className="text-button" onClick={()=>reset()}>Cancel</button>
     </Modal>}

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { MongoClient } from 'mongodb';
 
-export const collections = ['bill_changes','users', 'profile_photos', 'guests', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'discarded_drafts', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage', 'assistant_chats', 'assistant_messages', 'wa_links', 'wa_codes', 'wa_inbox', 'wa_streams', 'wa_receipts','wa_bill_claims','admin_audit','reminder_batches','reminder_jobs','reminder_limits'];
+export const collections = ['participant_aliases','bill_changes','users', 'profile_photos', 'guests', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'discarded_drafts', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage', 'assistant_chats', 'assistant_messages', 'wa_links', 'wa_codes', 'wa_inbox', 'wa_streams', 'wa_receipts','wa_bill_claims','admin_audit','reminder_batches','reminder_jobs','reminder_limits'];
 
 export async function openDatabase(_directory, options = {}) {
   const uri = options.uri ?? process.env.MONGODB_URI;
@@ -12,6 +12,7 @@ export async function openDatabase(_directory, options = {}) {
     await client.connect();
     const mongo = client.db(options.databaseName ?? process.env.MONGODB_DB ?? 'tab_together');
     for (const name of collections) await mongo.collection(name).createIndex({ id: 1 }, { unique: true });
+    await mongo.collection('participant_aliases').createIndex({owner:1,name:1});
     await mongo.collection('users').createIndex({ username: 1 }, { unique: true, partialFilterExpression: { username: { $type: 'string' } } });
     await mongo.collection('users').createIndex({ recovery_hash: 1 }, { unique: true, partialFilterExpression: { recovery_hash: { $type: 'string' } } });
     await mongo.collection('guests').createIndex({owner_id:1});

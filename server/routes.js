@@ -1,3 +1,4 @@
+import {directory,rememberName} from './participant-identifier.js';
 import {mountChanges,changeState} from './bill-changes.js';
 import {relayRouter} from './whatsapp/relay.js';
 import {isGuestId} from '../shared/guests.js';
@@ -131,7 +132,7 @@ export async function createApi(dataDirectory, options = {}) {
     if (!['GET', 'HEAD'].includes(req.method) && req.get('sec-fetch-site') === 'cross-site') return res.status(403).json({ error: 'Cross-site request rejected.' });
     next();
   });
-  const assistant=createBillAssistant({db,knownPeople,validatePublication,publishSavedBill,payments,deliver,processVoice,clock:options.clock,
+  const assistant=createBillAssistant({db,validatePublication,publishSavedBill,payments,deliver,processVoice,clock:options.clock,
     model:options.assistant?.model??createAssistantModel(db),scanPhoto:options.assistant?.scanPhoto??createOpenAIReceiptScanner(db,{...options.openaiScanner,purpose:'assistant'})});
   const config=options.whatsapp?.config??pilotConfig();
   const billClaims=createBillClaims(db,options.clock);
@@ -233,13 +234,22 @@ export async function createApi(dataDirectory, options = {}) {
   }
   mountFriends(api, db, link);
   mountOffsetRoutes(api, db);
+  api.post('/participant-aliases',async(req,res)=>{
+    const owner=req.user.id;
+    if(!Array.isArray(req.body.choices)||req.body.choices.length>50)fail('Invalid name choices.');
+    const roster=await directory(db,owner);
+    for(const choice of req.body.choices)await rememberName(db,owner,choice?.heard,choice?.target,roster);
+    res.json({ok:true});
+  });
+  api.delete('/participant-aliases',async(req,res)=>{
+    await db.remove('participant_aliases',{owner:req.user.id});
+    res.json({ok:true});
+  });
   api.post('/voice-bill', express.json({ type:'application/vnd.paisay.voice+json', limit:'2.1mb' }), async (req,res)=>{
     if (!req.is('application/vnd.paisay.voice+json')) fail('Use the voice recorder to submit a clip.',415);
     const ids=req.body?.peopleIds;
     if(!Array.isArray(ids)||ids.length>100||ids.some(id=>typeof id!=='string'||id.length>100)) fail('Choose up to 100 people for voice processing.');
-    const known=await knownPeople(req.user.id);
-    const people=await db.many('users',{id:{$in:ids.filter(id=>known.has(id))}});
-    people.push(...(await db.many('guests',{owner_id:req.user.id,id:{$in:ids},...activeGuests})).map(guestProfile));
+    const people=await directory(db,req.user.id,ids);
     const controller=new AbortController();
     const disconnect=()=>controller.abort();
     res.once('close',disconnect);

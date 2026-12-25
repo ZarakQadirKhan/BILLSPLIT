@@ -1,3 +1,4 @@
+import {request} from './api.js';
 import {CREATE_GUEST} from '../shared/guests.js';
 import React,{useMemo,useState} from 'react';
 import { calculate,money } from '../shared/calculations.js';
@@ -8,7 +9,7 @@ export default function VoiceReview({review,bill,user,people,onAddGuest,onApply,
   const [creating,setCreating]=useState(false),[error,setError]=useState('');
   const [newGuest,setNewGuest]=useState(null);
   const preview=useMemo(()=>{
-    try{return previewVoiceBill(bill,review.proposal,people,user.id,answers,review.original);}
+    try{return previewVoiceBill(bill,review.proposal,people.filter(p=>p.guest||!review.eligibleIds||review.eligibleIds.includes(p.id)),user.id,answers,review.original);}
     catch(error){return {error:error.message};}
   },[bill,review,people,user.id,answers]);
   const change=(key,value)=>setAnswers(current=>({...current,[key]:value}));
@@ -20,6 +21,13 @@ export default function VoiceReview({review,bill,user,people,onAddGuest,onApply,
       setNewGuest(null);
     } catch(e) {setError(e.message);}
     finally {setCreating(false);}
+  }
+  function apply(){
+    const choices=preview.controls.filter(f=>f.guestName&&people.some(p=>p.id===answers[f.key]))
+      .map(f=>({heard:f.guestName,target:answers[f.key]}));
+    // Learning is optional. A lost connection must not lose the draft.
+    if(choices.length)void request('/participant-aliases',{method:'POST',body:{choices}}).catch(()=>{});
+    onApply(preview.bill);
   }
   const result=preview.bill&&calculate(preview.bill);
   return <section className="card voice-review" aria-label="Review voice changes">
@@ -58,7 +66,7 @@ export default function VoiceReview({review,bill,user,people,onAddGuest,onApply,
             <button type="button" className="text-button" disabled={creating} onClick={()=>setNewGuest(null)}>Cancel</button>
           </div>}
         </React.Fragment>)}
-      <button type="button" className="button primary" disabled={creating||!!newGuest||!!preview.needs.length} onClick={()=>onApply(preview.bill)}>Apply to draft</button>
+      <button type="button" className="button primary" disabled={creating||!!newGuest||!!preview.needs.length} onClick={apply}>Apply to draft</button>
     </>}
     <button type="button" className="text-button" onClick={onDismiss}>Discard suggestion</button>
   </section>;

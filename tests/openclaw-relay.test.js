@@ -59,12 +59,15 @@ test('queue survives restart, preserves per-chat order and handles outage, delay
 test('authenticated multipart reaches linked assistant, accepts real Opus, processes photo caption and protects review across retries',async()=>{
   const key='a'.repeat(64),photos=[],heard=[],calls=[];
   const app=await offlineServer({whatsapp:{config:{transport:'openclaw',recipients:phones.map(n=>n.slice(1)),key}},
-    voice:{key:'mock',fetch:async(_url,o)=>{heard.push(o.body.get('file').size);return Response.json({text:'ride home'});}},
+    voice:{key:'mock',fetch:async(_url,o)=>{heard.push(o.body.get('file').size);return Response.json({text:'ride home with Omaima'});}},
     assistant:{scanPhoto:async(bytes,mime,user)=>{photos.push([bytes.toString('hex'),mime,user]);return {source:'openai',expenseType:'itemized',
       receipt:{title:'Lunch',items:[{name:'Rice',quantity:1,unitPriceCents:10000,lineTotalCents:10000,eligible:true}],
         charges:{taxCents:0,taxRate:null,taxBasis:null,deliveryCents:null,serviceCents:null,tipCents:null},receiptTotalCents:10000}};},
       model:async(text,ctx)=>{
         calls.push([text,ctx.speaker.id]);
+        if(text==='ride home with Omaima')return {name:'update_draft',args:{taxBasis:null,patch:proposal({
+          title:'Ride home',expenseType:'ride',fareCents:50000,passengers:['@self','Omaima'],payers:[{person:'@self',amountCents:null}]
+        })}};
         if(text==='Tea run')return {name:'update_draft',args:{taxBasis:null,patch:proposal({
           title:'Tea run',items:[row({name:'Tea',quantity:null,priceCents:10000,priceBasis:null,servings:[[{person:'Bob',quantity:2}]]})],
           tax:{kind:'percent',rate:5,amountCents:null},
@@ -108,9 +111,13 @@ test('authenticated multipart reaches linked assistant, accepts real Opus, proce
     const yes=m(phones[0],'YES',{ReplyToId:'review-1'});
     assert.match((await send(yes)).reply,/Bill sent/);assert.equal(await client.event(yes,{}),null);
     assert.equal((await app.db.many('debts')).length,1);
+    const guest='guest-'+randomUUID();
+    await app.call('/guests','bob',{id:guest,name:'Umaima'});
     const audio=m(phones[1],'',{media:[{contentType:'audio/ogg'}]});
-    await send(audio,{data:ogg(),mime:'audio/ogg'});
-    assert.equal(heard.length,1);assert.deepEqual(calls.at(-1),['ride home','bob']);
+    const ride=await send(audio,{data:ogg(),mime:'audio/ogg'});
+    assert.match(ride.reply,/Umaima/);assert.match(ride.reply,/Reply YES/);
+    assert.deepEqual((await app.db.one('bills',{creator_id:'bob',status:'draft'})).data.participants,['bob',guest]);
+    assert.equal(heard.length,1);assert.deepEqual(calls.at(-1),['ride home with Omaima','bob']);
     // Three separate answers in the real WhatsApp relay path must advance the draft.
     const before=calls.length;
     const missingQty=await send(m(phones[0],'Tea run'));
@@ -118,9 +125,9 @@ test('authenticated multipart reaches linked assistant, accepts real Opus, proce
     const badAnswer=await send(m(phones[0],'ANSWER not a quantity'));
     assert.match(badAnswer.reply,/did not match.*format/);assert.match(badAnswer.reply,/Quantity for Tea/);
     const priceBasis=await send(m(phones[0],'ANSWER 2'));
-    assert.match(priceBasis.reply,/which price/i);assert.doesNotMatch(priceBasis.reply,/Quantity for Tea/);
+    assert.match(priceBasis.reply,/each or .*total/i);assert.doesNotMatch(priceBasis.reply,/Quantity for Tea/);
     const taxBasis=await send(m(phones[0],'line'));
-    assert.match(taxBasis.reply,/before or after/i);assert.doesNotMatch(taxBasis.reply,/which price/i);
+    assert.match(taxBasis.reply,/before or after/i);assert.doesNotMatch(taxBasis.reply,/each or .*total/i);
     const payer=await send(m(phones[0],'after.'));
     assert.match(payer.reply,/Who paid the original bill/);assert.doesNotMatch(payer.reply,/before or after/i);
     const ready=await send(m(phones[0],'I did.'));

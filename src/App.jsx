@@ -643,7 +643,7 @@ export default function App({voiceServices}={}) {
               {["overview","payments"].includes(view) && <HomeOverview key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
               {route.screen==='overview' && !modal && (!route.correctDraftId||correction) &&
                 <SpeakBill key={user.id+':'+(route.correctDraftId||'new')} user={user} correction={correction} offline={connection.offline}
-                  onReturn={()=>nav.openEditor(correction,{replace:true})} onResult={openVoiceResult} {...voiceServices}/>}
+                  onReturn={()=>nav.openEditor(correction,{replace:true})} onResult={openVoiceResult} onDebt={debt=>setModal({type:'recordDebt',debt})} {...voiceServices}/>}
               {route.screen==='overview' && route.correctDraftId && !correction &&
                 <button className="text-button" onClick={()=>nav.open({screen:'overview'},{replace:true})}>Back to Home</button>}
               {view === "bills" && billSection==='bills' && (
@@ -880,7 +880,13 @@ export default function App({voiceServices}={}) {
       {modal?.type==='renameOuting'&&<NameModal title="Rename outing" label="Outing name" initialName={modal.outing.title} maxLength={120} button="Save name" onClose={()=>setModal(null)} onSubmit={async title=>{await request(`/outings/${modal.outing.id}`,{method:'PATCH',body:{title,version:modal.outing.version}});await refresh();setModal(null);notify('Outing renamed');}}/>}
       {modal?.type==='moveOuting'&&<MoveBillOuting bill={modal.bill} outings={outings} onClose={()=>setModal(null)} onSubmit={async target=>{await request(`/bills/${modal.bill.id}/outing`,{method:'PATCH',body:{outingId:target,version:modal.bill.version}});await refresh();setModal(null);notify('Bill organization updated. Repayments are unchanged.');}}/>}
       {modal?.type==='existingOuting'&&<AddExistingBill outing={modal.outing} bills={bills} user={user} onClose={()=>setModal(null)} onSubmit={async bill=>{await request(`/bills/${bill.id}/outing`,{method:'PATCH',body:{outingId:modal.outing.id,version:bill.version}});await refresh();setModal(null);notify('Bill added to the outing');}}/>}
-      {modal?.type==='recordDebt'&&<React.Suspense fallback={null}><RecordDebt people={people.filter(p=>p.id!==user.id&&p.claimed)}
+      {modal?.type==='recordDebt'&&<React.Suspense fallback={null}><RecordDebt people={editorPeople.filter(p=>p.id!==user.id&&(p.claimed||p.guest&&!p.pending))}
+        user={user} initialDebt={modal.debt} bills={bills} voiceServices={voiceServices} offline={connection.offline}
+        onAddGuest={async name=>{
+          const guest=await request('/guests',{method:'POST',body:{id:newGuestId(),name}});
+          setState(s=>s?.user.id===user.id?{...s,guests:[...(s.guests||[]).filter(p=>p.id!==guest.id),guest]}:s);
+          return guest;
+        }}
         initialDirection={modal.direction} onClose={()=>setModal(null)} onSubmit={async fields=>{
           const recorded=await request('/direct-debts',{method:'POST',body:fields});
           setState(s=>s?.user.id===user.id?{...s,bills:[recorded,...s.bills.filter(b=>b.id!==recorded.id)]}:s);

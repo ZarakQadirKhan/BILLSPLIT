@@ -98,6 +98,7 @@ export async function rememberName(db, owner, heard, target, people) {
 }
 
 function personSlots(patch) {
+  if (Object.hasOwn(patch, "person")) return patch.person ? [[patch, "person"]] : [];
   const slots = [];
   for (const list of [patch.passengers, patch.nonDiners]) {
     list?.forEach((_, index) => slots.push([list, index]));

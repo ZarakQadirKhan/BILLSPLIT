@@ -11,3 +11,10 @@
 .record-debt-note{margin:0;overflow-wrap:anywhere}
 .record-debt p{margin:0}
 @media(max-width:360px){.record-debt-directions svg{display:none}}
+.debt-voice-row {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:1rem}
+.debt-voice-row small {display:block;font-weight:400}
+.debt-voice-dock {display:grid;gap:6px;justify-items:end}
+.debt-voice-dock .voice-status:empty {display:none}
+.debt-voice-dock .voice-status:not(:empty) {background:transparent;overflow-wrap:anywhere}
+.debt-candidates {display:flex;flex-wrap:wrap;gap:8px;margin-block:1rem}
+.debt-candidates button {white-space:normal;overflow-wrap:anywhere}

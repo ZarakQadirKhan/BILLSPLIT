@@ -1,3 +1,6 @@
+import {shortDebtAnswer} from './debt-review.js';
+import {debtInstructions,debtSchema} from '../shared/debt-agent.js';
+import {conforms} from '../shared/voice-bill.js';
 import {clipQuestions,checkClip,fillGaps,voiceBase} from './voice-completion.js';
 import {shortAnswer} from '../shared/bill-completion.js';
 import {identifyParticipants} from './participant-identifier.js';
@@ -5,6 +8,10 @@ import { randomUUID } from 'node:crypto';
 import { conservativeCost, FORMAT_MODEL, openAIBudget, wireSchema } from './openai-receipt.js';
 import { SAMPLE_RATE, VOICE_SECONDS, voiceSchema, voiceContext, validateVoiceProposal } from '../shared/voice-bill.js';
 
+const wrapped=(key,schema)=>({type:'object',additionalProperties:false,required:[key],properties:{[key]:schema}});
+const debtResult=wrapped('debt',debtSchema);
+const unsupported=wrapped('unsupported',{type:'boolean',enum:[true]});
+const homeResult=wrapped('result',{anyOf:[voiceSchema,debtResult,unsupported]});
 const AUDIO_MODEL='gpt-transcribe';
 const MAX_BYTES=44+2*SAMPLE_RATE*VOICE_SECONDS;
 const MAX_OUTPUT=4096;
@@ -64,7 +71,7 @@ export function createVoiceProcessor(db, options={}) {
       const audioId=await reserve(audioCost);
       const form=new FormData();form.set('file',new Blob([bytes],{type:'audio/wav'}),'bill.wav');
       form.set('model',AUDIO_MODEL);form.append('languages[]','ur');form.append('languages[]','en');
-      form.set('prompt','A Pakistani expense in Urdu, English, or both: rupee amounts, restaurant orders, cinema tickets, and inDrive fares. Transcribe only what was said.');
+      form.set('prompt','A Pakistani expense in Urdu, English, or both: rupee amounts, restaurant orders, cinema tickets, inDrive fares, personal loans, udhaar, lene hain and dene hain. Transcribe only what was said.');
       for(const {name} of people.slice(0,30)){
         const hint=String(name??'').trim();
         if(hint && hint.length<=60 && !/[<>\r\n]/.test(hint))form.append('keywords[]',hint);
@@ -98,6 +105,7 @@ export function createVoiceProcessor(db, options={}) {
         })();
         const aliases=db.many?await db.many('participant_aliases',{owner:userId}):[];
         const primary=await identifyParticipants(patch,people,aliases,listenAgain);
+        if(Object.hasOwn(primary,'person'))return primary;
         try{
           const missing=checkClip(context,primary,userId,people);
           if(!missing.length)return primary;
@@ -114,9 +122,12 @@ export function createVoiceProcessor(db, options={}) {
         }
       };
       async function extract(transcript,missing,requestSignal=signal){
-        const common={model:FORMAT_MODEL,reasoning:{effort:'low'},instructions:billExtractionInstructions+(missing?' Second hearing of the same clip. Extract the same expense independently. Only supply missing facts clearly audible in this transcript. Do not infer missing facts from hints or questions.':''),
-          input:JSON.stringify({transcript,missing,nextQuestion,draft:context,people:people.slice(0,100).map(({id,name})=>({id,name}))}),
-          text:{format:{type:'json_schema',strict:true,name:'spoken_bill',schema:wireSchema(voiceSchema)}}};
+        const route=!context.kind&&!missing;
+        const debtContext=conforms(body.debtContext,debtSchema)?body.debtContext:null;
+        const routing=route?debtInstructions+' Return result.debt for a new personal debt. Return result.unsupported=true for repayments, balance enquiries or unrelated requests. '+(debtContext?'The user is editing a debt. Return only debt changes or unsupported.':'For ordinary expenses return the bill proposal in result.'):'';
+        const common={model:FORMAT_MODEL,reasoning:{effort:'low'},instructions:billExtractionInstructions+' '+routing+(missing?' Second hearing of the same clip. Extract the same expense independently. Only supply missing facts clearly audible in this transcript. Do not infer missing facts from hints or questions.':''),
+          input:JSON.stringify({transcript,debtContext,missing,nextQuestion,draft:context,people:people.slice(0,100).map(({id,name})=>({id,name}))}),
+          text:{format:{type:'json_schema',strict:true,name:'spoken_bill',schema:wireSchema(route?homeResult:voiceSchema)}}};
         const count=await post('responses/input_tokens',common,requestSignal);
         if(!Number.isSafeInteger(count.input_tokens)||count.input_tokens<1||count.input_tokens>20000)fail(422,'Try describing fewer items at a time.');
         const textId=await reserve(conservativeCost(count.input_tokens+1024,MAX_OUTPUT,FORMAT_MODEL));
@@ -129,17 +140,27 @@ export function createVoiceProcessor(db, options={}) {
         if(result.status!=='completed')fail(422,'The draft was incomplete. Record fewer items at a time.');
         const output=result.output?.filter(o=>o.type==='message').flatMap(o=>o.content||[]).filter(c=>c.type==='output_text').map(c=>c.text).join('');
         if(!output||output.length>50000)fail(422,'The draft could not be read. Try again or enter it manually.');
-        const proposal=JSON.parse(output);
+        const parsed=JSON.parse(output);
+        const proposal=route&&Object.hasOwn(parsed,'result')?parsed.result:parsed;
+        if(route&&conforms(proposal,debtResult))return proposal;
+        if(route&&(debtContext||conforms(proposal,unsupported)))fail(422,'Describe a new debt, for example “I owe Sara 500”. This does not record repayments.');
         try{validateVoiceProposal(proposal);}catch(e){fail(422,e.message);}
         return proposal;
       }
       if(interpretTranscript){
         const call=await interpretTranscript(text,signal);
+        if(['prepare_debt','edit_debt'].includes(call?.name)&&conforms(call.args,debtSchema))return {...call,args:await identify(call.args)};
         if(call?.name==='update_draft')return {...call,args:{...call.args,patch:await identify(validateVoiceProposal(call.args.patch))}};
         return call;
       }
+      if(conforms(body.debtContext,debtSchema)){
+        const reply=shortDebtAnswer(text);
+        if(reply)return {debt:reply.args};
+      }
       const quick=base&&shortAnswer(text,base,nextQuestion,people);
-      return await identify(quick||await extract(text));
+      const proposal=quick||await extract(text);
+      if(proposal.debt)return {debt:await identify(proposal.debt)};
+      return await identify(proposal);
 
     }catch(e){
       if(e.voiceError)throw e;

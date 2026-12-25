@@ -132,7 +132,7 @@ export async function createApi(dataDirectory, options = {}) {
     if (!['GET', 'HEAD'].includes(req.method) && req.get('sec-fetch-site') === 'cross-site') return res.status(403).json({ error: 'Cross-site request rejected.' });
     next();
   });
-  const assistant=createBillAssistant({db,validatePublication,publishSavedBill,payments,deliver,processVoice,clock:options.clock,
+  const assistant=createBillAssistant({db,recordDebt,validatePublication,publishSavedBill,payments,deliver,processVoice,clock:options.clock,
     model:options.assistant?.model??createAssistantModel(db),scanPhoto:options.assistant?.scanPhoto??createOpenAIReceiptScanner(db,{...options.openaiScanner,purpose:'assistant'})});
   const config=options.whatsapp?.config??pilotConfig();
   const billClaims=createBillClaims(db,options.clock);
@@ -504,10 +504,13 @@ export async function createApi(dataDirectory, options = {}) {
   const operationId=(userId,requestId)=>JSON.stringify([userId,requestId]);
   const validRequestId=id=>typeof id==='string'&&/^[a-zA-Z0-9-]{16,100}$/.test(id);
   api.post('/direct-debts',limited,async(req,res)=>{
-    const {personId,direction,amountCents,note='',requestId}=req.body??{};
-    const owner=req.user.id;
+    const result=await recordDebt(req.user.id,req.body??{});
+    await deliver();
+    res.json(result);
+  });
+  async function recordDebt(owner,{personId,direction,amountCents,note='',requestId}){
     if(!validRequestId(requestId))fail('Refresh the form and try again.');
-    if(typeof personId!=='string'||!personId||personId.length>100||personId===owner||isGuestId(personId))
+    if(typeof personId!=='string'||!personId||personId.length>100||personId===owner)
       fail('Choose a friend who has joined Paisay Dou.');
     if(!['they_owe','i_owe'].includes(direction))fail('Choose who owes the money.');
     if(!Number.isSafeInteger(amountCents)||amountCents<1||amountCents>10000000000)fail('Enter a valid amount greater than zero.');
@@ -521,7 +524,8 @@ export async function createApi(dataDirectory, options = {}) {
           fail('This request was already used. Check your existing balances before recording another debt.',409);
         return billResult(previous);
       }
-      if(!(await knownPeople(owner)).has(personId)||!(await getUser(personId))?.claimed)
+      if(isGuestId(personId))await lockNewBillGuests(db,owner,[personId]);
+      else if(!(await knownPeople(owner)).has(personId)||!(await getUser(personId))?.claimed)
         fail('Choose a friend who has joined Paisay Dou.',403);
       // Serialize concurrent retries before writing the bill and its ledger entries.
       await lockLedgerUsers(db,[owner,personId]);
@@ -534,9 +538,8 @@ export async function createApi(dataDirectory, options = {}) {
         created_at:createdAt,direct_debt_key:key});
       return publishSavedBill(owner,id,1);
     });
-    await deliver();
-    res.json(result);
-  });
+    return result;
+  }
   const publicationResult=async row=>row.rejection?{requestId:row.request_id,status:'rejected',code:row.rejection,statusCode:row.status_code}:({requestId:row.request_id,bill:billResult(await db.one('bills',{id:row.bill_id})),debts:await db.many('debts',{bill_id:row.bill_id})});
   api.get('/offline-publications/:requestId',async(req,res)=>{
     if(!validRequestId(req.params.requestId))return res.status(404).json({code:'not_found'});

@@ -55,7 +55,7 @@ test('Urdu-only, English-only and code-switched transcripts all request English 
     assert.equal(p.calls[0][1].body.get('model'),'gpt-transcribe');
     const call=JSON.parse(p.calls.find(([url])=>url.endsWith('/responses'))[1].body);
     assert.match(call.instructions,/always translate.+English/i);
-    assert.deepEqual(call.text.format.schema.properties.outputLanguage.enum,['en']);
+    assert.deepEqual(call.text.format.schema.properties.result.anyOf[0].properties.outputLanguage.enum,['en']);
     assert.equal(call.store,false);assert.equal(call.text.format.strict,true);
     assert.equal(JSON.parse(call.input).transcript,transcript);
     assert.ok(!call.input.includes('private-key'));

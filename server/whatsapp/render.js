@@ -39,6 +39,7 @@ export function renderResult(result){
   if(result.preview&&!review)lines.push('Reply here with the missing details or corrections.');
   if(result.canKeepDetails)lines.push('If you have checked the flagged details, send KEEP DETAILS.');
   if(review)lines.push({
+    debt:'Use WhatsApp’s Reply on this message and send YES or ہاں to record this debt. Or describe a correction or send CANCEL.',
     publish:'Reply YES to send this bill. Use WhatsApp’s Reply on this message, or describe a change.',
     repayment:isGuestId(review.summary.recipientId)
       ?'Use WhatsApp’s Reply on this message and send YES to record the payment to the guest.'

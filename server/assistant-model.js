@@ -1,3 +1,4 @@
+import {debtInstructions,debtSchema} from '../shared/debt-agent.js';
 import {randomUUID} from 'node:crypto';
 import {conforms,voiceSchema} from '../shared/voice-bill.js';
 import {FORMAT_MODEL,conservativeCost,openAIBudget,wireSchema} from './openai-receipt.js';
@@ -10,6 +11,8 @@ const optional=schema=>({anyOf:[schema,{type:'null'}]});
 const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const list=(items,maxItems)=>({type:'array',items,maxItems});
 const definitions={
+  prepare_debt:{description:'Prepare a NEW personal debt for review. No balance changes.',schema:debtSchema},
+  edit_debt:{description:'Answer missing details or correct context.debt. Preserve other fields.',schema:debtSchema},
   find:{description:'List eligible friends or visible bills by optional name. For ambiguous destinations ask the user to select a draft.',schema:object({kind:choice('friends','bills'),query:optional(text)})},
   update_draft:{description:'Add or correct only stated bill fields on the active private draft, or create one if none is active.',schema:object({patch:voiceSchema,taxBasis:optional(choice('before','after'))})},
   answer_fields:{description:'Answer pending structured questions by key. For selects use the exact option value, for money use rupees.',schema:object({answers:list(object({key:text,value:text}),30)})},
@@ -34,7 +37,7 @@ export function createAssistantModel(db,options={}){
   return async (message,context,signal=AbortSignal.timeout(55000))=>{
     if(!key||!budget)throw Error('AI is unavailable. Continue in the bill editor.');
     const paymentDirection=' For “they paid me”, “I received payment from them”, and “them to me”, use prepare_received_payment. For “I paid them” use prepare_repayment. Keep the known person, amount and bill from the conversation and let the server review the payment. A bill name in that request identifies an existing bill. ';
-    const common={model:FORMAT_MODEL,instructions:instructions+paymentDirection,input:JSON.stringify({message,context}),parallel_tool_calls:false,tool_choice:'required',
+    const common={model:FORMAT_MODEL,instructions:instructions+paymentDirection+debtInstructions,input:JSON.stringify({message,context}),parallel_tool_calls:false,tool_choice:'required',
       tools:Object.entries(definitions).map(([name,d])=>({type:'function',name,description:d.description,strict:true,parameters:wireSchema(d.schema)}))};
     async function post(path,body){
       const r=await send('https://api.openai.com/v1/responses'+path,{method:'POST',signal,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify(body)});

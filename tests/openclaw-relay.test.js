@@ -65,6 +65,7 @@ test('authenticated multipart reaches linked assistant, accepts real Opus, proce
         charges:{taxCents:0,taxRate:null,taxBasis:null,deliveryCents:null,serviceCents:null,tipCents:null},receiptTotalCents:10000}};},
       model:async(text,ctx)=>{
         calls.push([text,ctx.speaker.id]);
+        if(text==='مجھے بوب کو پانچ سو دینے ہیں')return {name:'prepare_debt',args:{direction:'i_owe',person:'Bob',amountCents:50000,note:null}};
         if(text==='ride home with Omaima')return {name:'update_draft',args:{taxBasis:null,patch:proposal({
           title:'Ride home',expenseType:'ride',fareCents:50000,passengers:['@self','Omaima'],payers:[{person:'@self',amountCents:null}]
         })}};
@@ -138,6 +139,15 @@ test('authenticated multipart reaches linked assistant, accepts real Opus, proce
     const confirmation=await send(m(phones[0],'YES',{ReplyToId:ready.outbound}));
     assert.match(confirmation.reply,/Bill sent.*Tea run.*94\.50/);
     assert.equal((await app.db.many('bills',{status:'published'})).length,2);
+    const draft=await send(m(phones[0],'مجھے بوب کو پانچ سو دینے ہیں'));
+    assert.match(draft.reply,/You owe Bob.*500.00/);
+    const corrected=await send(m(phones[0],'۶۰۰ روپے'));
+    assert.match(corrected.reply,/You owe Bob.*600.00/);
+    assert.equal((await app.db.many('bills',{status:'published'})).length,2);
+    const agree=m(phones[0],'ہاں',{ReplyToId:corrected.outbound});
+    assert.match((await send(agree)).reply,/Debt recorded.*[\s\S]*405.50/);
+    assert.equal(await client.event(agree,{}),null);
+    assert.equal((await app.db.many('bills',{status:'published'})).length,3);
   }finally{await app.close();}
 });
 

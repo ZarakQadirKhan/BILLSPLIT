@@ -2,7 +2,8 @@ import {completionQuestions} from '../shared/bill-completion.js';
 import React,{useEffect,useRef,useState} from 'react';
 import { Loader2, Mic } from 'lucide-react';
 import { id,newBill } from '../shared/calculations.js';
-import { validateVoiceProposal, voiceContext, VOICE_SECONDS } from '../shared/voice-bill.js';
+import {debtSchema} from '../shared/debt-agent.js';
+import { conforms, validateVoiceProposal, voiceContext, VOICE_SECONDS } from '../shared/voice-bill.js';
 import { clipBase64,recordVoice } from './voice-recording.js';
 import { request } from './api.js';
 import { Modal } from './ui.jsx';
@@ -16,11 +17,12 @@ async function processClip(clip,body,signal){
 }
 
 // No click-to-toggle path. Every session belongs to one physical pointer or key.
-export default function SpeakBill({user,correction,offline,onReturn,onResult,capture=recordVoice,process=processClip}){
+export default function SpeakBill({user,correction,offline,onReturn,onResult,onDebt,debtContext,onActivity,capture=recordVoice,process=processClip}){
   const session=useRef(null);
   const [phase,setPhase]=useState('idle'),[message,setMessage]=useState(''),[seconds,setSeconds]=useState(0);
   const [level,setLevel]=useState(0);
   const [consented,setConsented]=useState(()=>{try{return localStorage.getItem('paisay-voice-consent:'+user.id)==='yes';}catch{return false;}});
+  useEffect(()=>{onActivity?.(phase!=='idle');},[onActivity,phase]);
   function reset(error=''){
     session.current?.controller.abort();
     session.current=null;
@@ -81,8 +83,11 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
       const peopleIds=[...new Set([user.id,...s.original.participants,s.original.paidBy,...(s.original.payments||[]).map(p=>p.personId)].filter(Boolean))];
       const context=voiceContext(s.original);
       if(s.original._localDraftId)context.kind=s.original.kind||'food';
-      const {proposal}=await process(blob,{context,peopleIds},s.controller.signal);
+      const {proposal}=await process(blob,{context,peopleIds,debtContext},s.controller.signal);
       if(session.current!==s)return;
+      if(!correction&&onDebt&&conforms(proposal.debt,debtSchema)){
+        reset();onDebt(proposal.debt);return;
+      }
       s.proposal=validateVoiceProposal(proposal);
       const kind=correction?(correction.kind==='ride'?'ride':'itemized'):proposal.expenseType;
       if(kind==='unclear'){setPhase('type');return;}
@@ -93,7 +98,7 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
   const cancelOwner=owner=>{if(session.current?.owner===owner)reset('Recording cancelled.');};
   const select=async kind=>{const s=session.current;if(!s||phase!=='type')return;try{await open(s,kind);}catch(e){if(session.current===s)reset(e.message);}};
   const keyIsHold=k=>k===' '||k==='Enter';
-  return <div className="home-voice">
+  return <div className={debtContext?"debt-voice":"home-voice"}>
     {phase==='consent'&&<Modal title="Use voice for bills?" onClose={()=>reset()}>
       <p>When you release the mic or reach 45 seconds, your recording and friend and guest names go to OpenAI to prepare an editable English bill. Missing details or unclear names may get one extra listen. You can speak Urdu, English, or both.</p>
       <button className="button primary" onClick={()=>{try{localStorage.setItem('paisay-voice-consent:'+user.id,'yes');}catch{}setConsented(true);reset('Ready. Hold the mic while you speak.');}}>Allow voice processing</button>
@@ -104,7 +109,7 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
       <button className="button" onClick={()=>select('itemized')}>Split a bill</button>
       <button className="button" onClick={()=>select('ride')}>inDrive ride</button>
     </Modal>}
-    <div className="home-voice-dock">
+    <div className={debtContext?"debt-voice-dock":"home-voice-dock"}>
       {correction&&<div className="voice-status">Correcting {correction.title||'untitled bill'}<strong>{completionQuestions(correction)[0]?.label}</strong> <button className="text-button" onClick={()=>{reset();onReturn();}}>Return to draft</button></div>}
       <div role="status" className="voice-status" aria-live="polite">
         {offline?'Connect to speak a bill. You can still enter it manually.':phase==='recording'?<>
@@ -114,7 +119,7 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
           <small>Hold the phone close and speak normally.</small>
         </>:phase==='permission'?'Waiting for microphone access…':phase==='processing'?<strong>Preparing your draft…</strong>:message}
       </div>
-      <button type="button" aria-label="Hold to speak a bill" title="Hold to speak a bill" className={'home-mic '+(phase==='recording'?'recording':'')}
+      <button type="button" aria-label={debtContext?'Hold to describe a debt':'Hold to speak a bill'} title={debtContext?'Hold to describe a debt':'Hold to speak a bill'} className={'home-mic '+(phase==='recording'?'recording':'')}
         disabled={offline||['consent','processing','type'].includes(phase)}
         onContextMenu={e=>e.preventDefault()}
         onPointerDown={e=>{if(consented&&e.button===0&&e.isPrimary!==false&&!session.current){e.currentTarget.setPointerCapture?.(e.pointerId);void start('p'+e.pointerId);}}}

@@ -133,7 +133,8 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
     if(!link||link.binding!==job.binding||job.timestamp+1000<link.linkedAt.getTime())return single(linkHelp);
     const account=await db.one('users',{id:link.userId,claimed:true});
     if(!account)return single(linkHelp);
-    const text=job.input.text||'',command=text.trim().toLowerCase();
+    const text=job.input.text||'',rawCommand=text.trim().toLowerCase();
+    const command=job.input.kind==='text'&&link.shown?.kind==='debt'&&['ہاں','جی ہاں','haan'].includes(rawCommand)?'yes':rawCommand;
     if(command==='next'){
       if(!link.more?.pages?.length||link.more.until<=now())return {pages:['There are no more pages. Send REVIEW to see the active bill.'],keep:true};
       if(job.pageWitness!==link.more.after)return {pages:['Reply directly to the last review page with NEXT.'],keep:true};

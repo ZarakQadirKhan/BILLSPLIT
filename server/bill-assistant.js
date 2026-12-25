@@ -1,3 +1,5 @@
+import {debtDescription} from '../shared/debt-agent.js';
+import {debtAnswer,debtReview} from './debt-review.js';
 import {completionQuestions,shortAnswer} from '../shared/bill-completion.js';
 import {directory,identifyParticipants,rememberName} from './participant-identifier.js';
 import {CREATE_GUEST,newGuestId,guestLabel} from '../shared/guests.js';
@@ -71,10 +73,10 @@ function directAnswer(text,fields){
   return [];
 }
 
-const fresh=()=>({draftId:null,version:null,clarify:null,needs:[],notes:[],receiptOptions:[],intent:null,review:null,last:'Describe a bill, attach a receipt, or ask about your balance.'});
+const fresh=()=>({debt:null,draftId:null,version:null,clarify:null,needs:[],notes:[],receiptOptions:[],intent:null,review:null,last:'Describe a bill, attach a receipt, or ask about your balance.'});
 const asDraft=row=>row&&({...row.data,id:row.id,version:row.version,status:'draft',creatorId:row.creator_id,entryMode:'manual'});
 
-export function createBillAssistant({db,model,processVoice,scanPhoto,validatePublication,publishSavedBill,payments,deliver,clock=()=>new Date()}){
+export function createBillAssistant({db,recordDebt,model,processVoice,scanPhoto,validatePublication,publishSavedBill,payments,deliver,clock=()=>new Date()}){
   const owned=(user,id)=>id?db.one('bills',{id,creator_id:user,status:'draft'}):null;
   function scope(account,conversationId){
     if(!account?.id)fail('Sign in first.',401);
@@ -96,18 +98,20 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
     if(['new','cancel','change','preview','keep_details'].includes(input.kind))return {name:input.kind,args:{}};
     if(input.kind==='draft'&&safeId(input.id))return {name:'draft',args:{id:input.id}};
     if(input.kind==='answers')return validAssistantCall({name:'answer_fields',args:{answers:input.answers}});
-    const missing=base&&!s.needs.length&&!s.intent?completionQuestions(base):[];
+    const missing=base&&!s.debt&&!s.needs.length&&!s.intent?completionQuestions(base):[];
     const nextQuestion=missing.find(q=>s.last?.includes(q.label));
     const answer=text=>{
       if(!nextQuestion||s.receiptOptions?.length)return null;
       const patch=shortAnswer(text,base,nextQuestion,people);
       return patch?{name:'update_draft',args:{patch,taxBasis:null}}:null;
     };
-    const context={nextQuestion,missing:missing.slice(0,12),speaker:{id:user.id,name:user.name},people:people.slice(0,100).map(p=>({id:p.id,name:p.name,username:p.username,...p.guest?{label:guestLabel(p)}:{}})),
+    const context={debt:s.debt,nextQuestion,missing:missing.slice(0,12),speaker:{id:user.id,name:user.name},people:people.slice(0,100).map(p=>({id:p.id,name:p.name,username:p.username,...p.guest?{label:guestLabel(p)}:{}})),
       draft:base?voiceContext(base):null,receiptOptions:s.receiptOptions,fields:s.needs,intent:s.intent,lastQuestion:s.last};
     if(input.kind==='text'){
       if(typeof input.text!=='string'||!input.text.trim()||input.text.length>4000)fail('Enter a message of up to 4,000 characters.');
       const text=input.text.trim(),view=shortcuts.find(v=>v.toLowerCase()===text.toLowerCase());
+      const debtReply=debtAnswer(text,s.debt);
+      if(debtReply)return debtReply;
       const receipt=incomingPayment(text,s.intent);
       if(receipt){
         const {newReceipt,...args}=receipt;
@@ -132,7 +136,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
           return validAssistantCall({name:'update_draft',args});
         }
       }
-      if(base && !s.needs.length && calculate(base).taxMissing){
+      if(base && !s.debt && !s.needs.length && calculate(base).taxMissing){
         const answer=/^tax(?: was)?\s+(.+)$/i.exec(text)?.[1];
         const value=rupees(answer??'') ?? (/^(no tax|none|zero)[.!]?$/i.test(text)?'0':undefined);
         const taxCents=value===undefined ? null : Math.round(Number(value)*100);
@@ -158,7 +162,10 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
     if(input.consent!==true)fail('Confirm OpenAI processing before sending media.');
     if(input.kind==='audio'){
       return validAssistantCall(await processVoice({audio:input.data,mime:input.mime,consent:true,context:base?{...base,kind:base.kind||"food"}:null},user.id,people,undefined,
-        (text,signal)=>answer(text)??model(text,context,signal)));
+        (text,signal)=>{
+          const reply=debtAnswer(text,s.debt);
+          return reply?.name==='edit_debt'?reply:answer(text)??model(text,context,signal);
+        }));
     }
     if(input.kind==='photo'&&typeof input.data==='string'&&input.data.length<=2796204){
       const bytes=Buffer.from(input.data,'base64');
@@ -180,6 +187,13 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
   }
   async function execute(call,s,row,people,user,input){
     const {name,args}=call;
+    if(['prepare_debt','edit_debt','debt_guest','debt_choice'].includes(name)||s.debt&&name==='preview'){
+      if(s.needs.length)fail('Answer the pending bill question or send CANCEL first.');
+      if(name!=='prepare_debt'&&!s.debt)fail('Describe a new debt first.');
+      return debtReview(db,user,s,call,people,clock,seal);
+    }
+    if(s.debt&&name==='change'){s.review=null;s.last='What should I change about this debt?';return {};}
+    if(!['ask','help','find','balances'].includes(name))s.debt=null;
     if(['balances','help','ask','find'].includes(name))s.review=null;
     function resetReply(text){s.last=text;return {};}
     async function reviewDraft(){
@@ -298,6 +312,16 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
     if(!review||review.token!==input.token||review.kind!==input.action||review.expires<=clock().getTime())
       fail('This confirmation is unavailable or expired. Request a fresh review.',409);
     let extra={};
+    if(review.kind==='debt'){
+      if(!s.debt)fail('Request a new debt review.',409);
+      await debtReview(db,user,s,{name:'preview'},people,clock,seal);
+      if(!s.review||digest(s.review.summary)!==digest(review.summary))return {};
+      const recorded=await recordDebt(user.id,{...review.summary,requestId:review.token});
+      const debt=await db.one('debts',{bill_id:recorded.id});
+      s.last='Debt recorded. '+debtDescription(review.summary,review.summary.label)+'\nRemaining after Smart Offset: '+money(payableAmount(debt));
+      s.review=null;s.debt=null;
+      return {publishedId:recorded.id};
+    }
     if(review.kind==='publish'){
       if(!row)fail('The draft is no longer available.',409);
       const stale=s.version!==row.version;
@@ -332,7 +356,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
     const id=scope(account,conversationId);
     if(!safeId(messageId))fail('A unique incoming message ID is required.');
     if(!input||typeof input!=='object')fail('Choose a message or confirmation.');
-    if(confirmation&&(!['publish','repayment','received_payment'].includes(input.action)||!safeId(input.token)))fail('Invalid confirmation.');
+    if(confirmation&&(!['debt','publish','repayment','received_payment'].includes(input.action)||!safeId(input.token)))fail('Invalid confirmation.');
     const messageKey=JSON.stringify([id,messageId]),hash=digest({confirmation,input});
     const confirmationKey=confirmation?JSON.stringify([id,input.action,input.token]):null;
     async function replay(){
@@ -359,6 +383,10 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
         Object.assign(snapshot,{version:before?.version??null,draftId:before?.id??null,needs:[],notes:[],clarify:null,review:null,receiptOptions:[]});
       }
       let call=confirmation?null:await interpret(input,snapshot,before?.data,people,account);
+      if(input.kind==='text'&&['prepare_debt','edit_debt'].includes(call?.name)){
+        const aliases=await db.many('participant_aliases',{owner:account.id});
+        call={...call,args:await identifyParticipants(call.args,people,aliases)};
+      }
       if(input.kind==='text'&&call?.name==='update_draft'){
         const aliases=await db.many('participant_aliases',{owner:account.id});
         call={...call,args:{...call.args,patch:await identifyParticipants(call.args.patch,people,aliases)}};

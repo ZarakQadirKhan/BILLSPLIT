@@ -31,7 +31,7 @@ test('Home hold gesture, saved corrections, expense routing and manual entry in 
     async capture(s,_interrupt,events){captures++;signal=s;recorderEvents=events;if(denied)throw Error('Microphone permission was denied.');
       if(pendingPermission)await pendingPermission;
       return {finish:()=>new Blob(['mock recording'])};},
-    async process(_,b){body=b;calls++;return new Promise(resolve=>{resolveClip=p=>resolve({proposal:proposal(p)});});}
+    async process(_,b){body=b;calls++;return new Promise(resolve=>{resolveClip=p=>resolve({proposal:p.debt?p:proposal(p)});});}
   };
   const button=name=>screen.getByRole('button',{name}), micLabel='Hold to speak a bill',mic=()=>button(micLabel);
   const key=(type,key=' ')=>(type==='down'?fireEvent.keyDown:fireEvent.keyUp)(mic(),{key});
@@ -57,6 +57,22 @@ test('Home hold gesture, saved corrections, expense routing and manual entry in 
     let grant;pendingPermission=new Promise(r=>{grant=r;});key('down');key('up');
     await act(async()=>grant());pendingPermission=null;assert.ok(signal.aborted);assert.equal(calls,0);
     pointer('pointerdown');await screen.findByRole('timer');pointer('pointercancel');assert.ok(signal.aborted);assert.equal(calls,0);
+    assert.deepEqual(await offlineStore.list('drafts',user.id),[]);
+    await clip({debt:{person:'sara',direction:'they_owe',amountCents:240000,note:'Tickets'}});
+    await screen.findByRole('heading',{name:'Sara owes you'});
+    assert.ok(screen.getByRole('button',{name:'Record debt'}));
+    const debtMic=button('Hold to describe a debt');
+    fireEvent.keyDown(debtMic,{key:'Enter'});
+    await screen.findByRole('timer');
+    act(()=>recorderEvents.onLimit());
+    await screen.findByText('Preparing your draft…');
+    assert.equal(body.debtContext.amountCents,240000);
+    await act(async()=>resolveClip({debt:{person:null,direction:null,amountCents:260000,note:null}}));
+    assert.ok(screen.getByText(/2,600.00/));
+    assert.ok(screen.getByText('Tickets'));
+    assert.ok(screen.getByRole('heading',{name:'Sara owes you'}));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button',{name:/close/i}));
+    await screen.findByRole('button',{name:micLabel});
     assert.deepEqual(await offlineStore.list('drafts',user.id),[]);
     await clip({title:'Lunch',items:[row({name:'Karahi',quantity:2,priceCents:100001,servings:[
       [{person:'Sara',quantity:.5},{person:'@self',quantity:.5}],[{person:'@self',quantity:1}]]}),row()],

@@ -257,7 +257,7 @@ export default function App({voiceServices}={}) {
       base=saved?.bill||{...remote,_localDraftId:original._localDraftId};
       stale=JSON.stringify(draftSnapshot(base))!==JSON.stringify(draftSnapshot(original)) || base._queueId!==original._queueId;
     }else if(type==='ride'){
-      base={...newRideBill(user.id),participants:[],paidBy:'',fareCents:null,items:[],title:''};
+      base={...newRideBill(user.id),participants:[],paidBy:'',fareCents:null,items:[],title:'inDrive ride'};
     }
     signal.throwIfAborted();
     const patch=proposalForEditor(proposal,type,!!original._localDraftId);
@@ -267,7 +267,7 @@ export default function App({voiceServices}={}) {
     const preview=previewVoiceBill(base,patch,eligible,user.id,{},original);
     const review=stale||preview.needs.length?{proposal:patch,original,stale,eligibleIds:eligible.map(p=>p.id)}:null;
     const next=review?base:preview.bill;
-    nav.openEditor({...next,...!original._localDraftId?{_draftDefaults:draftDefaults(original)}:{},_localDraftId:draftId,entryMode:'manual',waitingForScan:false},{
+    nav.openEditor({...next,...!original._localDraftId?{_draftDefaults:draftDefaults(original)}:{},_localDraftId:draftId,guidedDraft:true,entryMode:'manual',waitingForScan:false},{
       replace:!!original._localDraftId,voice:{review,notes:review?[]:patch.questions},
     });
   }
@@ -547,7 +547,7 @@ export default function App({voiceServices}={}) {
               flushRef={flushEditor}
               initial={editor}
               initialVoice={nav.voice}
-              onAddMoreVoice={nav.voice&&!connection.offline ? ()=>nav.open({screen:'overview',correctDraftId:editor._localDraftId},{replace:true}) : undefined}
+              onAddMoreVoice={!editor._queueId&&!connection.offline ? draftId=>nav.open({screen:'overview',correctDraftId:draftId},{replace:true}) : undefined}
               outings={outings}
               people={[...editorPeople,...historicalGuests.filter(p=>billAudience(editor).includes(p.id))]
                 .filter(p=>p.guest||(!editor.outingId||outings.find(o=>o.id===editor.outingId)?.members.includes(p.id))&& (p.claimed||editor.participants.includes(p.id)))}

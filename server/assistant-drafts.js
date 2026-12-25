@@ -1,3 +1,4 @@
+import {completionQuestions} from '../shared/bill-completion.js';
 import {guestLabel,isGuestId} from '../shared/guests.js';
 import {newBill,newRideBill,normalizeBill,calculate,validateBill,UNASSIGNED,money} from '../shared/calculations.js';
 import {previewVoiceBill,proposalForEditor} from '../shared/voice-bill.js';
@@ -40,7 +41,7 @@ export function applyPatch(base,args,people,actor,answers={}){
   let kind=base?.kind || (base?'food':patch.expenseType);
   if(kind==='unclear')kind=select('expenseType','What kind of expense is this?',[['itemized','Split a bill'],['ride','inDrive ride']]);
   if(!kind)return {needs,bill:null};
-  const original=base||{...(kind==='ride'?newRideBill(actor):newBill(actor)),paidBy:'',participants:[],title:kind==='ride'?'inDrive ride':'Shared bill'};
+  const original=base||{...(kind==='ride'?newRideBill(actor):newBill(actor)),paidBy:'',participants:[],title:kind==='ride'?'inDrive ride':''};
   const result=previewVoiceBill(original,proposalForEditor(patch,kind==='ride'?'ride':'itemized',!!base),people,actor,answers);
   const bill=result.bill;
   if(args.taxBasis)bill.tax.basis=args.taxBasis;
@@ -108,17 +109,9 @@ export function applyPatch(base,args,people,actor,answers={}){
 
 export function billReview(row,people,needs=[],notes=[]){
   const b=row.data,r=calculate(b), who=id=>personLabel(people,id);
-  const issues=[...needs.map(n=>n.label),...notes,...r.errors];
-  if(r.taxMissing)issues.push('How much tax was charged? Say “Tax was Rs 0” if there was none.');
-  if(!b.paidBy)issues.push('Who paid the original bill?');
-  if(!b.items.length)issues.push('What items and prices should I add?');
-  const withoutPrices=b.items.filter(i=>i.priceMissing);
-  if(withoutPrices.length)issues.push('Tell me the price for '+withoutPrices.map(i=>i.name).join(', ')+'.');
-  if(!b.participants.length&&b.kind==='ride')issues.push('Who rode in the car?');
-  const unassigned=b.items.filter(i=>i.quantity-(i.allocations||[]).reduce((s,a)=>s+a.quantity,0)>0.000001);
-  if(unassigned.length)issues.push('Who shared '+unassigned.map(i=>i.name).join(', ')+'?');
-  if(r.paymentDifference)issues.push('Payer contributions differ from the bill by '+money(r.paymentDifference)+'.');
-  if(r.receiptDifference)issues.push('Receipt total '+money(b.receiptTotalCents)+' differs from the calculated '+money(r.total)+'.');
+  const questions=completionQuestions(b,r);
+  const issues=[...needs.map(n=>n.label),...questions.map(q=>q.label),...notes,
+    ...r.errors.filter(error=>!questions.length||!/^Enter tax before sending|^Enter the price for /.test(error))];
   if(!issues.length){
     try{validateBill(b);}catch(e){issues.push(e.message);}
     if(!r.complete)issues.push('Check the quantities, prices and payer contributions in the editor.');

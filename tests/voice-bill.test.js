@@ -53,14 +53,14 @@ test('Urdu-only, English-only and code-switched transcripts all request English 
     assert.deepEqual(form.getAll('keywords[]'),people.map(p=>p.name));
     assert.deepEqual(p.calls[0][1].body.getAll('languages[]'),['ur','en']);
     assert.equal(p.calls[0][1].body.get('model'),'gpt-transcribe');
-    const call=JSON.parse(p.calls.at(-1)[1].body);
+    const call=JSON.parse(p.calls.find(([url])=>url.endsWith('/responses'))[1].body);
     assert.match(call.instructions,/always translate.+English/i);
     assert.deepEqual(call.text.format.schema.properties.outputLanguage.enum,['en']);
     assert.equal(call.store,false);assert.equal(call.text.format.strict,true);
     assert.equal(JSON.parse(call.input).transcript,transcript);
     assert.ok(!call.input.includes('private-key'));
-    assert.deepEqual(p.charges.map(x=>x[2].stage),['voice_transcription','voice_extraction']);
-    assert.equal(p.reserved.length,2);
+    assert.deepEqual(p.charges.map(x=>x[2].stage),['voice_transcription','voice_extraction','participant_transcription']);
+    assert.equal(p.reserved.length,3);
     assert.ok(!JSON.stringify([result,p.charges,p.reserved]).includes(transcript));
   }
 });

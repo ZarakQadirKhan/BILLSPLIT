@@ -11,3 +11,10 @@
 .voice-status:not(:empty) {background:white;padding:9px 14px;border:1px solid var(--border);border-radius:12px;box-shadow:0 2px 12px #18234714}
 .voice-review {display:grid;gap:.7rem;margin-block:1rem}
 .voice-review label,.voice-needs-review {border-left:4px solid #af6600;padding-left:.65rem;background:#fffaed}
+.bill-completion.notice { display:grid; gap:.7rem; margin-block:1rem; overflow-wrap:anywhere; }
+.bill-completion strong,.bill-completion small { display:block; margin-bottom:.35rem; }
+.bill-completion strong { font-size:1.05rem; }
+.completion-actions { display:flex; flex-wrap:wrap; gap:.5rem; }
+.completion-actions:empty { display:none; }
+.completion-actions .button { flex:1 1 auto; margin:0; }
+.home-voice-dock .voice-status { overflow-wrap:anywhere; }

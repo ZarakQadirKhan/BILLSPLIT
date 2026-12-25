@@ -71,8 +71,10 @@ test('Home hold gesture, saved corrections, expense routing and manual entry in 
       await screen.findByRole('button',{name:micLabel});
       fireEvent.click(await screen.findByRole('button',{name:'Use microphone for '+title}));
     };
+    assert.ok(screen.getByText('Who shared Fries?'));
     fireEvent.click(button('Add more by voice'));
     await screen.findByText(/Correcting Lunch/);
+    assert.ok(screen.getByText('Who shared Fries?'));
     fireEvent.click(button('Return to draft'));await screen.findByLabelText('Bill name');away();
     await correct();await clip({items:[row({target:'Fries',name:null,quantity:null,priceCents:150000,priceBasis:'unclear'})]});
     assert.equal(screen.getByLabelText('Item 3 total').value,'1500');

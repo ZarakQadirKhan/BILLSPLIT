@@ -183,6 +183,9 @@ export function previewVoiceBill(bill, proposal, people, speaker, decisions={}, 
       row={id:id(),name:edit.name??'',unitPriceCents:0,lineTotalCents:null,priceMissing:true,eligible:true,allocations:[]};
       next.items.push(row);
     }
+    if(row.voiceField&&({price:edit.priceCents,name:edit.name,assignment:edit.servings,quantity:edit.quantity})[row.voiceField]!=null){
+      row.voiceField=null;row.voiceQuestion=null;
+    }
     if(edit.name!==null)row.name=edit.name;
     if(edit.question){row.voiceQuestion=edit.question;row.voiceField=edit.reviewField;}
     if(!row.name){

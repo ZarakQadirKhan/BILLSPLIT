@@ -1,3 +1,4 @@
+import BillCompletion from './BillCompletion.jsx';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -180,6 +181,7 @@ export default function BillEditor({
     setBill((current) => ({
       ...current,
       title: current.title,
+      paidBy: !current.items.length&&!current.payments&&current.paidBy===user.id?'':current.paidBy,
       items,
       participants:[...new Set([...current.participants,...items.flatMap(i=>i.allocations.map(a=>a.personId))])],
       receiptTotalCents: null,
@@ -450,7 +452,7 @@ export default function BillEditor({
       {initialVoice?.notes?.map((note,i)=><p key={i} className="notice">{note}</p>)}
       {review&&<VoiceReview onAddGuest={onAddGuest} review={review} bill={bill} user={user} people={people} onDismiss={()=>setReview(null)}
         onApply={next=>{setBill(next);setStep('review');setEntryMode('manual');setReview(null);}}/>}
-      {!review&&onAddMoreVoice&&autosave.canSave&&<button type="button" className="button voice-add-more" onClick={onAddMoreVoice}>Add more by voice</button>}
+      {!review&&autosave.canSave&&!choosing&&(initialVoice||bill.guidedDraft||bill.receiptReview)&&<BillCompletion bill={bill} user={user} change={change} onVoice={onAddMoreVoice?()=>onAddMoreVoice(autosave.draftId):null}/>}
       {choosing ? <section className="card entry-start">
         <h1>Split a bill</h1>
         {entryMode==='choose' ? methodButtons : <>

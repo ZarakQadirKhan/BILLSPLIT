@@ -1,3 +1,4 @@
+import {completionQuestions} from '../shared/bill-completion.js';
 import React,{useEffect,useRef,useState} from 'react';
 import { Loader2, Mic } from 'lucide-react';
 import { id,newBill } from '../shared/calculations.js';
@@ -94,7 +95,7 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
   const keyIsHold=k=>k===' '||k==='Enter';
   return <div className="home-voice">
     {phase==='consent'&&<Modal title="Use voice for bills?" onClose={()=>reset()}>
-      <p>When you release the mic or reach 45 seconds, your recording and friend and guest names go to OpenAI to prepare an editable English bill. Unclear names may get a second listen. You can speak Urdu, English, or both.</p>
+      <p>When you release the mic or reach 45 seconds, your recording and friend and guest names go to OpenAI to prepare an editable English bill. Missing details or unclear names may get one extra listen. You can speak Urdu, English, or both.</p>
       <button className="button primary" onClick={()=>{try{localStorage.setItem('paisay-voice-consent:'+user.id,'yes');}catch{}setConsented(true);reset('Ready. Hold the mic while you speak.');}}>Allow voice processing</button>
       <button className="text-button" onClick={()=>reset()}>Cancel</button>
     </Modal>}
@@ -104,7 +105,7 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,cap
       <button className="button" onClick={()=>select('ride')}>inDrive ride</button>
     </Modal>}
     <div className="home-voice-dock">
-      {correction&&<div className="voice-status">Correcting {correction.title||'untitled bill'} <button className="text-button" onClick={()=>{reset();onReturn();}}>Return to draft</button></div>}
+      {correction&&<div className="voice-status">Correcting {correction.title||'untitled bill'}<strong>{completionQuestions(correction)[0]?.label}</strong> <button className="text-button" onClick={()=>{reset();onReturn();}}>Return to draft</button></div>}
       <div role="status" className="voice-status" aria-live="polite">
         {offline?'Connect to speak a bill. You can still enter it manually.':phase==='recording'?<>
           <strong>Listening</strong> <span role="timer" aria-live="off">0:{String(Math.min(seconds,VOICE_SECONDS)).padStart(2,'0')}</span>

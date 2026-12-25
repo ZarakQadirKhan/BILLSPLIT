@@ -17,7 +17,7 @@ export function emptyDraft(userId,bill,defaults){
 }
 export function workKey(bill){
   const data=draftSnapshot(bill);
-  for(const k of ['id','version','creatorId','status','entryMode','waitingForScan','_repeatTitle'])delete data[k];
+  for(const k of ['id','version','creatorId','status','entryMode','guidedDraft','waitingForScan','_repeatTitle'])delete data[k];
   data.kind=data.kind||'food';
   data.title=(data.title||'').trim();
   data.outingId=data.outingId||null;

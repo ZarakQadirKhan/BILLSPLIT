@@ -1,3 +1,4 @@
+import BillCompletion from './BillCompletion.jsx';
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, Car, Users, Save, Send, AlertCircle, Loader2 } from 'lucide-react';
 import { billAudience, calculate, normalizeBill, validateBill, money } from '../shared/calculations.js';
@@ -47,7 +48,7 @@ export default function RideEditor({ initial, people, user, onAddGuest, onProfil
     {initialVoice?.notes?.map((note,i)=><p key={i} className="notice">{note}</p>)}
     {review&&<VoiceReview onAddGuest={onAddGuest} review={review} bill={bill} user={user} people={people} onDismiss={()=>setReview(null)}
       onApply={next=>{setBill(next);setReview(null);}}/>}
-    {!review&&onAddMoreVoice&&autosave.canSave&&<button type="button" className="button voice-add-more" onClick={onAddMoreVoice}>Add more by voice</button>}
+    {!review&&autosave.canSave&&(initialVoice||bill.guidedDraft||bill.receiptReview)&&<BillCompletion bill={bill} user={user} change={change} onVoice={onAddMoreVoice?()=>onAddMoreVoice(autosave.draftId):null}/>}
     <div className="page-heading"><div><div className="eyebrow">ONE RIDE. AN EQUAL SHARE.</div><h1>Split your inDrive<span>.</span></h1><p>Choose everyone in the car. We’ll divide the fare equally.</p></div><span className="ride-type-badge"><Car size={19}/> inDrive</span></div>
     {autosave.message&&<p className="draft-save-status" role="status">{autosave.message}</p>}
     {offline&&<p className="notice">Estimated shares. Final balances and Smart Offset will be calculated after synchronization.</p>}

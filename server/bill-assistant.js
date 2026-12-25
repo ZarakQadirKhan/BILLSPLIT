@@ -1,3 +1,4 @@
+import {completionQuestions,shortAnswer} from '../shared/bill-completion.js';
 import {directory,identifyParticipants,rememberName} from './participant-identifier.js';
 import {CREATE_GUEST,newGuestId,guestLabel} from '../shared/guests.js';
 import {lockNewBillGuests,saveGuest} from './guests.js';
@@ -95,7 +96,14 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
     if(['new','cancel','change','preview','keep_details'].includes(input.kind))return {name:input.kind,args:{}};
     if(input.kind==='draft'&&safeId(input.id))return {name:'draft',args:{id:input.id}};
     if(input.kind==='answers')return validAssistantCall({name:'answer_fields',args:{answers:input.answers}});
-    const context={speaker:{id:user.id,name:user.name},people:people.slice(0,100).map(p=>({id:p.id,name:p.name,username:p.username,...p.guest?{label:guestLabel(p)}:{}})),
+    const missing=base&&!s.needs.length&&!s.intent?completionQuestions(base):[];
+    const nextQuestion=missing.find(q=>s.last?.includes(q.label));
+    const answer=text=>{
+      if(!nextQuestion||s.receiptOptions?.length)return null;
+      const patch=shortAnswer(text,base,nextQuestion,people);
+      return patch?{name:'update_draft',args:{patch,taxBasis:null}}:null;
+    };
+    const context={nextQuestion,missing:missing.slice(0,12),speaker:{id:user.id,name:user.name},people:people.slice(0,100).map(p=>({id:p.id,name:p.name,username:p.username,...p.guest?{label:guestLabel(p)}:{}})),
       draft:base?voiceContext(base):null,receiptOptions:s.receiptOptions,fields:s.needs,intent:s.intent,lastQuestion:s.last};
     if(input.kind==='text'){
       if(typeof input.text!=='string'||!input.text.trim()||input.text.length>4000)fail('Enter a message of up to 4,000 characters.');
@@ -111,6 +119,8 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
       const create=/^create guest ["“]?([^"“”\n]{1,60}?)["”]?$/iu.exec(text);
       if(create)return {name:'create_guest',args:{name:create[1]}};
       if(view)return {name:'balances',args:{view,friend:null,bill:null}};
+      const quick=answer(text);
+      if(quick)return validAssistantCall(quick);
       if(base && !base.paidBy && !s.needs.length && s.last.includes('Who paid the original bill?')){
         const named=/^payer\s+(.+)$/i.exec(text)?.[1];
         const person=named || (['me','i did','i paid'].includes(plain(text)) ? 'me' : null);
@@ -147,8 +157,8 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
     }
     if(input.consent!==true)fail('Confirm OpenAI processing before sending media.');
     if(input.kind==='audio'){
-      return validAssistantCall(await processVoice({audio:input.data,mime:input.mime,consent:true,context:base},user.id,people,undefined,
-        (text,signal)=>model(text,context,signal)));
+      return validAssistantCall(await processVoice({audio:input.data,mime:input.mime,consent:true,context:base?{...base,kind:base.kind||"food"}:null},user.id,people,undefined,
+        (text,signal)=>answer(text)??model(text,context,signal)));
     }
     if(input.kind==='photo'&&typeof input.data==='string'&&input.data.length<=2796204){
       const bytes=Buffer.from(input.data,'base64');
@@ -177,10 +187,10 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
       const {summary,issues}=await checkedReview(row,people,s,user);
       if(s.receiptOptions?.length&&!row.data.tax.confirmed){
         const amounts=s.receiptOptions.filter(o=>o.receiptTotalCents!=null).map(o=>money(o.receiptTotalCents));
-        if(amounts.length)issues.push('Which final amount did you pay? '+amounts.join(' or ')+'.');
+        if(amounts.length)issues.unshift('Which final amount did you pay? '+amounts.join(' or ')+'.');
       }
       s.review=issues.length?null:seal('publish',summary);
-      s.last=issues.length?issues.join(' '):'Review the split before sending it.';
+      s.last=issues[0]??'Review the split before sending it.';
       return {preview:summary,canKeepDetails:s.notes.length>0&&!s.needs.length};
     }
     if(name==='new'||name==='cancel'){
@@ -270,7 +280,7 @@ export function createBillAssistant({db,model,processVoice,scanPhoto,validatePub
     if(!updated.bill)return resetReply(s.needs.map(n=>n.label).join(' '));
     if(call.receiptOptions)s.receiptOptions=call.receiptOptions;
     if(updated.bill.tax.confirmed)s.receiptOptions=[];
-    const data=draftSnapshot(updated.bill),participants=billAudience(data).filter(Boolean);
+    const data=draftSnapshot({...updated.bill,guidedDraft:true}),participants=billAudience(data).filter(Boolean);
     if(participants.some(id=>!people.some(p=>p.id===id)&&!row?.participants.includes(id)))fail('Choose people from your eligible friends.');
     await lockNewBillGuests(db,user.id,participants,row?.participants);
     if(row){

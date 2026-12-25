@@ -223,7 +223,7 @@ test("Home and assistant share scoped aliases, approved guest creation, spelling
   );
   heard = "Alisha";
   assert.equal((await home()).payers[0].person, "bob");
-  assert.equal(hints.length, 4);
+  assert.equal(hints.length, 6, "one shared second listen per incomplete clip");
   assert.equal(
     (await turn(text("Alisha"), "other", "outsider")).needs.length,
     1,

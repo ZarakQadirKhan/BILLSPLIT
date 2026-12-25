@@ -25,7 +25,7 @@ test('authenticated voice route only returns draft fields and records cost, even
     const response=await call('alice',payload);assert.equal(response.status,200);
     assert.deepEqual(await response.json(),{proposal:output});
     for(const name of ['bills','debts','events','repayments','email_outbox','publications'])assert.equal((await app.db.many(name,{})).length,0);
-    const usage=await app.db.many('ai_usage',{});assert.equal(usage.length,2);
+    const usage=await app.db.many('ai_usage',{});assert.equal(usage.length,3);
     assert.ok(!JSON.stringify(usage).includes('کھانا'));assert.ok(!JSON.stringify(usage).includes(payload.audio));
   }finally{await app.close();}
 });

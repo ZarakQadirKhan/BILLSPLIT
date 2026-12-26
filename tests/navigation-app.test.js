@@ -164,8 +164,39 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     cleanup();user.whatsAppLinked=false;render(React.createElement(App));
     await screen.findByRole('button',{name:homeButton});
     assert.equal(screen.queryByRole('button',{name:'Approve this phone'}),null);
-    disconnected=true;cleanup();render(React.createElement(App));
+    // Exercise the actual app timers without waiting 31 seconds per outage.
+    cleanup();
+    const schedule=win.setTimeout.bind(win),timers=[];
+    win.setTimeout=(fn,ms,...args)=>{
+      if([1000,2000,4000,8000,16000].includes(ms)){
+        timers.push({fn,ms});
+        return -1;
+      }
+      return schedule(fn,ms,...args);
+    };
+    const beforeFailure=requests.length;
+    disconnected=true;
+    render(React.createElement(App));
     await screen.findByRole('button',{name:homeButton});
+    const advance=async(step,delay)=>{
+      await screen.findByText('Retrying '+step+' of 5');
+      assert.equal(screen.queryByRole('button',{name:'Retry'}),null);
+      assert.deepEqual(timers.map(t=>t.ms),[delay]);
+      await act(async()=>timers.shift().fn());
+    };
+    for(let round=1;round<=2;round++){
+      for(const [i,delay] of [1000,2000,4000,8000,16000].entries())await advance(i+1,delay);
+      await screen.findByRole('button',{name:'Retry'});
+      assert.equal(timers.length,0);
+      assert.deepEqual(requests.slice(beforeFailure),Array(round*6).fill(['/api/state','GET']));
+      click('Retry');
+    }
+    await screen.findByText('Retrying 1 of 5');
+    disconnected=false;
+    await advance(1,1000);
+    await screen.findByText('Connected');
+    assert.equal(timers.length,0);
+    win.setTimeout=schedule;
     assert.equal(requests.some(([path])=>path==='/api/whatsapp/link'),false);
     assert.deepEqual(await store.list('drafts',user.id),[legacy]);
   }finally{

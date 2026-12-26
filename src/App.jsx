@@ -74,6 +74,8 @@ import {useAppNavigation} from "./useAppNavigation.js";
 
 const RecordDebt=React.lazy(()=>import('./RecordDebt.jsx'));
 
+const retryDelays=[1000,2000,4000,8000,16000];
+
 export default function App({voiceServices}={}) {
   const flushEditor=useRef(null);
   const [celebrationAudio]=useState(()=>createCelebrationAudio());
@@ -108,9 +110,20 @@ export default function App({voiceServices}={}) {
     [filter, setFilter] = useState("all"),
     [search, setSearch] = useState("");
   const [syncing,setSyncing]=useState(false);
-  const refresh = useCallback(async ({sync=true,initial=false}={}) => {
+  const retry=useRef({step:0,busy:false});
+  const [retryStep,setRetryStep]=useState(0);
+  const changeStep=useCallback(step=>{
+    retry.current.step=step;
+    setRetryStep(step);
+  },[]);
+  const refresh = useCallback(async ({sync=true,initial=false,attempt=0,background=false}={}) => {
+    if(background&&(retry.current.busy||retry.current.step))return;
+    if(attempt&&retry.current.step!==attempt)return;
+    retry.current.busy=true;
+    if(!attempt)changeStep(0);
+    let failed=false;
     const session=token(),version=++generation.current;
-    if (!session) {setState(null);setLoading(false);return;}
+    if (!session) {retry.current.busy=false;changeStep(0);setSyncing(false);setState(null);setLoading(false);return;}
     const slow=setTimeout(()=>{if(generation.current===version)setSyncing(true);},350);
     let resolved=false;
     if(initial&&!location.hash){
@@ -127,16 +140,39 @@ export default function App({voiceServices}={}) {
       const loaded=await loadState({request,token:session,currentToken:token});
       if(token()!==session||generation.current!==version)return;
       resolved=true;
+      failed=loaded.offline;
       setOffline(loaded.offline);setConnection(loaded);setState(old=>loaded.offline&&old&&old.user.id===loaded.state?.user.id?old:loaded.state);setError('');
       if(loaded.authRequired){setError('Recover your profile to continue. Unsent bills stay on this device.');return;}
       if(loaded.state?.user&&!loaded.offline&&sync){
         await synchronize();
         if(token()!==session||generation.current!==version)return;
-        const fresh=await loadState({request,token:session,currentToken:token});if(token()!==session||generation.current!==version)return;setState(old=>fresh.offline&&old&&old.user.id===fresh.state?.user.id?old:fresh.state);setOffline(fresh.offline);setConnection(fresh);
+        const fresh=await loadState({request,token:session,currentToken:token});if(token()!==session||generation.current!==version)return;setState(old=>fresh.offline&&old&&old.user.id===fresh.state?.user.id?old:fresh.state);setOffline(fresh.offline);setConnection(fresh);failed=fresh.offline;
       }
-    } catch (e) { if(!e.stale)setError(e.message); }
-    finally { resolved=true;clearTimeout(slow);if(version===generation.current){setSyncing(false);setLoading(false);} }
-  }, []);
+    } catch (e) {
+      if(!e.stale&&generation.current===version&&token()===session){
+        failed=e.network||[408,500,502,503,504].includes(e.status);
+        if(failed){
+          setOffline(true);
+          setConnection(c=>({...c,offline:true}));
+        }else setError(e.message);
+      }
+    } finally {
+      resolved=true;
+      clearTimeout(slow);
+      if(version===generation.current){
+        retry.current.busy=false;
+        changeStep(failed&&token()===session?attempt+1:0);
+        setSyncing(false);
+        setLoading(false);
+      }
+    }
+  }, [changeStep]);
+  const retrying=retryStep>0&&retryStep<=retryDelays.length;
+  useEffect(()=>{
+    if(!retrying)return;
+    const timer=window.setTimeout(()=>refresh({attempt:retryStep}),retryDelays[retryStep-1]);
+    return ()=>window.clearTimeout(timer);
+  },[retrying,retryStep,refresh]);
   useEffect(() => {
     refresh({initial:true});
     if (inviteToken)
@@ -144,25 +180,30 @@ export default function App({voiceServices}={}) {
         .then(setInvite)
         .catch((e) => setError(e.message));
     const timer = setInterval(() => {
-      if (document.visibilityState === "visible") refresh();
+      if (document.visibilityState === "visible") refresh({background:true});
     }, 30000);
     const visible = () => {
-      if (document.visibilityState === "visible") refresh();
+      if (document.visibilityState === "visible") refresh({background:true});
     };
     document.addEventListener("visibilitychange", visible);
-    const online=()=>refresh(),lost=()=>{setOffline(true);setConnection(c=>({...c,offline:true}));};
-    const invalid=()=>{setState(null);setError('Recover your profile to continue. Unsent bills have been preserved.');};
+    const online=()=>{if(!retry.current.busy)refresh();},lost=()=>{
+      setOffline(true);
+      setConnection(c=>({...c,offline:true}));
+      if(token()&&!retry.current.busy&&!retry.current.step)changeStep(1);
+    };
+    const invalid=()=>{changeStep(0);setState(null);setError('Recover your profile to continue. Unsent bills have been preserved.');};
     const changed=e=>{if(e.key==='tab-together-session'){setState(null);refresh();}};
     window.addEventListener('offline',lost);window.addEventListener('online',online);window.addEventListener('paisay-network-lost',lost);window.addEventListener('paisay-auth-invalid',invalid);window.addEventListener('storage',changed);
     const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('paisay-offline-v1'):null;
-    if(channel)channel.onmessage=()=>{signal();refresh({sync:false});};
-    const workerMessage=event=>{if(event.data?.type==='offline-queue-changed')signal();refresh({sync:false});};
+    if(channel)channel.onmessage=()=>{signal();refresh({sync:false,background:true});};
+    const workerMessage=event=>{if(event.data?.type==='offline-queue-changed')signal();refresh({sync:false,background:true});};
     navigator.serviceWorker?.addEventListener('message',workerMessage);
     return () => {
+      generation.current++;
       clearInterval(timer);channel?.close();window.removeEventListener('offline',lost);window.removeEventListener('online',online);window.removeEventListener('paisay-network-lost',lost);window.removeEventListener('paisay-auth-invalid',invalid);window.removeEventListener('storage',changed);navigator.serviceWorker?.removeEventListener('message',workerMessage);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [refresh, inviteToken]);
+  }, [refresh, inviteToken, changeStep]);
   useEffect(() => {
     if (toast) {
       const timer = setTimeout(() => setToast(""), 4500);
@@ -502,9 +543,9 @@ export default function App({voiceServices}={}) {
           </div>
         </header>
         <main>
-          {user&&<div className="connection-chip" data-status={syncing?'sync':connection.offline?'offline':'online'}>
-            <span role="status">{syncing?'Syncing':connection.offline?'Offline':'Connected'}</span>
-            {connection.offline&&!syncing&&<button className="text-button" onClick={()=>refresh()}>Retry</button>}
+          {(user||connection.offline&&token())&&<div className="connection-chip" data-status={syncing||retrying?'sync':connection.offline?'offline':'online'}>
+            <span role="status">{retrying?`Retrying ${retryStep} of ${retryDelays.length}`:syncing?'Syncing':connection.offline?'Offline':'Connected'}</span>
+            {connection.offline&&!syncing&&!retrying&&<button className="text-button" onClick={()=>{setSyncing(true);refresh();}}>Retry</button>}
           </div>}
           {user&&<OfflinePanel user={user} people={editorPeople} connection={connection} onSync={()=>refresh()} onOpen={openBill} onClear={all=>{if(all)setLocalDrafts([]);setConnection(c=>({...c,lastSync:null}));if(all){setState(null);setError('Offline data cleared. Connect to load this profile again.');}}} onEdit={(row,copy=false)=>{const b={...row.payload.bill,...row.payload.base?{id:row.payload.base.id,version:row.payload.base.version}:{}};if(copy){delete b.id;delete b.version;}nav.openEditor({...b,entryMode:'manual',...copy?{}:{_queueId:row.operationId},_localDraftId:id()});}}/>}
           {error && (

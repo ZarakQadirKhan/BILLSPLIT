@@ -1,3 +1,4 @@
+import {applyReport,previewReport} from './payment-preview.js';
 import GroupSettlements from './GroupSettlements.jsx';
 import {ActivitySearch,Ledger,Spending} from './Insights.jsx';
 import {billMatches} from '../shared/insights.js';
@@ -79,13 +80,19 @@ export default function App({voiceServices}={}) {
   const flushEditor=useRef(null);
   const [celebrationAudio]=useState(()=>createCelebrationAudio());
   useEffect(()=>()=>celebrationAudio.dispose(),[celebrationAudio]);
-  const [state, setState] = useState(null),
+  const [snapshot, setState] = useState(null),
     [loading, setLoading] = useState(true),
     [error, setError] = useState("");
+  const [sending,setSending]=useState([]);
+  const reporting=useRef(new Set()),generation=useRef(0);
+  const state=React.useMemo(()=>sending.reduce(applyReport,snapshot),[sending,snapshot]);
   const [toast,setToast]=useState('');
   const [signupRecovery,setSignupRecovery]=useState(null);
   const nav=useAppNavigation(state?.user.whatsAppLinked ? state : null,flushEditor,setError);
   const {route,editor,modal}=nav;
+  const lastTap=useRef(0);
+  const currentScreen=useRef();
+  currentScreen.current={route,modal};
   const view=({outings:'bills',outing:'bills',bill:'bills',editor:'overview'})[route.screen] || route.screen;
   const billSection=['outings','outing'].includes(route.screen)?'outings':'bills';
   const detailId=route.screen==='bill'?route.id:null, outingId=route.screen==='outing'?route.id:null;
@@ -103,17 +110,17 @@ export default function App({voiceServices}={}) {
     [filter, setFilter] = useState("recent"),
     [search, setSearch] = useState("");
   const refresh = useCallback(async ({sync=true}={}) => {
-    const session=token();
+    const session=token(),version=++generation.current;
     if (!session) {setState(null);setLoading(false);return;}
     try {
       const loaded=await loadState({request,token:session,currentToken:token});
-      if(token()!==session)return;
-      setOffline(loaded.offline);setConnection(loaded);setState(loaded.state);setError('');
+      if(token()!==session||generation.current!==version)return;
+      setOffline(loaded.offline);setConnection(loaded);setState(old=>loaded.offline&&old&&old.user.id===loaded.state?.user.id?old:loaded.state);setError('');
       if(loaded.authRequired){setError('Recover your profile to continue. Unsent bills stay on this device.');return;}
       if(loaded.state?.user.whatsAppLinked&&!loaded.offline&&sync){
         await synchronize();
-        if(token()!==session)return;
-        const fresh=await loadState({request,token:session,currentToken:token});if(token()!==session)return;setState(fresh.state);setOffline(fresh.offline);setConnection(fresh);
+        if(token()!==session||generation.current!==version)return;
+        const fresh=await loadState({request,token:session,currentToken:token});if(token()!==session||generation.current!==version)return;setState(old=>fresh.offline&&old&&old.user.id===fresh.state?.user.id?old:fresh.state);setOffline(fresh.offline);setConnection(fresh);
       }
     } catch (e) { if(!e.stale)setError(e.message); }
     finally { setLoading(false); }
@@ -352,18 +359,64 @@ export default function App({voiceServices}={}) {
       url: `${location.origin}/#join=${data.inviteToken}`,
     });
   };
+  const quickPaid=debt=>{
+    if(reporting.current.size||Date.now()-lastTap.current<450)return;
+    lastTap.current=Date.now();
+    setToast('');
+    void action(debt,'paid').catch(e=>notify(e.message));
+  };
+  const undoReport=async payment=>{
+    nav.closeOverlay();
+    try{
+      await request('/repayments/'+encodeURIComponent(payment.id)+'/action',{method:'POST',body:{action:'undo'}});
+      notify('Payment report undone.');
+    }catch(e){notify(e.message);}
+    finally{await refresh({sync:false});}
+  };
   const action = async (debt, type, fields = {}) => {
     if(connection.offline){notify('Connect to update payments. Nothing has been submitted.');return;}
-    if(type==='paid')celebrationAudio.prime();
-    let result;
-    try {result=await request(type==='received'?'/repayments/received':type==='paid'?'/repayments':debt.repaymentId?`/repayments/${encodeURIComponent(debt.repaymentId)}/action`:`/debts/${debt.id}/action`, {
-      method: "POST",
-      body: ['paid','received'].includes(type)?{revisions:Object.fromEntries((debt.debts||[debt]).map(d=>[d.id,d.revision||0])),debtIds:fields.debtIds||[debt.id],amountCents:fields.amountCents??payableAmount(debt),requestId:fields.requestId||id(),reference:fields.reference,note:fields.note}:{ action: type, ...fields },
-    });}catch(error){if(type==='paid')celebrationAudio.stop();throw error;}
-    if(type==='paid')setModal({type:'celebration',payment:{id:result.id,amount:result.amount,recipient:person(debt.creditor_id).name,confirmed:result.status==='confirmed'}});
-    else setModal(null);
+    const rows=debt.debts||[debt];
+    const body=['paid','received'].includes(type)?{
+      revisions:Object.fromEntries(rows.map(d=>[d.id,d.revision||0])),
+      debtIds:fields.debtIds||rows.map(d=>d.id),amountCents:fields.amountCents??payableAmount(debt),
+      requestId:fields.requestId||id(),reference:fields.reference,note:fields.note
+    }:{action:type,...fields};
+    if(type==='paid'){
+      const session=token(),key=user.id+':'+debt.creditor_id;
+      if(reporting.current.has(key))return;
+      const origin=currentScreen.current;
+      const preview=previewReport(user,debt,body);
+      reporting.current.add(key);
+      setSending(list=>[...list,preview]);
+      celebrationAudio.prime();
+      try{
+        const result=await request('/repayments',{method:'POST',body});
+        if(token()!==session)return;
+        if(!['pending','confirmed'].includes(result.status))throw Error('This report is no longer active. Check your balance.');
+        setState(current=>applyReport(current,result));
+        if(origin.route!==currentScreen.current.route||origin.modal!==currentScreen.current.modal){
+          celebrationAudio.stop();
+          notify('Payment recorded. Check Payments for its status.');
+          return;
+        }
+        setModal({type:'celebration',payment:{id:result.id,amount:result.amount,recipient:person(debt.creditor_id).name,confirmed:result.status==='confirmed'}});
+      }catch(error){
+        celebrationAudio.stop();
+        if(error.network||error.status>=500){
+          throw Error('Could not verify the report. Check Pending before trying again.');
+        }
+        throw error;
+      }finally{
+        reporting.current.delete(key);
+        setSending(list=>list.filter(p=>p.id!==preview.id));
+        if(token()===session)void refresh({sync:false});
+      }
+      return;
+    }
+    await request(type==='received'?'/repayments/received':debt.repaymentId?`/repayments/${encodeURIComponent(debt.repaymentId)}/action`:`/debts/${debt.id}/action`,{method:'POST',body});
+    setModal(null);
     await refresh();
-    if(type!=='paid')notify(
+    notify(
       ["confirm","received"].includes(type)
         ? "Payment confirmed. Balances updated."
         : "Payment request updated",
@@ -398,10 +451,10 @@ export default function App({voiceServices}={}) {
   return (
     <div className={`app-shell ${editor && editor.kind !== 'ride' ? 'paisay-option-one paisay-food'
       : route.screen==='overview' ? 'paisay-option-one paisay-home' : ''}`}>
-      {modal?.type==='ledger'&&<Modal title={person(modal.id).name} onClose={()=>setModal(null)}><Ledger state={state} friend={person(modal.id)} person={person} open={setModal} onBill={openBill} offline={connection.offline}/></Modal>}
+      {modal?.type==='ledger'&&<Modal title={person(modal.id).name} onClose={()=>setModal(null)}><Ledger onQuickPaid={quickPaid} state={state} friend={person(modal.id)} person={person} open={setModal} onBill={openBill} offline={connection.offline}/></Modal>}
       {modal?.type==='spending'&&<Modal title="My spending" onClose={()=>setModal(null)}><Spending state={state} onBill={openBill}/></Modal>}
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
-      {modal?.type==='celebration'&&<PaymentCelebration key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
+      {modal?.type==='celebration'&&<PaymentCelebration onUndo={undoReport} key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
       {modal?.type==='navigation' && <Modal title="Menu" className="navigation-drawer" onClose={()=>setModal(null)}>
         <nav className="app-menu" aria-label="Destinations">
           {[[ 'overview','Home',LayoutDashboard ],['bills','Your bills',Receipt],['payments','Your payments',Wallet],['friends','Friends',Users],['outings','Outings & trips',MapPin],['activity','Activity',Bell],...(user?.isAdmin&&!connection.offline?[['admin','Admin dashboard',ShieldCheck]]:[])].map(([key,label,Icon])=>(
@@ -580,7 +633,7 @@ export default function App({voiceServices}={}) {
               notify={notify}
             />
           ) : detail ? (
-            <BillDetails controls={detail.groupSettlement?<p>Approved group settlement</p>:<BillChanges key={detail.id+':'+detail.version} state={state} bill={detail} user={user} person={person} people={visiblePeople} debts={debts.filter(d=>d.bill_id===detail.id)} offline={connection.offline} refresh={refresh} discard={()=>discardDraft(homeDrafts.find(d=>d.bill.id===detail.id)||{id:detail.id,bill:detail,serverOnly:true},detail)}/>} offline={connection.offline}
+            <BillDetails allDebts={debts} onQuickPaid={quickPaid} controls={detail.groupSettlement?<p>Approved group settlement</p>:<BillChanges key={detail.id+':'+detail.version} state={state} bill={detail} user={user} person={person} people={visiblePeople} debts={debts.filter(d=>d.bill_id===detail.id)} offline={connection.offline} refresh={refresh} discard={()=>discardDraft(homeDrafts.find(d=>d.bill.id===detail.id)||{id:detail.id,bill:detail,serverOnly:true},detail)}/>} offline={connection.offline}
               bills={bills}
               onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})}
               repayments={state.repayments || []}
@@ -642,13 +695,17 @@ export default function App({voiceServices}={}) {
               {view!=='admin'&&view!=='overview' && <div className={view==='payments'?'page-heading payments-heading':'page-heading'}><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
                 {view==='activity' && <button className="button" onClick={()=>setModal({type:'spending'})}><ChartColumn size={18} aria-hidden="true"/> My spending</button>}
                 {view==='friends' && <button className="button" onClick={()=>setModal({type:'addFriend'})}>Add a friend</button>}
-                {view==='payments' && <button className="button primary" disabled={connection.offline} title={connection.offline?'Connect to record a debt':undefined}
-                  onClick={()=>setModal({type:'recordDebt',direction:paymentTab==='owed'?'they_owe':'i_owe'})}><Plus size={17}/> Record a debt</button>}
+                {view==='payments' && <button className="button" disabled={connection.offline} onClick={()=>setModal({type:'paymentTools'})}>
+                  More{state.groupPlans?.some(p=>p.status==='pending')?' · Plans pending':' …'}
+                </button>}
                 {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
               </div>}
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
-              {view==='payments'&&!connection.offline&&<GroupSettlements state={state} person={person} onBill={openBill} refresh={refresh}/>}
-              {["overview","payments"].includes(view) && <HomeOverview onRecordDebt={()=>setModal({type:"recordDebt"})} key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
+              {["overview","payments"].includes(view) && <HomeOverview onQuickPaid={quickPaid} onRecordDebt={()=>setModal({type:"recordDebt"})} key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
+              {modal?.type==='paymentTools'&&<Modal title="More payment options" onClose={nav.closeOverlay}>
+                <button className="button primary full" disabled={connection.offline} onClick={()=>setModal({type:'recordDebt',direction:paymentTab==='owed'?'they_owe':'i_owe'})}><Plus size={17}/> Record a debt</button>
+                <GroupSettlements state={state} offline={connection.offline} person={person} onBill={openBill} refresh={refresh}/>
+              </Modal>}
               {route.screen==='overview' && !modal && (!route.correctDraftId||correction) &&
                 <SpeakBill key={user.id+':'+(route.correctDraftId||'new')} user={user} correction={correction} offline={connection.offline}
                   onReturn={()=>nav.openEditor(correction,{replace:true})} onResult={openVoiceResult} onDebt={debt=>setModal({type:'recordDebt',debt})} {...voiceServices}/>}

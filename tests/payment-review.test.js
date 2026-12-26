@@ -186,3 +186,23 @@ test("disputed shares stay manual and a rejection cancels a waiting WhatsApp war
   assert.equal((await read(a)).pending_amount, 500);
   assert.equal(payableAmount(await read(b)), 2200);
 });
+
+test("only the payer can undo once across bills, before review or expiry", async t=>{
+  const {debt,report,decide,read,at}=await setup(t);
+  const a=await debt(2000),b=await debt(3000);
+  const p=await report([a,b],2500);
+  assert.equal((await decide(p,'undo')).status,403);
+  assert.equal((await decide(p,'undo','bob')).status,200);
+  assert.equal((await decide(p,'undo','bob')).status,200);
+  assert.equal((await report([a,b],2500)).status,'withdrawn');
+  assert.equal(payableAmount(await read(a)),2000);
+  assert.equal(payableAmount(await read(b)),3000);
+  assert.equal((await decide(p,'confirm')).status,409);
+  const q=await report([a],2000,'second-report');
+  assert.equal((await decide(q,'confirm')).status,200);
+  assert.equal((await decide(q,'undo','bob')).status,409);
+  const r=await report([b],1000,'third-report');
+  at(0,31000);
+  assert.equal((await decide(r,'undo','bob')).status,409);
+  assert.equal(payableAmount(await read(b)),2000);
+});

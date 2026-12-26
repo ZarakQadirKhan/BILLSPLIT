@@ -106,6 +106,8 @@ test('guest payers can receive partial and full repayments recorded once by the 
     const settled=await app.db.one('debts',{id:debt.id});
     assert.equal(settled.status,'confirmed');assert.equal(payableAmount(settled),0);assert.equal(pendingAmount(settled),0);
     assert.equal((await app.db.many('repayments',{creditor_id:guest})).length,2);
+    assert.equal((await app.call('/repayments/'+encodeURIComponent(final.data.id)+'/action','friend',{action:'undo'})).status,200);
+    assert.equal(payableAmount(await app.db.one('debts',{id:debt.id})),70000);
     for(const collection of ['events','email_outbox'])assert.equal((await app.db.many(collection,{user_id:guest})).length,0);
     assert.equal(await app.db.one('wa_links',{userId:guest}),null);
   }finally{await app.close();}

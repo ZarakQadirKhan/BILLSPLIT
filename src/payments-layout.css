@@ -118,3 +118,44 @@
   overflow-wrap: anywhere;
 }
 .review-deadline time {font-size:.82rem}
+
+.pay-summary {
+  display:grid;
+  gap:4px;
+  margin:16px 0;
+  padding:18px 20px;
+  background:linear-gradient(118deg,#3921ba,#5330da);
+  color:white;
+  border-radius:20px;
+  font-weight:600;
+}
+.pay-summary strong { font-size:clamp(1.5rem,6vw,2.1rem); letter-spacing:-.035em; overflow-wrap:anywhere; }
+.pay-summary small { color:#f1ecff; font-weight:500; line-height:1.45; }
+.payments-page .payment-list-card .friend-balance {
+  padding:16px;
+  margin:12px 0;
+  border:1px solid var(--border);
+  border-radius:18px;
+  gap:2px;
+  overflow-wrap:anywhere;
+}
+.pay-actions { display:grid; gap:4px; width:100%; min-width:0; }
+.pay-actions :is(.button,.text-button) { width:100%; min-height:44px; justify-content:center; white-space:normal; line-height:1.3; }
+.pay-actions .button.primary {min-height:48px;}
+.pay-actions .text-button {font-size:.86rem;}
+.payment-thanks .undo-report {margin:10px auto 0;display:flex;}
+.waiting-block { border:1px solid var(--border);border-radius:16px; margin:12px 0; overflow:hidden; }
+.payments-page .waiting-block .pending-summary {border:0; border-radius:0; padding:12px;}
+.waiting-person { padding:12px; font-size:.9rem; border-top:1px solid var(--border); overflow-wrap:anywhere; }
+.waiting-person > div:first-child { display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; }
+.waiting-person .review-deadline {font-size:.8rem;margin:6px 0 0; padding:0;background:none;}
+.waiting-person time {display:none;}
+@media(max-width:520px){
+  .payments-page .payment-list-card {padding:12px;}
+  .payments-page .payment-list-card .friend-balance {padding:12px 12px 4px;}
+  .payments-page .payment-tabs button {font-size:.8rem; min-height:44px;}
+  .payments-page .friend-balance .payment-person-row {grid-template-columns:auto minmax(0,1fr);}
+  .friend-balance .payment-person-row>.avatar {grid-row:1/3;}
+  .friend-balance .payment-person-row>.payment-row-total {grid-column:2;justify-self:start;font-size:1.16rem;white-space:normal;}
+  .payments-page .waiting-block .pending-summary {grid-template-columns:minmax(0,1fr);gap:4px;}
+}

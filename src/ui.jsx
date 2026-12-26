@@ -452,6 +452,10 @@ export function PaymentModal({ modal, person, bills=[], onClose, onSubmit, onCop
   const [amountCents,setAmount]=useState(()=>recording?maximum:modal.debt.repaymentId?modal.debt.amount:modal.action==='dispute'?remainingAmount(modal.debt):pendingAmount(modal.debt));
   const other = person(confirm || received || reopen || modal.action==='reject' ? modal.debt.debtor_id : modal.debt.creditor_id);
   const payingGuest=paid&&other.guest;
+  if(paid&&busy)return <Modal title="Reporting payment" onClose={()=>{}}>
+    <p role="status">Recording {money(amountCents)} for {other.name}…</p>
+    <small>You only need to tap once.</small>
+  </Modal>;
   return <Modal title={received ? 'Record payment from ' + other.name : paid ? 'Pay ' + other.name : confirm ? 'Confirm payment received' : modal.action === 'dispute' ? 'Question this share' : 'Payment not received'} onClose={() => !busy && onClose()}>
     {reopen&&<p className="notice">This payment was automatically confirmed. Reopening restores the reported amount across all listed bills. Explain what happened so the payer can check.</p>}
     {recording&&<small className="muted">Selected balance still to pay</small>}

@@ -13,7 +13,7 @@ import { Avatar } from "./ui.jsx";
 import { GroupedBalances } from "./HomeOverview.jsx";
 import "./insights.css";
 
-export function Ledger({ state, friend, person, open, onBill, offline }) {
+export function Ledger({ onQuickPaid, state, friend, person, open, onBill, offline }) {
   const { events, balance, debts, shared } = friendLedger(state, friend.id);
   const pending = debts.reduce((sum, d) => sum + pendingAmount(d), 0);
   const due = debts
@@ -81,7 +81,7 @@ export function Ledger({ state, friend, person, open, onBill, offline }) {
               d[filter === "owe" ? "debtor_id" : "creditor_id"] ===
                 state.user.id && payableAmount(d) > 0,
           ) && (
-            <GroupedBalances
+            <GroupedBalances onQuickPaid={onQuickPaid}
               key={filter}
               debts={debts}
               user={state.user}

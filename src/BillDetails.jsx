@@ -16,12 +16,12 @@ import { calculate, money } from "../shared/calculations.js";
 import { Avatar, Badge, Breakdown, shortDate } from "./ui.jsx";
 import { confirmedAmount, offsetAmount, externalConfirmedAmount, settlementLabel, payableAmount, pendingAmount, repaymentCard } from '../shared/payments.js';
 import {DebtSettlement} from './SmartOffset.jsx';
-import { BalanceList } from './HomeOverview.jsx';
+import { BalanceList,combinedBalance } from './HomeOverview.jsx';
 
 export default function BillDetails({
   bill, controls,
   bills = [bill],
-  debts,
+  debts,allDebts=debts,onQuickPaid,
   repayments = [],
   person,
   user,
@@ -142,7 +142,12 @@ export default function BillDetails({
           )}
           {isPayer&&debts.some(d=>d.creditor_id===user.id&&offsetAmount(d)>0)&&<p className="offset-note">Smart Offset settled {money(debts.filter(d=>d.creditor_id===user.id).reduce((s,d)=>s+offsetAmount(d),0))} of repayments to you. No money was transferred.</p>}
           {repayments.some(p=>p.status==='pending'&&p.allocations.some(a=>a.billId===bill.id))&&<section className="card"><h2>Payments awaiting confirmation</h2><BalanceList offline={offline} debts={repayments.filter(p=>p.status==='pending'&&p.allocations.some(a=>a.billId===bill.id)).map(repaymentCard)} user={user} person={person} bills={bills} filter="all" onOpen={()=>{}} onConfirm={d=>onAction(d,'confirm')} onReject={d=>onAction(d,'reject')}/></section>}
-          {myDebts.map(myDebt => { const payer = person(myDebt.creditor_id); return (
+          {myDebts.map(myDebt => { const payer = person(myDebt.creditor_id);
+            const rows=allDebts.filter(d=>d.debtor_id===user.id&&d.creditor_id===myDebt.creditor_id&&payableAmount(d)>0);
+            const group=rows.some(d=>d.bill_id!==bill.id)?combinedBalance(rows,bills):null;
+            const sending=repayments.some(p=>p.sending&&p.allocations.some(a=>a.debtId===myDebt.id));
+            const busy=offline||sending;
+            return (
             <section className="card my-payment" key={myDebt.id}>
               <div className="section-heading">
                 <h2>Your payment</h2>
@@ -168,14 +173,14 @@ export default function BillDetails({
                 <p className="muted">Transfer reference: {myDebt.reference}</p>
               )}
               <div className="action-row">
-                {payableAmount(myDebt)>0 && (
-                  <button
-                    className="button primary"
-                    disabled={offline} title={offline?"Connect to update payments":undefined} onClick={() => onAction(myDebt, "paid")}
-                  >
-                    <CheckCheck size={17} /> I’ve paid
+                {payableAmount(myDebt)>0 && <div className="pay-actions">
+                  {group&&<><strong>Across {new Set(rows.map(d=>d.bill_id)).size} bills · {money(group.amount)}</strong>
+                    <button className="button primary" disabled={busy} onClick={()=>onQuickPaid(group)}>I’ve paid {payer.name} for all bills</button></>}
+                  <button className={group?"button":"button primary"} disabled={busy} onClick={()=>onQuickPaid?onQuickPaid(myDebt):onAction(myDebt,"paid")}>
+                    <CheckCheck size={17}/> {group?'This bill only · '+money(payableAmount(myDebt)):'I’ve paid'}
                   </button>
-                )}
+                  <button className="text-button" disabled={busy} onClick={()=>onAction(group||myDebt,"paid")}>Partial payment{group?' or choose bills':''}</button>
+                </div>}
                 {["assigned", "accepted"].includes(myDebt.status) && (
                   <button
                     className="button"
@@ -186,7 +191,7 @@ export default function BillDetails({
                 )}
                 {myDebt.status === "marked_paid" && (
                   <p className="muted">
-                    Pending approval from {payer.name}. Don’t pay the pending amount again. Confirmed payments and Smart Offset reduce the outstanding balance.
+                    {sending?'Reporting payment…':'Pending approval from '+payer.name+'. Don’t pay the pending amount again.'}
                   </p>
                 )}
                 {myDebt.status === "confirmed" && (

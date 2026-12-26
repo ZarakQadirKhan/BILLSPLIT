@@ -46,7 +46,7 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
       for(const d of debts) {
         const amount=Math.min(left,payableAmount(d)); if(!amount) continue;
         const paid=confirmedAmount(d)+(immediate?amount:0),pending=pendingAmount(d)+(immediate?0:amount);
-        allocations.push({debtId:d.id,billId:d.bill_id,amount}); left-=amount;
+        allocations.push({debtId:d.id,billId:d.bill_id,amount,...(d.status==='disputed'?{wasDisputed:true}:{})}); left-=amount;
         assertDebtAmounts({...d,paid_amount:paid,pending_amount:pending});
         const changed=await db.update('debts',{id:d.id},{$set:{paid_amount:paid,pending_amount:pending,status:paymentStatus(d.amount,paid,pending),reference,...note?{note}:{},marked_paid_at:at,updated_at:at,...(immediate?{confirmed_at:at}:{})}});
         if(changed.matchedCount!==1)fail('Payment records changed.',409);
@@ -65,6 +65,44 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
         await event(payment.creditor_id,allocations[0].billId,`${user.name} reported a payment of ${money(amountCents)}. Please confirm the amount received.${manual?'':' It will automatically confirm after seven days unless you reject it.'}`);
       }
       return payment;
+    });
+  }
+  // Keep the original request ID as a tombstone so a delayed retry cannot reapply it.
+  async function undo(user,id) {
+    return db.transaction(async()=>{
+      const p=await db.one('repayments',{id});
+      if(!p||p.debtor_id!==user.id||!p.id.startsWith(user.id+':'))fail('Only the payer can undo their own report.',403);
+      if(p.status==='withdrawn')return p;
+      const guest=isGuestId(p.creditor_id);
+      const age=clock().getTime()-Date.parse(p.created_at);
+      if(!Number.isFinite(age)||age<0||age>30000)fail('Undo expired. Check the payment status.',409);
+      if(guest ? p.status!=='confirmed'||!p.recorded_by_debtor : p.status!=='pending')
+        fail('This payment has already been reviewed.',409);
+      await lockLedgerUsers(db,[p.debtor_id,p.creditor_id]);
+      const at=now();
+      for(const a of p.allocations){
+        const d=await db.one('debts',{id:a.debtId,bill_id:a.billId,debtor_id:p.debtor_id,creditor_id:p.creditor_id});
+        if(!d)fail('Payment records changed. Refresh your balances.',409);
+        const paid=confirmedAmount(d)-(guest?a.amount:0),pending=pendingAmount(d)-(guest?0:a.amount);
+        const fields={paid_amount:paid,pending_amount:pending,updated_at:at,
+          status:a.wasDisputed&&!pending?'disputed':paymentStatus(d.amount,paid,pending)};
+        assertDebtAmounts({...d,...fields});
+        const unset={};
+        if(!pending&&paid===(d.offset_amount||0)){
+          unset.marked_paid_at='';unset.reference='';
+          if(guest&&!paid)unset.confirmed_at='';
+        }
+        const changed=await db.update('debts',{id:d.id},{$set:fields,...(Object.keys(unset).length?{$unset:unset}:{})});
+        if(!changed.matchedCount)fail('Payment records changed.',409);
+      }
+      const fields={status:'withdrawn',withdrawn_at:at};
+      const change=await db.update('repayments',{id,status:p.status},{$set:fields,$unset:{review_next:''}});
+      if(!change.matchedCount)fail('Payment records changed.',409);
+      if(!guest){
+        await offset(p.debtor_id,p.creditor_id,'payment_rejected');
+        await event(p.creditor_id,p.allocations[0].billId,user.name+' withdrew a payment report of '+money(p.amount)+'. No confirmation needed.');
+      }
+      return {...p,...fields};
     });
   }
   async function decide(user,id,action,note,automatic=false) {
@@ -132,5 +170,5 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
     if(claims.length!==1||claims[0].allocations.length!==1) fail('Open your dashboard to review the complete payment report.',409);
     return decide(user,claims[0].id,action,note);
   }
-  return {report:(user,body)=>report(user,body),receive:(user,body)=>report(user,body,true),decide:(user,id,action,note)=>decide(user,id,action,note),decideDebt,runReviews};
+  return {report:(user,body)=>report(user,body),receive:(user,body)=>report(user,body,true),decide:(user,id,action,note)=>action==="undo"?undo(user,id):decide(user,id,action,note),decideDebt,runReviews};
 }

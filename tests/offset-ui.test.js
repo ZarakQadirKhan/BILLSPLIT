@@ -36,20 +36,20 @@ test('Smart Offset home, both bill breakdowns, history navigation and scoreboard
   assert.equal(recorded,1);
   assert.equal(screen.queryByRole('button',{name:/I owe someone|Someone owes me|My spending|Search all/}),null);
   cleanup();render(React.createElement(Home,{...common,paymentsPage:true,user:person('a')}));
-  fireEvent.click(screen.getByRole('button',{name:'I’ve paid'}));assert.equal(action.d.amount,30000);assert.equal(action.d.offset_amount,0,'combined payment is not itself an offset record');
-  fireEvent.click(screen.getAllByRole('button',{name:'View breakdown'})[1]);assert.deepEqual(selected,{friend:'b'});
+  fireEvent.click(screen.getByRole('button',{name:/^I’ve paid/}));assert.equal(action.d.amount,30000);assert.equal(action.d.offset_amount,0,'combined payment is not itself an offset record');
+  fireEvent.click(screen.getByText(/automatically cleared against what you owed/).querySelector('button'));assert.deepEqual(selected,{friend:'b'});
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Settled',exact:true})));
   assert.ok(screen.getByRole('heading',{name:'Smart Offset with Zarak'}));
-  assert.equal(screen.queryByRole('button',{name:'I’ve paid'}),null);assert.equal(screen.queryByRole('button',{name:'Confirm received'}),null);
+  assert.equal(screen.queryByRole('button',{name:/^I’ve paid/}),null);assert.equal(screen.queryByRole('button',{name:'Confirm received'}),null);
   fireEvent.click(screen.getByRole('button',{name:'Cafe',exact:true}));assert.equal(opened,'ride');cleanup();
   render(React.createElement(Home,{...common,paymentsPage:true,user:person('b')}));
   fireEvent.click(screen.getByRole('button',{name:'Owed to you',exact:true}));
-  assert.ok(screen.getAllByText('Rs 300.00').length);assert.ok(screen.getByText(/automatically cleared against what you owed Hamza/));assert.equal(screen.queryByRole('button',{name:'I’ve paid'}),null);cleanup();
+  assert.ok(screen.getAllByText('Rs 300.00').length);assert.ok(screen.getByText(/automatically cleared against what you owed Hamza/));assert.equal(screen.queryByRole('button',{name:/^I’ve paid/}),null);cleanup();
   for(let i=0;i<2;i++){
    render(React.createElement(BillDetails,{bill:bills[i],debts:[debts[i]],user:person(debts[i].debtor_id),person,onOffsets:f=>selected=f,onBack(){},onAction(){},onEdit(){},onCopy(){}}));
    const breakdown=screen.getAllByText('Original share')[0].closest('dl');const lines=Object.fromEntries([...breakdown.children].map(el=>[el.querySelector('dt').textContent,el.querySelector('dd').textContent.replace(/\s/g,' ')]));
    assert.deepEqual(lines,{'Original share':i?'Rs 200.00':'Rs 500.00','External payments':'Rs 0.00','Smart Offset':'Rs 200.00','Pending confirmation':'Rs 0.00','Remaining payable':i?'Rs 0.00':'Rs 300.00'});
-   if(i){assert.ok(screen.getAllByText('Settled through Smart Offset').length);assert.equal(screen.queryByRole('button',{name:'I’ve paid'}),null);assert.equal(screen.queryByRole('button',{name:'Confirm received'}),null);}
+   if(i){assert.ok(screen.getAllByText('Settled through Smart Offset').length);assert.equal(screen.queryByRole('button',{name:/^I’ve paid/}),null);assert.equal(screen.queryByRole('button',{name:'Confirm received'}),null);}
    const btn=screen.getAllByRole('button',{name:'View offset breakdown'})[0];btn.focus();assert.equal(document.activeElement,btn);fireEvent.click(btn);assert.deepEqual(selected,{debt:debts[i].id});cleanup();
   }
   globalThis.fetch=async url=>{calls.push(String(url));return {ok:true,json:async()=>String(url).includes('before=')?{items:[{...row,id:'older'}],nextCursor:null}:{items:[row],nextCursor:'page-two'}};};

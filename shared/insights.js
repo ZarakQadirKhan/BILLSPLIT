@@ -108,7 +108,7 @@ export function friendLedger(state, other) {
             add(
               d,
               p.created_at,
-              p.status === "pending" ? "Awaiting confirmation" : "Rejected",
+              p.status === "pending" ? "Awaiting confirmation" : p.status==="withdrawn"?"Report withdrawn":"Rejected",
               0,
             );
         }

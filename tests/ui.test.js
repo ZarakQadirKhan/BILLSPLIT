@@ -320,8 +320,8 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     render(React.createElement(HomeOverview,{paymentsPage:true,debts:[partiallyPaid,anotherDebt],repayments:[report],user,person:pid=>pid==='ali'?user:sara,bills:paymentBills,onOpen(){},onAction:(d)=>grouped=d,onCreate(){},onBills(){}}));
     assert.ok(screen.getAllByText(/800.00/).length);
     assert.match(screen.getByRole('button',{name:/Awaiting confirmation — don’t pay again/}).textContent,/500.00/);
-    assert.equal(screen.getAllByRole('button',{name:'I’ve paid'}).length,1,'friend gets one button across bills');
-    fireEvent.click(screen.getByRole('button',{name:'I’ve paid'}));assert.equal(grouped.debts.length,2);cleanup();
+    assert.equal(screen.getAllByRole('button',{name:/^I’ve paid Rs/}).length,1,'friend gets one button across bills');
+    fireEvent.click(screen.getByRole('button',{name:/^I’ve paid Rs/}));assert.equal(grouped.debts.length,2);cleanup();
     let paymentBody;
     render(React.createElement(PaymentModal,{modal:{debt:grouped,action:'paid'},person:pid=>pid==='ali'?user:sara,onClose(){},onSubmit:async body=>{paymentBody=body;}}));
     assert.equal(screen.getByLabelText('Amount you paid').value,'800');
@@ -485,7 +485,8 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     // Celebrate only a successfully reported payment; never confirm it implicitly.
     const originalFetch=globalThis.fetch;
     const liveDebt={id:'party',bill_id:'party-bill',debtor_id:'ali',creditor_id:'sara',amount:120000,status:'assigned'};
-    let reports=0;
+    let reports=0,release,quickRequests=0;
+    const slowReport=new Promise(resolve=>{release=resolve;});
     const previewState={user,people:[user,sara],bills:[{...newBill('sara'),id:'party-bill',creatorId:'sara',status:'published',title:'Dinner',participants:['ali','sara']}],debts:[liveDebt],repayments:[],events:[]};
     // Independent app session for the payment scenario.
     history.replaceState(null,'','/');
@@ -493,6 +494,11 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     globalThis.fetch=async(url,options={})=>{
       if(String(url).includes('/api/offsets?'))return {ok:true,json:async()=>({items:[],nextCursor:null})};
       if(String(url).endsWith('/repayments')){
+        if(JSON.parse(options.body).amountCents===120000){
+          quickRequests++;
+          await slowReport;
+          return {ok:false,status:409,json:async()=>({error:'Payment changed'})};
+        }
         reports++;if(reports===1)return {ok:false,status:409,json:async()=>({error:'Test payment failed'})};
         const body=JSON.parse(options.body);assert.equal(body.amountCents,50000);
         liveDebt.pending_amount=50000;liveDebt.status='marked_paid';
@@ -515,7 +521,15 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       assert.equal(screen.queryByRole('dialog'),null);
       fireEvent.click(screen.getByRole('button',{name:/^You owe/}));
       assert.equal(screen.getByRole('button',{name:'You owe',exact:true}).getAttribute('aria-pressed'),'true');
-      fireEvent.click(screen.getByRole('button',{name:'I’ve paid',exact:true}));
+      const quick=screen.getByRole('button',{name:/^I’ve paid Rs.*1,200/});
+      act(()=>{quick.click();quick.click();});
+      assert.equal(quickRequests,1);
+      assert.ok(screen.getByText('Reporting payment…'));
+      assert.equal(screen.queryByRole('button',{name:/^I’ve paid Rs/}),null);
+      assert.match(document.querySelector('.pay-summary').textContent,/0\.00/);
+      await act(async()=>release());
+      assert.ok(screen.getByRole('button',{name:/^I’ve paid Rs.*1,200/}));
+      fireEvent.click(screen.getByRole('button',{name:/^Partial payment/}));
       fireEvent.change(screen.getByLabelText('Amount you paid'),{target:{value:'500'}});
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'I’ve paid — notify Sara'})));
       assert.ok(screen.getByText('Test payment failed'));assert.equal(screen.queryByRole('region',{name:'Payment celebration'}),null);

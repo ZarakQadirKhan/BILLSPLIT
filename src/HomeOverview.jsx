@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, ArrowUpRight, ArrowDownLeft, CheckCheck, ChevronRight, Receipt, Car } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ArrowDownLeft, CheckCheck, ChevronRight, Receipt, Car, ArrowLeftRight } from 'lucide-react';
 import { calculate,money } from '../shared/calculations.js';
 import { payableAmount, pendingAmount, externalConfirmedAmount, mutualOffsetAmount, repaymentCard } from '../shared/payments.js';
 import OffsetHistory, {OffsetSummary} from './SmartOffset.jsx';
@@ -13,7 +13,8 @@ function GuestShare({debt,bills}){
   return share?<small>Bill share {money(share.total)}</small>:null;
 }
 
-export default function HomeOverview({ tools,debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, onChangeFilter, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
+export default function HomeOverview({ onRecordDebt,debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, onChangeFilter, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
+  const captionId=React.useId();
   const [localFilter,setLocalFilter]=useState(initialFilter);
   const filter=onChangeFilter ? initialFilter : localFilter, setFilter=onChangeFilter || setLocalFilter;
   const mine=debts.filter(d=>d.debtor_id===user.id||d.creditor_id===user.id);
@@ -29,21 +30,24 @@ export default function HomeOverview({ tools,debts, repayments=[], user, person,
         <Receipt size={26} aria-hidden="true"/><span><strong>Split a bill</strong><small>Scan or enter items</small></span><ArrowRight size={20} aria-hidden="true"/>
       </button>
       <button className="create-expense create-ride" onClick={()=>onCreate('ride')}>
-        <Car size={26} aria-hidden="true"/><span><strong>inDrive ride</strong><small>One fare, shared equally</small></span><ArrowRight size={20} aria-hidden="true"/>
+        <Car size={26} aria-hidden="true"/><span><strong>inDrive ride</strong><small>Split the fare</small></span><ArrowRight size={20} aria-hidden="true"/>
+      </button>
+      <button className="create-expense create-debt" disabled={offline} onClick={onRecordDebt}>
+        <ArrowLeftRight size={26} aria-hidden="true"/><span><strong>Record a debt</strong><small>{offline?'Connect to record':'Log an IOU'}</small></span><ArrowRight size={20} aria-hidden="true"/>
       </button>
     </div>
-    {tools}
     <div className="simple-totals">
-      <button onClick={()=>onPayments('owe')}><span><ArrowUpRight size={18}/> You owe</span><strong>{money(total('debtor_id'))}</strong><small>Still to pay · excludes pending</small></button>
-      <button onClick={()=>onPayments('owed')}><span><ArrowDownLeft size={18}/> Owed to you</span><strong>{money(total('creditor_id'))}</strong><small>Not yet reported paid</small></button>
+      <button aria-describedby={captionId} onClick={()=>onPayments('owe')}><span><ArrowUpRight size={18}/> You owe</span><strong>{money(total('debtor_id'))}</strong></button>
+      <button aria-describedby={captionId} onClick={()=>onPayments('owed')}><span><ArrowDownLeft size={18}/> Owed to you</span><strong>{money(total('creditor_id'))}</strong></button>
     </div>
+    <small id={captionId} className="balance-caption">Balances exclude payments awaiting confirmation.</small>
     </>}
     {paymentsPage && <>{approvals.length>0&&<section className="card approval-card"><div className="section-heading"><h2>Did these payments arrive?</h2><span className="count-pill">{approvals.length}</span></div><p className="muted">Confirm the amount received, not the original bill total.</p><BalanceList offline={offline} debts={approvals} user={user} person={person} bills={bills} filter="all" onOpen={onOpen} onConfirm={d=>onAction(d,'confirm')} onReject={d=>onAction(d,'reject')}/></section>}
     {waiting.length>0&&<button className="pending-summary" onClick={()=>setFilter('pending')}><span>Awaiting confirmation — don’t pay again</span><strong>{money(waiting.reduce((s,p)=>s+p.amount,0))}</strong></button>}
     {onOffsets&&<OffsetSummary debts={mine} user={user} onOpen={onOffsets}/>}
     <section className="card payment-list-card">
       <div className="tabs payment-tabs" role="group" aria-label="Filter balances">{[['owe','You owe'],['owed','Owed to you'],['pending','Pending'],['paid','Settled']].map(([key,label])=><button key={key} aria-pressed={filter===key} className={filter===key?'active':''} onClick={()=>setFilter(key)}>{label}</button>)}</div>
-      {['owe','owed'].includes(filter)?<GroupedBalances offline={offline} debts={mine} user={user} person={person} bills={bills} filter={filter} onOpen={onOpen} onPaid={d=>onAction(d,'paid')} onReceived={d=>onAction(d,'received')} onOffsets={onOffsets}/>:<BalanceList offline={offline} debts={filter==='pending'?waiting:history} user={user} person={person} bills={bills} filter="all" paidHistory={filter==='paid'} pendingHistory={filter==='pending'} onOpen={onOpen}/>}
+      {['owe','owed'].includes(filter)?<GroupedBalances offline={offline} debts={mine} user={user} person={person} bills={bills} filter={filter} onOpen={onOpen} onPaid={d=>onAction(d,'paid')} onReceived={d=>onAction(d,'received')} onOffsets={onOffsets}/>:<BalanceList offline={offline} debts={filter==='pending'?waiting:history} user={user} person={person} bills={bills} filter="all" onReopen={d=>onAction(d,"reopen")} paidHistory={filter==='paid'} pendingHistory={filter==='pending'} onOpen={onOpen}/>}
       {filter==='owed'&&debts.filter(d=>d.guest_owner_id===user.id&&d.creditor_id!==user.id&&payableAmount(d)>0).map(d=><div className="balance-entry friend-balance" key={d.id}>
         <button className="balance-row payment-person-row" onClick={()=>onOpen(d.bill_id)}>
           <Avatar person={person(d.debtor_id)}/><span className="row-description"><strong>{person(d.debtor_id).name} owes {person(d.creditor_id).name}</strong>
@@ -79,7 +83,23 @@ export function GroupedBalances({debts,user,person,bills,filter,onOpen,onPaid,on
   })}</div>;
 }
 
-export function BalanceList({debts,user,person,filter,bills,onOpen,onPaid,onConfirm,onReject,paidHistory=false,pendingHistory=false,offline=false}) {
+export function ReviewDeadline({deadline}){
+  const [now,setNow]=React.useState(Date.now);
+  React.useEffect(()=>{
+    if(!deadline)return;
+    const timer=setInterval(()=>setNow(Date.now()),60000);
+    return ()=>clearInterval(timer);
+  },[deadline]);
+  if(!deadline)return <small>Requires manual confirmation</small>;
+  const minutes=Math.ceil((Date.parse(deadline)-now)/60000);
+  const days=Math.floor(minutes/1440),hours=Math.floor(minutes%1440/60);
+  const left=days?days+'d '+hours+'h':hours?hours+'h '+minutes%60+'m':minutes+'m';
+  return <p className="review-deadline">
+    <strong>{minutes>0?'Automatic confirmation in '+left:'Review deadline reached. Refresh to check status.'}</strong>
+    <time dateTime={deadline}>{new Date(deadline).toLocaleString()}</time>
+  </p>;
+}
+export function BalanceList({onReopen,debts,user,person,filter,bills,onOpen,onPaid,onConfirm,onReject,paidHistory=false,pendingHistory=false,offline=false}) {
   const relevant=debts.filter(d=>(d.debtor_id===user.id||d.creditor_id===user.id)&&(filter==='all'||filter==='owe'&&d.debtor_id===user.id||filter==='owed'&&d.creditor_id===user.id));
   if(!relevant.length)return <Empty icon={CheckCheck} title={paidHistory?'No external payments yet':pendingHistory?'Nothing awaiting confirmation':filter==='owe'?'Nothing to pay':'No outstanding payments here'} text={paidHistory?'Confirmed bank, wallet or cash payments appear here.':'Your payment updates will appear here.'}/>;
   return <div className="balance-list">{relevant.map((d,i)=>{
@@ -88,6 +108,9 @@ export function BalanceList({debts,user,person,filter,bills,onOpen,onPaid,onConf
     return <div className="balance-entry" key={d.id}>
       <button className="balance-row payment-person-row payment-activity-row" onClick={()=>onOpen(d.bill_id)}><Avatar person={other} index={i}/><span className="row-description"><strong>{other.name}</strong><small>{d.allocations?.length>1?`${d.allocations.length} bill shares in one payment`:bills.find(b=>b.id===d.bill_id)?.title||'Shared bill'}</small></span><span className="row-amount"><small>{d.status==='confirmed'?incoming?'paid you':'you paid':d.status==='marked_paid'?'Awaiting confirmation':incoming?'owes you':'you owe'}</small><strong className="payment-row-total">{money(amount)}</strong></span><ChevronRight size={16} aria-hidden="true"/></button>
       {d.allocations?.length>1&&<details><summary>Included bills</summary>{d.allocations.map(a=><p key={a.debtId}>{bills.find(b=>b.id===a.billId)?.title||'Shared bill'}: {money(a.amount)}</p>)}</details>}
+      {d.status==='marked_paid'&&<ReviewDeadline deadline={d.auto_confirm_at}/>}
+      {d.status==='confirmed'&&d.repaymentId&&<small>{d.review_mode==='automatic'?'Automatically confirmed · transfer unverified':d.review_mode==='manual'?'Manually confirmed':'Recorded as received'}</small>}
+      {incoming&&d.status==='confirmed'&&d.review_mode==='automatic'&&onReopen&&<button className="text-button" disabled={offline} onClick={()=>onReopen(d)}>Not received · reopen payment</button>}
       <div className="payment-row-actions"><Badge status={d.status}/>
         {!incoming&&!d.repaymentId&&payableAmount(d)>0&&onPaid&&<button className="button primary" disabled={offline} title={offline?"Connect to update payments":undefined} onClick={()=>onPaid(d)}>I’ve paid</button>}
         {incoming&&d.status==='marked_paid'&&onConfirm&&<><button className="button primary" disabled={offline} title={offline?"Connect to update payments":undefined} onClick={()=>onConfirm(d)}>Confirm received</button><button className="text-button" disabled={offline} title={offline?"Connect to update payments":undefined} onClick={()=>onReject(d)}>Not received</button></>}

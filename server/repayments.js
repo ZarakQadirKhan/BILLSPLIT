@@ -1,3 +1,5 @@
+import {reviewWindow,paymentReview} from './payment-review.js';
+import {money} from '../shared/calculations.js';
 import { confirmedAmount, pendingAmount, payableAmount, paymentStatus, assertDebtAmounts } from '../shared/payments.js';
 
 import {isGuestId} from '../shared/guests.js';
@@ -50,7 +52,8 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
         if(changed.matchedCount!==1)fail('Payment records changed.',409);
       }
       const recording=received?creditor_id===user.id?{recorded_by_creditor:true}:{recorded_by_guest_owner:true}:{recorded_by_debtor:true};
-      const payment={id,debtor_id,creditor_id,amount:amountCents,allocations,requestedDebtIds:debtIds,reference,note,
+      const manual=debts.some(d=>d.status==='disputed'||d.last_rejected_at);
+      const payment={...(immediate?{}:manual?{manual_review:true}:reviewWindow(Date.parse(at))),id,debtor_id,creditor_id,amount:amountCents,allocations,requestedDebtIds:debtIds,reference,note,
         status:immediate?'confirmed':'pending',created_at:at,...(immediate?{...recording,recorded_by:user.id,reviewed_at:at}:{})};
       await db.insert('repayments',payment);
       if(received) {
@@ -59,15 +62,16 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
           await event(payment.debtor_id,allocations[0].billId,`${user.name} confirmed receiving your payment. Balances updated.`);
         }
       } else if(!guestCreditor) {
-        await event(payment.creditor_id,allocations[0].billId,`${user.name} reported a payment. Please confirm the amount received.`);
+        await event(payment.creditor_id,allocations[0].billId,`${user.name} reported a payment of ${money(amountCents)}. Please confirm the amount received.${manual?'':' It will automatically confirm after seven days unless you reject it.'}`);
       }
       return payment;
     });
   }
-  async function decide(user,id,action,note) {
+  async function decide(user,id,action,note,automatic=false) {
     return db.transaction(async()=>{
       const p=await db.one('repayments',{id});
       if(!p||p.creditor_id!==user.id) fail('Only the recipient can confirm this payment.',403);
+      if(action==='reopen')return reopen(p,note);
       if(!['confirm','reject'].includes(action)) fail('Choose confirm or not received.');
       if(p.status!=='pending') fail('This payment has already been reviewed.',409);
       await lockLedgerUsers(db,[p.debtor_id,p.creditor_id]);
@@ -83,15 +87,40 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
         const changed=await db.update('debts',{id:d.id},{$set:{paid_amount:paid,pending_amount:pending,status:paymentStatus(d.amount,paid,pending),note:explanation||d.note,updated_at:now(),...(action==='confirm'?{confirmed_at:now()}:{last_rejected_at:now(),last_rejection_note:explanation})}});
         if(changed.matchedCount!==1)fail('Payment records changed.',409);
       }
-      const updated={...p,status:action==='confirm'?'confirmed':'rejected',note:explanation,reviewed_at:now()};
-      const reviewed=await db.update('repayments',{id,status:'pending'},{$set:{status:updated.status,note:explanation,reviewed_at:updated.reviewed_at}});
+      const mode=automatic?'automatic':'manual';
+      const updated={...p,review_mode:mode,status:action==='confirm'?'confirmed':'rejected',note:explanation,reviewed_at:now()};
+      const reviewed=await db.update('repayments',{id,status:'pending'},{$set:{status:updated.status,note:explanation,reviewed_at:updated.reviewed_at,review_mode:mode},$unset:{review_next:""}});
       if(reviewed.matchedCount!==1)fail('Payment records changed.',409);
       await offset(p.debtor_id,p.creditor_id,action==='confirm'?'payment_confirmed':'payment_rejected');
-      await event(p.debtor_id,p.allocations[0].billId,`${user.name} ${action==='confirm'?'confirmed your payment':'could not confirm your payment'}.`);
+      if(automatic){
+        await event(p.debtor_id,p.allocations[0].billId,'Your reported payment of '+money(p.amount)+' was automatically confirmed after the review period.');
+        await event(p.creditor_id,p.allocations[0].billId,'A payment of '+money(p.amount)+' was automatically confirmed. If it did not arrive, open Payments → Settled and choose Not received.');
+      }else await event(p.debtor_id,p.allocations[0].billId,`${user.name} ${action==='confirm'?'confirmed your payment':'could not confirm your payment'}.`);
       if(action==='reject')await mail.queueRejectedRepayment(updated);
       return updated;
     });
   }
+  async function reopen(p,note){
+    const reason=clean(note,500);
+    if(p.status!=='confirmed'||p.review_mode!=='automatic')fail('Only automatically confirmed payments can be reopened.',409);
+    if(!reason)fail('Explain why you did not receive this payment.');
+    await lockLedgerUsers(db,[p.debtor_id,p.creditor_id]);
+    const at=now();
+    for(const a of p.allocations){
+      const d=await db.one('debts',{id:a.debtId,bill_id:a.billId,creditor_id:p.creditor_id,debtor_id:p.debtor_id});
+      if(!d||confirmedAmount(d)-(d.offset_amount||0)<a.amount)fail('Payment records changed. Check the bill before reopening.',409);
+      const paid=confirmedAmount(d)-a.amount;
+      const fields={paid_amount:paid,status:paymentStatus(d.amount,paid,pendingAmount(d)),last_rejected_at:at,last_rejection_note:reason,updated_at:at};
+      assertDebtAmounts({...d,...fields});
+      await db.update('debts',{id:d.id},{$set:fields,$unset:{confirmed_at:''}});
+    }
+    const fields={status:'rejected',reopened_at:at,note:reason};
+    await db.update('repayments',{id:p.id},{$set:fields});
+    await event(p.debtor_id,p.allocations[0].billId,'Your recipient disputed the automatic confirmation of '+money(p.amount)+'. Check Payments before paying again.');
+    await event(p.creditor_id,p.allocations[0].billId,'Automatic confirmation reversed. The reported amount is outstanding again.');
+    return {...p,...fields};
+  }
+  const runReviews=paymentReview(db,event,(user,id)=>decide(user,id,'confirm','',true),clock);
   // Old pending records have no repayment document. New multi-bill claims must be
   // confirmed together, never silently through a single old-client debt button.
   async function decideDebt(user,debt,action,note) {
@@ -103,5 +132,5 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
     if(claims.length!==1||claims[0].allocations.length!==1) fail('Open your dashboard to review the complete payment report.',409);
     return decide(user,claims[0].id,action,note);
   }
-  return {report:(user,body)=>report(user,body),receive:(user,body)=>report(user,body,true),decide,decideDebt};
+  return {report:(user,body)=>report(user,body),receive:(user,body)=>report(user,body,true),decide:(user,id,action,note)=>decide(user,id,action,note),decideDebt,runReviews};
 }

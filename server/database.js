@@ -36,6 +36,7 @@ export async function openDatabase(_directory, options = {}) {
     catch (error) { if (error.code !== 27) throw error; }
     await mongo.collection('debts').createIndex({ creditor_id: 1, status: 1 });
     await mongo.collection('debts').createIndex({ debtor_id: 1, status: 1 });
+    await mongo.collection('repayments').createIndex({status:1,review_next:1,id:1});
     await mongo.collection('repayments').createIndex({ creditor_id: 1, status: 1 });
     await mongo.collection('repayments').createIndex({ debtor_id: 1, created_at: -1 });
     await mongo.collection('repayments').createIndex({ 'allocations.debtId': 1, status: 1 });

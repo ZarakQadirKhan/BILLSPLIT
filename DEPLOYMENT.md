@@ -113,3 +113,16 @@ Before releasing, run `npm test`, `npm run build`, and the isolated production s
 ## Required WhatsApp linking
 
 Existing and new accounts need a verified phone link to access bills. Before rollout, check that the relay is online and each intended phone is approved on both Vercel and the Windows relay. Unapproved numbers must be added by the organizer. Devices with an older offline cache need one online visit to check their link. Linking leaves payment reminder consent separate. For OpenClaw see [Windows relay setup](docs/openclaw-relay.md). For the Meta test sender see [pilot setup and phone test](docs/whatsapp-pilot.md).
+
+## Seven-day payment review
+
+Set a private random `CRON_SECRET` in the Vercel Production environment before deploying. Reuse an existing private cron secret if configured. Keep it out of the client and the Windows relay. Deploy the API, web client and vercel.json together. In Vercel Cron Jobs, check that GET /api/cron/payment-reviews runs at 04:00 UTC daily. Requests need the matching Bearer secret. Missing or incorrect authorization returns 401. Inspect function logs for failed runs and nonzero failed counts. This endpoint processes real money records immediately when due. Test with the isolated database using `node --test tests/payment-review.test.js`.
+
+The authenticated OpenClaw reminder poll also checks up to five due reports per poll using its existing credentials. No relay update is required. The daily schedule processes up to 100 due reports per run even if the laptop is offline. Larger backlogs drain over further runs. The schedule and relay share transactional checkpoints. Monitor both because review deadlines are processed on the next successful run.
+
+- New eligible reports get a seven-day review period. Pending reports from before rollout receive seven days from their first review job. Old shares without a repayment report stay manual.
+- In-app notices go to the recipient on reporting, day three and day six. A late job skips obsolete notices and gives at least 24 hours after the final in-app warning. It does not wait for a read receipt.
+- The final warning also enters the existing WhatsApp queue for opted-in linked recipients. Handoff rechecks the link, permission, pilot list and payment status. Delivery requires the Windows relay. Stale warnings expire and do not fall back to email.
+- Previously rejected shares, disputed reports and inconsistent records require manual review. Immediate guest and recipient-recorded payments do not enter the timer.
+- The automatic decision applies only the reported allocations, runs Smart Offset and notifies both parties. It does not verify a bank transfer. The recipient can reverse the full automatic decision, including all its bill allocations, under Payments → Settled → Not received. A note is required. Existing unrelated credits and offsets stay intact.
+- Disabling only the cron does not pause the relay checks. To pause processing operationally, disable the cron and stop the reminder poll. Existing deadlines remain stored.

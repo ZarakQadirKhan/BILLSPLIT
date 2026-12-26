@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Search, ChartColumn, ArrowDownLeft, ArrowUpRight } from "lucide-react";
+import { Search } from "lucide-react";
 import { money, calculate } from "../shared/calculations.js";
 import { pendingAmount, payableAmount } from "../shared/payments.js";
 import {
@@ -12,36 +12,6 @@ import {
 import { Avatar } from "./ui.jsx";
 import { GroupedBalances } from "./HomeOverview.jsx";
 import "./insights.css";
-
-export function HomeTools({ open, offline }) {
-  return (
-    <div className="home-tools">
-      <button
-        className="button"
-        disabled={offline}
-        onClick={() => open({ type: "recordDebt", direction: "i_owe" })}
-      >
-        <ArrowUpRight />I owe someone
-      </button>
-      <button
-        className="button"
-        disabled={offline}
-        onClick={() => open({ type: "recordDebt", direction: "they_owe" })}
-      >
-        <ArrowDownLeft />
-        Someone owes me
-      </button>
-      <button className="button" onClick={() => open({ type: "spending" })}>
-        <ChartColumn />
-        My spending
-      </button>
-      <button className="button" onClick={() => open({ type: "searchAll" })}>
-        <Search />
-        Search all
-      </button>
-    </div>
-  );
-}
 
 export function Ledger({ state, friend, person, open, onBill, offline }) {
   const { events, balance, debts, shared } = friendLedger(state, friend.id);
@@ -168,9 +138,23 @@ export function Ledger({ state, friend, person, open, onBill, offline }) {
   );
 }
 
-export function GlobalSearch({ state, people, person, onBill, open }) {
-  const [q, set] = useState(""),
-    me = state.user.id;
+export function ActivitySearch({ children, ...props }) {
+  const [query, setQuery] = useState("");
+  return (
+    <>
+      <div className="activity-search">
+        <Search size={19} aria-hidden="true" />
+        <input type="search" aria-label="Search everything"
+          placeholder="People, bills, payments…"
+          value={query} onChange={e=>setQuery(e.target.value)} />
+      </div>
+      {query.trim() ? <SearchResults {...props} q={query.trim()} /> : children}
+    </>
+  );
+}
+
+function SearchResults({ state, people, person, onBill, open, q }) {
+  const me = state.user.id;
   const contacts = people.filter(
     (p) => p.id !== me && matchesQuery(q, [p.name, "@" + p.username]),
   );
@@ -195,14 +179,6 @@ export function GlobalSearch({ state, people, person, onBill, open }) {
   );
   return (
     <div className="insights">
-      <input
-        autoFocus
-        aria-label="Search everything"
-        type="search"
-        value={q}
-        onChange={(e) => set(e.target.value)}
-        placeholder="Friend, item, amount, last Friday…"
-      />
       <small>Try “unpaid”, “inDrive” or “last Friday”.</small>
       {!contacts.length && !bills.length && !payments.length && (
         <p>No matches. Try a shorter search.</p>

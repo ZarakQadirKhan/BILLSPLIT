@@ -7,7 +7,7 @@ import {activeGuests,deleteGuest,guestProfile,lockNewBillGuests,saveGuest} from 
 import express from 'express';
 import {createPilot,pilotConfig} from './whatsapp/pilot.js';
 import {webhook} from './whatsapp/webhook.js';
-import { createHash, randomBytes, randomUUID, randomInt } from 'node:crypto';
+import { timingSafeEqual, createHash, randomBytes, randomUUID, randomInt } from 'node:crypto';
 import { calculate, billAudience, newBill, validateBill, UNASSIGNED } from '../shared/calculations.js';
 import { openDatabase } from './database.js';
 import { normalizeUsername, normalizeEmail } from '../shared/identity.js';
@@ -141,7 +141,19 @@ export async function createApi(dataDirectory, options = {}) {
   const pilot=createPilot({db,assistant,clock:options.clock,...options.whatsapp,config,billClaims:config.transport==='openclaw'?billClaims:null});
   const claimEnabled=pilot.enabled&&config.transport==='openclaw';
   const reminders=createAdminReminders(db,config,pilot.enabled,options.clock);
-  api.use('/whatsapp/relay',relayRouter(pilot,config,reminders));
+  api.use('/whatsapp/relay',relayRouter(pilot,config,{...reminders,async next(){
+    // The authenticated relay polls every five minutes. The daily job also runs independently.
+    try{await payments.runReviews(5);}catch(e){console.error('Payment review poll failed',e.name);}
+    return reminders.next();
+  }}));
+  api.get('/cron/payment-reviews',async(req,res)=>{
+    const key=options.cronSecret??process.env.CRON_SECRET;
+    if(!key||req.method!=='GET')return res.status(401).json({error:'Unauthorized'});
+    const provided=Buffer.from(req.get('authorization')||''),expected=Buffer.from('Bearer '+key);
+    if(provided.length!==expected.length||!timingSafeEqual(provided,expected))return res.status(401).json({error:'Unauthorized'});
+    const result=await payments.runReviews();
+    res.status(result.failed?500:200).json(result);
+  });
   api.all('/whatsapp/webhook',express.raw({type:'application/json',limit:'1mb',inflate:false}),async(req,res)=>{
     const response=await webhook({method:req.method,query:new URLSearchParams(req.query),bytes:req.body,signature:req.get('x-hub-signature-256')},config,pilot.accept,pilot.delivery);
     res.status(response.status).type('text/plain').send(await response.text());

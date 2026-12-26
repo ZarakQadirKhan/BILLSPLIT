@@ -1,29 +1,25 @@
-.home-tools,
+.activity-search {
+  position: relative;
+  margin-bottom: 20px;
+}
+.activity-search svg {
+  position: absolute;
+  top: 50%;
+  left: 15px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted);
+}
+.activity-search input[type="search"] {
+  width: 100%;
+  padding-left: 44px;
+  min-height: 48px;
+}
 .insights {
   display: grid;
   gap: 12px;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.home-tools {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  margin: 14px 0;
-}
-.home-tools .button {
-  padding: 12px 8px;
-  white-space: normal;
-  min-height: 52px;
-  line-height: 1.2;
-}
-.home-tools svg {
-  width: 19px;
-  flex-shrink: 0;
-}
-.home-tools .button:nth-child(-n + 2) {
-  background: color-mix(in srgb, var(--paisay-indigo, #5439d8) 9%, transparent);
-  color: inherit;
-}
-.insights {
   grid-template-columns: minmax(0, 1fr);
 }
 .insights h3,

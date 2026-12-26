@@ -3,6 +3,7 @@
   "framework": "vite",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
+  "crons": [{ "path": "/api/cron/payment-reviews", "schedule": "0 4 * * *" }],
   "functions": {
     "api/index.js": {
       "maxDuration": 300

@@ -4,9 +4,9 @@ import {createHash} from 'node:crypto';
 import {MongoMemoryReplSet} from 'mongodb-memory-server-core';
 import {createApi} from '../../server/api.js';
 import {billWithTax} from './bills.js';
-export async function offlineServer({staticRoot,port=0,voice,assistant,whatsapp,clock}={}){
+export async function offlineServer({staticRoot,port=0,voice,assistant,whatsapp,cronSecret,clock}={}){
  const replica=await MongoMemoryReplSet.create({replSet:{count:1}}),sent=[];
- const {api,db,pilot}=await createApi(null,{voice,assistant,whatsapp,clock,uri:replica.getUri(),databaseName:'isolated_offline_test',mail:{enabled:true,from:'sender@example.test',baseUrl:'http://localhost',transport:{async sendMail(m){sent.push(m);}}}});
+ const {api,db,pilot}=await createApi(null,{voice,assistant,whatsapp,cronSecret,clock,uri:replica.getUri(),databaseName:'isolated_offline_test',mail:{enabled:true,from:'sender@example.test',baseUrl:'http://localhost',transport:{async sendMail(m){sent.push(m);}}}});
  const app=express();app.use('/api',api);
  if(staticRoot){app.use('/sw.js',(req,res,next)=>{res.set('Cache-Control','no-cache');res.set('Service-Worker-Allowed','/');next();});app.use(express.static(staticRoot));app.get('/{*path}',(req,res)=>res.sendFile(staticRoot+'/index.html'));}
  let server,base;

@@ -190,9 +190,32 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
     await db.update('reminder_jobs',{id:job.id,status:'queued'},{$set:{status:'dispatching',started:timestamp(),receipt}});
     return {id:job.id,receipt,to:'+'+phone,text,validUntil:timestamp()+15000};
   }
+  async function takeReview(job){
+    const payment=await db.one('repayments',{id:job.payment,creditor_id:job.user,status:'pending',manual_review:{$ne:true}});
+    const skip=async()=>{
+      await db.update('reminder_jobs',{id:job.id},{$set:{status:'skipped',reason:'Review no longer eligible'}});
+      return {done:true};
+    };
+    if(!payment?.final_warning_at||Date.parse(payment.auto_confirm_at)<=timestamp()+15000)return skip();
+    await lockLedgerUsers(db,[job.user,payment.debtor_id]);
+    const recipient=await db.one('users',{id:job.user,claimed:true});
+    const payer=await db.one('users',{id:payment.debtor_id,claimed:true});
+    const filter={userId:job.user,binding:job.binding,remindersAllowed:true};
+    const link=await db.one('wa_links',filter);
+    if(!recipient||!payer||reason(recipient,link,payment.amount,0))return skip();
+    const debts=await db.many('debts',{id:{$in:payment.allocations.map(a=>a.debtId)}});
+    if(debts.length!==payment.allocations.length||debts.some(d=>d.status!=='marked_paid'||d.last_rejected_at||d.creditor_id!==job.user))return skip();
+    await db.update('wa_links',filter,{$inc:{reminderChecks:1}});
+    const receipt=randomUUID(),deadline=new Date(payment.auto_confirm_at).toLocaleString('en-GB',{timeZone:'Asia/Karachi',dateStyle:'medium',timeStyle:'short'});
+    const text='Paisay Dou · Final payment review\n'+clean(payer.name)+' reported paying you '+money(payment.amount)+'. Automatic confirmation is due on '+deadline+' PKT. Check your account. If the money did not arrive, choose Not received in Payments before then. No bank transfer has been verified.';
+    await db.update('reminder_jobs',{id:job.id,status:'queued'},{$set:{status:'dispatching',started:timestamp(),receipt}});
+    await audit(db,job.actor,'payment warning handed to relay',{job:job.id});
+    return {id:job.id,receipt,to:'+'+pilotNumbers.get(link.id),text,validUntil:timestamp()+15000};
+  }
   async function take(id){
     return db.transaction(async()=>{
       const job=await db.one('reminder_jobs',{id,status:'queued'});if(!job)return {done:true};
+      if(job.kind==='payment-review')return takeReview(job);
       if(job.kind==='bill-share')return takeBillShare(job);
       // Serialize the final ledger read with publication, repayments and offsets.
       const actor=await db.one('users',{id:job.actor});

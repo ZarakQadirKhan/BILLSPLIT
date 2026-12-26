@@ -1,9 +1,10 @@
 import GroupSettlements from './GroupSettlements.jsx';
-import {HomeTools,Ledger,GlobalSearch,Spending} from './Insights.jsx';
+import {ActivitySearch,Ledger,Spending} from './Insights.jsx';
 import {billMatches} from '../shared/insights.js';
 import BillChanges,{TransferInbox} from './BillChanges.jsx';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ChartColumn,
   Plus,
   Receipt,
   Users,
@@ -398,7 +399,6 @@ export default function App({voiceServices}={}) {
     <div className={`app-shell ${editor && editor.kind !== 'ride' ? 'paisay-option-one paisay-food'
       : route.screen==='overview' ? 'paisay-option-one paisay-home' : ''}`}>
       {modal?.type==='ledger'&&<Modal title={person(modal.id).name} onClose={()=>setModal(null)}><Ledger state={state} friend={person(modal.id)} person={person} open={setModal} onBill={openBill} offline={connection.offline}/></Modal>}
-      {modal?.type==='searchAll'&&<Modal title="Search everything" onClose={()=>setModal(null)}><GlobalSearch state={state} people={visiblePeople} person={person} open={setModal} onBill={openBill}/></Modal>}
       {modal?.type==='spending'&&<Modal title="My spending" onClose={()=>setModal(null)}><Spending state={state} onBill={openBill}/></Modal>}
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
       {modal?.type==='celebration'&&<PaymentCelebration key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
@@ -640,6 +640,7 @@ export default function App({voiceServices}={}) {
               )}
               {view==='admin'&&user.isAdmin&&!connection.offline&&<AdminDashboard key={user.id} onUpdated={()=>refresh({sync:false})}/>}
               {view!=='admin'&&view!=='overview' && <div className={view==='payments'?'page-heading payments-heading':'page-heading'}><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
+                {view==='activity' && <button className="button" onClick={()=>setModal({type:'spending'})}><ChartColumn size={18} aria-hidden="true"/> My spending</button>}
                 {view==='friends' && <button className="button" onClick={()=>setModal({type:'addFriend'})}>Add a friend</button>}
                 {view==='payments' && <button className="button primary" disabled={connection.offline} title={connection.offline?'Connect to record a debt':undefined}
                   onClick={()=>setModal({type:'recordDebt',direction:paymentTab==='owed'?'they_owe':'i_owe'})}><Plus size={17}/> Record a debt</button>}
@@ -647,7 +648,7 @@ export default function App({voiceServices}={}) {
               </div>}
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
               {view==='payments'&&!connection.offline&&<GroupSettlements state={state} person={person} onBill={openBill} refresh={refresh}/>}
-              {["overview","payments"].includes(view) && <HomeOverview tools={<HomeTools open={setModal} offline={connection.offline}/>} key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
+              {["overview","payments"].includes(view) && <HomeOverview onRecordDebt={()=>setModal({type:"recordDebt"})} key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
               {route.screen==='overview' && !modal && (!route.correctDraftId||correction) &&
                 <SpeakBill key={user.id+':'+(route.correctDraftId||'new')} user={user} correction={correction} offline={connection.offline}
                   onReturn={()=>nav.openEditor(correction,{replace:true})} onResult={openVoiceResult} onDebt={debt=>setModal({type:'recordDebt',debt})} {...voiceServices}/>}
@@ -793,6 +794,7 @@ export default function App({voiceServices}={}) {
               )}
               {view === "activity" && (
                 <section className="card">
+                  <ActivitySearch state={state} people={visiblePeople} person={person} open={setModal} onBill={openBill}>
                   <div className="section-heading">
                     <h2>Your inbox</h2>
                     <button
@@ -837,6 +839,7 @@ export default function App({voiceServices}={}) {
                   <p className="footnote">
                     Updates refresh while the app is open. Friend requests are accepted here or in Friends.
                   </p>
+                  </ActivitySearch>
                 </section>
               )}
             </>

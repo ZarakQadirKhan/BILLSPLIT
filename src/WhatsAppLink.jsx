@@ -24,7 +24,7 @@ export default function WhatsAppLink({required=false,onLinkChanged}={}){
     {state?.linked?<><p>Linked number ending in <strong>{state.linked}</strong>.</p>
       <label className="whatsapp-reminders">
         <input type="checkbox" checked={state.remindersAllowed===true} disabled={busy} onChange={e=>update(e.target.checked?'allow-reminders':'stop-reminders')}/>
-        <span>Allow private WhatsApp payment reminders from the admin</span>
+        <span>Allow private WhatsApp payment reminders and final verification warnings</span>
       </label>
       {state.lastIssue&&<p role="status">{['token','rate'].includes(state.lastIssue)?'Replies are delayed. The pilot owner can check the WhatsApp connection.':'A reply could not be verified. Check the bill or payment in Paisay Dou before retrying.'}</p>}
       <button className="button" disabled={busy} onClick={()=>update('unlink')}>Unlink WhatsApp</button></>:

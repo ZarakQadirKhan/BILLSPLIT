@@ -43,8 +43,9 @@
 }
 .paisay-option-one .topbar .icon-button { color: var(--paisay-ink); }
 
+.paisay-home .simple-home {margin-inline:auto; width:100%; grid-template-columns:minmax(0,1fr)}
 .paisay-home .quick-create {
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr));
   align-items: stretch;
   gap: 14px;
 }
@@ -60,6 +61,7 @@
 }
 .paisay-home .quick-create .create-expense > svg:first-child {
   grid-column: 1 / -1;
+  display: block;
   width: 43px;
   height: 43px;
   border-radius: 13px;
@@ -78,11 +80,60 @@
 .paisay-home .quick-create .create-ride { background: var(--paisay-mint); color: #123f34; }
 .paisay-home .quick-create .create-ride:hover { background: #b7ecd3; }
 .paisay-home .create-food strong { font-size: clamp(1.65rem, 5vw, 2.35rem); letter-spacing: -.055em; line-height: 1.04; }
-.paisay-home .create-ride strong { font-size: clamp(1.28rem, 4.4vw, 1.8rem); letter-spacing: -.04em; line-height: 1.08; }
-.paisay-home .quick-create small { margin-top: .35rem; font-size: .94rem; opacity: 1; }
-.paisay-home .simple-totals button:first-child { background: #ffe5e1; color: #792c27; border-color: #f5d5d0; }
-.paisay-home .simple-totals button:nth-child(2) { background: var(--paisay-lavender); color: var(--paisay-ink); border-color: var(--paisay-line); }
-.paisay-home .simple-totals strong { font-weight: 850; margin-top: .55rem; }
+.paisay-home .quick-create .create-debt { background: var(--paisay-peach); color: #763814; }
+.paisay-home .quick-create .create-debt:hover { filter: brightness(.96); }
+html[data-theme="dark"] .paisay-home .quick-create .create-debt { color: #ffccac; }
+.paisay-home .quick-create .create-expense:not(.create-food) {
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto 1fr;
+  align-items: center;
+}
+.paisay-home .quick-create .create-expense:not(.create-food) > svg:first-child {
+  grid-column: 1;
+  background: #ffffff42;
+}
+.paisay-home .quick-create .create-expense:not(.create-food) > svg:last-child {
+  grid-area: 1 / 2;
+  background: none;
+  color: inherit;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+}
+.paisay-home .create-expense:not(.create-food) > span {
+  grid-column: 1 / -1;
+  align-self: end;
+}
+.paisay-home .create-expense:not(.create-food) strong { font-size: clamp(1rem, 4.4vw, 1.4rem); letter-spacing: -.035em; line-height: 1.18; }
+.paisay-home .quick-create small { margin-top: .32rem; font-size: .91rem; opacity: 1; }
+.paisay-home .simple-totals {
+  grid-template-columns: repeat(2,minmax(0,1fr));
+  gap: 0;
+  border-radius: 22px;
+  background: #fff;
+  border: 1px solid var(--paisay-line);
+  padding-block: 16px;
+}
+html[data-theme="dark"] .paisay-home .simple-totals { background: #211e35; }
+.paisay-home .simple-totals button:nth-child(n) {
+  background: transparent;
+  color: var(--paisay-ink);
+  min-width: 0;
+  border: 0;
+  padding: 4px clamp(12px,4vw,26px);
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+}
+.paisay-home .simple-totals button + button:nth-child(n) {border-left: 1px solid var(--paisay-line)}
+.paisay-home .simple-totals span {font-size: .88rem; font-weight: 650; gap: 6px}
+.paisay-home .simple-totals svg {border-radius: 50%; background: #ffe1da; color: #922f25; padding: 3px; width: 23px; height: 23px;}
+.paisay-home .simple-totals button + button svg {background: #c9f2df; color: #104e3b}
+.paisay-home .simple-totals strong { font-size: clamp(1.07rem, 5vw, 1.8rem); font-weight: 800; margin-top: .55rem; max-width:100%; }
+.paisay-home .simple-totals button:hover strong {text-decoration: underline}
+.paisay-home .balance-caption {text-align:center; margin-top:-.55rem; color:var(--muted); line-height:1.4; font-size:.78rem}
+
 .paisay-home .home-mic { background: var(--paisay-indigo); }
 .paisay-home .home-mic.recording { background: #b42340; }
 
@@ -122,14 +173,15 @@
 .paisay-food .mobile-editor-action .button.primary { background: var(--paisay-lime); color: var(--paisay-ink); border-color: transparent; }
 
 @media (max-width: 720px) {
-  .paisay-home .quick-create { grid-template-columns: 1fr; }
-  .paisay-home .quick-create .create-food { min-height: 176px; }
-  .paisay-home .quick-create .create-ride { min-height: 124px; padding: 14px 18px; gap: 8px; }
-  .paisay-home .quick-create .create-ride > svg:first-child { width: 34px; height: 34px; padding: 5px; }
-  .paisay-home .quick-create .create-ride > svg:last-child { width: 36px; height: 36px; padding: 6px; }
+  .paisay-home .quick-create { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+  .paisay-home .quick-create .create-food { grid-column: 1 / -1; min-height: 160px; }
+  .paisay-home .quick-create .create-expense:not(.create-food) { min-height: 128px; padding: 15px; gap: 12px 2px; }
+  .paisay-home .quick-create .create-expense:not(.create-food) > svg:first-child { width: 36px; height: 36px; padding: 6px; }
+  .paisay-home .create-expense:not(.create-food) small { font-size: .83rem; }
   .paisay-food .mobile-editor-action .bill-dock-total strong { font-size: clamp(.9rem, 4vw, 1.15rem); }
 }
 @media (max-width: 380px) {
+  .paisay-home .quick-create .create-expense:not(.create-food) { padding-inline: 12px; }
   .paisay-home .topbar { gap: 4px; padding-inline: 10px; }
   .paisay-home .topbar .top-actions { gap: 2px; }
   .paisay-food .mobile-editor-action .bill-dock-total > svg { display: none; }

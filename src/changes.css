@@ -100,7 +100,7 @@ html[data-theme="dark"]
   :is(
     .paisay-wordmark b,
     .paisay-food .bill-participants .participant-chip.selected,
-    .paisay-home .quick-create .create-expense > svg:last-child
+    .paisay-home .quick-create .create-food > svg:last-child
   ) {
   color: #20115c;
 }

@@ -4,9 +4,9 @@
 
 Open Friends → View ledger for a friend or guest. A positive running balance means the other person owes you. A negative balance means you owe them. Pending payments remain part of the balance until confirmed, but are excluded from the amount available to pay. A copied reminder stays on the clipboard until you send it yourself.
 
-Home has shortcuts for both directions of a debt. Search all finds people, bills and payments. Try an item and a name together, an amount, “unpaid”, “inDrive” or a date such as “last Friday”. Offline results are limited to cached records. Reconnect for payment history and account changes.
+Open Record a debt on Home and choose They owe me or I owe them. Tap the bell to open Activity and search people, bills and payments. Try an item and a name together, an amount, “unpaid”, “inDrive” or a date such as “last Friday”. Offline results are limited to cached records. Reconnect for payment history and account changes.
 
-My spending uses your share of published expenses for the selected month. It excludes direct debts, replacement group balances and repayments. Categories are estimated per bill. Edits to categories are local to this browser and account.
+Activity → My spending uses your share of published expenses for the selected month. It excludes direct debts, replacement group balances and repayments. Categories are estimated per bill. Edits to categories are local to this browser and account.
 
 ## Reduce group transfers
 

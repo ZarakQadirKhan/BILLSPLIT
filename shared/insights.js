@@ -97,10 +97,13 @@ export function friendLedger(state, other) {
             add(
               d,
               p.reviewed_at || p.created_at,
-              sign > 0 ? "Received" : "Paid",
+              p.review_mode==="automatic"?"Automatically confirmed":sign > 0 ? "Received" : "Paid",
               -sign * a.amount,
             );
             remaining -= a.amount;
+          } else if(p.reopened_at){
+            add(d,p.reviewed_at,"Automatically confirmed",-sign*a.amount);
+            add(d,p.reopened_at,"Confirmation disputed",sign*a.amount);
           } else
             add(
               d,

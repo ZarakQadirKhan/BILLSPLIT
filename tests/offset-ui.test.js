@@ -27,9 +27,14 @@ test('Smart Offset home, both bill breakdowns, history navigation and scoreboard
   let opened,action,selected;const calls=[];
   globalThis.fetch=async url=>{calls.push(String(url));return {ok:true,json:async()=>({items:[row],nextCursor:null})};};
   const common={debts,bills,person,onOpen:id=>opened=id,onOffsets:f=>selected=f,onAction:(d,a)=>action={d,a},onCreate(){},onBills(){}};
-  render(React.createElement(Home,{...common,user:person('a')}));
-  assert.ok(screen.getByRole('button',{name:/You owe\s*Rs\s*300.00\s*Still to pay · excludes pending/}));
-  assert.ok(screen.getByRole('button',{name:/Owed to you\s*Rs\s*0.00\s*Not yet reported paid/}));
+  let recorded=0;
+  render(React.createElement(Home,{...common,user:person('a'),onRecordDebt:()=>recorded++}));
+  const description='Balances exclude payments awaiting confirmation.';
+  assert.ok(screen.getByRole('button',{name:/You owe\s*Rs\s*300\.00$/,description}));
+  assert.ok(screen.getByRole('button',{name:/Owed to you\s*Rs\s*0\.00$/,description}));
+  fireEvent.click(screen.getByRole('button',{name:/Record a debt/}));
+  assert.equal(recorded,1);
+  assert.equal(screen.queryByRole('button',{name:/I owe someone|Someone owes me|My spending|Search all/}),null);
   cleanup();render(React.createElement(Home,{...common,paymentsPage:true,user:person('a')}));
   fireEvent.click(screen.getByRole('button',{name:'I’ve paid'}));assert.equal(action.d.amount,30000);assert.equal(action.d.offset_amount,0,'combined payment is not itself an offset record');
   fireEvent.click(screen.getAllByRole('button',{name:'View breakdown'})[1]);assert.deepEqual(selected,{friend:'b'});

@@ -1,10 +1,22 @@
 import React, { useState } from 'react';
-import { ArrowRight, ArrowUpRight, ArrowDownLeft, CheckCheck, ChevronRight, Receipt, Car, ArrowLeftRight } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ArrowDownLeft, CheckCheck, Hourglass, History, ChevronDown, ChevronRight, Receipt, Car, ArrowLeftRight } from 'lucide-react';
 import { calculate,money } from '../shared/calculations.js';
 import { payableAmount, pendingAmount, externalConfirmedAmount, mutualOffsetAmount, repaymentCard } from '../shared/payments.js';
 import OffsetHistory, {OffsetSummary} from './SmartOffset.jsx';
 import { Avatar, Badge, Empty } from './ui.jsx';
 import './payments-layout.css';
+
+const compactMoney=cents=>money(cents).replace(/\.00$/,'');
+const headings={owe:'Still to pay',owed:'Owed to you',pending:'Pending payments',paid:'Settled payments'};
+
+function BalanceTile({label,value,active,Icon,onClick}){
+  const amount=compactMoney(value);
+  const amountId=React.useId();
+  return <button className="balance-tile" aria-pressed={active} aria-label={label} aria-describedby={amountId} onClick={onClick}>
+    <span>{label}<Icon aria-hidden="true"/></span>
+    <strong id={amountId}>{amount}</strong>
+  </button>;
+}
 
 function GuestShare({debt,bills}){
   const bill=bills.find(b=>b.id===debt.bill_id);
@@ -13,7 +25,7 @@ function GuestShare({debt,bills}){
   return share?<small>Bill share {money(share.total)}</small>:null;
 }
 
-export default function HomeOverview({ onQuickPaid,onRecordDebt,debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, onChangeFilter, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
+export default function HomeOverview({ onMore,hasPlans,onRetry,onQuickPaid,onRecordDebt,debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, onChangeFilter, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
   const captionId=React.useId();
   const [localFilter,setLocalFilter]=useState(initialFilter);
   const filter=onChangeFilter ? initialFilter : localFilter, setFilter=onChangeFilter || setLocalFilter;
@@ -24,9 +36,12 @@ export default function HomeOverview({ onQuickPaid,onRecordDebt,debts, repayment
   const waiting=pending.filter(p=>p.debtor_id===user.id);
   const reported=waiting.filter(p=>!p.sending);
   const history=[...repayments.filter(p=>p.status==='confirmed').map(repaymentCard),...mine.filter(d=>d.status==='confirmed'&&d.paid_amount==null)];
-  const count=new Set(mine.filter(d=>d.debtor_id===user.id&&payableAmount(d)>0).map(d=>d.creditor_id)).size;
+  const pendingCount=reported.length+approvals.length;
   const total=key=>mine.filter(d=>d[key]===user.id).reduce((sum,d)=>sum+payableAmount(d),0);
-  return <div className={paymentsPage?'simple-home payments-page':'simple-home'}>{offline&&<p className="offline-only-note">Last-synced balances. Connect to report or approve payments, view offset history, or change friends and profile details.</p>}
+  const outgoing=total('debtor_id'),incoming=total('creditor_id');
+  const digits=Math.max(compactMoney(outgoing).length,compactMoney(incoming).length);
+  return <div className={paymentsPage?'simple-home payments-page':'simple-home'}>{offline&&paymentsPage&&<div className="pay-offline">Offline · Saved balances<button className="text-button" onClick={onRetry}>Retry</button></div>}
+    {offline&&!paymentsPage&&<p className="offline-only-note">Last-synced balances. Connect to report or approve payments, view offset history, or change friends and profile details.</p>}
     {!paymentsPage && <><div className="quick-create" aria-label="Create a shared expense">
       <button className="create-expense create-food" onClick={()=>onCreate('food')}>
         <Receipt size={26} aria-hidden="true"/><span><strong>Split a bill</strong><small>Scan or enter items</small></span><ArrowRight size={20} aria-hidden="true"/>
@@ -39,18 +54,26 @@ export default function HomeOverview({ onQuickPaid,onRecordDebt,debts, repayment
       </button>
     </div>
     <div className="simple-totals">
-      <button aria-describedby={captionId} onClick={()=>onPayments('owe')}><span><ArrowUpRight size={18}/> You owe</span><strong>{money(total('debtor_id'))}</strong></button>
-      <button aria-describedby={captionId} onClick={()=>onPayments('owed')}><span><ArrowDownLeft size={18}/> Owed to you</span><strong>{money(total('creditor_id'))}</strong></button>
+      <button aria-describedby={captionId} onClick={()=>onPayments('owe')}><span><ArrowUpRight size={18}/> You owe</span><strong>{money(outgoing)}</strong></button>
+      <button aria-describedby={captionId} onClick={()=>onPayments('owed')}><span><ArrowDownLeft size={18}/> Owed to you</span><strong>{money(incoming)}</strong></button>
     </div>
     <small id={captionId} className="balance-caption">Balances exclude payments awaiting confirmation.</small>
     </>}
     {paymentsPage && <>
-    <section className="card payment-list-card">
-      <div className="tabs payment-tabs" role="group" aria-label="Filter balances">{[['owe','You owe'],['owed','Owed to you'],['pending','Pending'],['paid','Settled']].map(([key,label])=><button key={key} aria-pressed={filter===key} className={filter===key?'active':''} onClick={()=>setFilter(key)}>{label}</button>)}</div>
-      {filter==='owe'&&<div className="pay-summary" aria-live="polite">
-        <span>Still to pay</span><strong>{money(total('debtor_id'))}</strong>
-        <small>{count} {count===1?'person':'people'} · After offsets, excluding pending</small>
-      </div>}
+    <section className="payment-list-card">
+      <div className="balance-switch" role="group" aria-label="Filter balances">
+        <div className="pay-summary" aria-live="polite" style={{"--digits":digits}}>
+          <BalanceTile label="You owe" Icon={ArrowUpRight} value={outgoing} active={filter==='owe'} onClick={()=>setFilter('owe')}/>
+          <BalanceTile label="Owed to you" Icon={ArrowDownLeft} value={incoming} active={filter==='owed'} onClick={()=>setFilter('owed')}/>
+        </div>
+        <div className="payment-links">
+          <button aria-pressed={filter==='pending'} onClick={()=>setFilter('pending')}><Hourglass aria-hidden="true"/>Pending{pendingCount>0&&<b>{pendingCount}</b>}</button>
+          <button aria-pressed={filter==='paid'} onClick={()=>setFilter('paid')}><History aria-hidden="true"/>Settled</button>
+        </div>
+      </div>
+      <div className="pay-heading"><h2>{headings[filter]}</h2>
+        <button className="text-button" disabled={offline} onClick={onMore}>More <span aria-hidden="true">•••</span>{hasPlans&&<small>Plans pending</small>}</button>
+      </div>
       {filter==='owe'&&waiting.length>0&&<div className="waiting-block">
         {reported.length>0&&<button className="pending-summary" onClick={()=>setFilter('pending')}><span>Awaiting confirmation — don’t pay again</span><strong>{money(reported.reduce((s,p)=>s+p.amount,0))}</strong></button>}
         {[...new Set(waiting.map(p=>p.creditor_id))].map(id=>{
@@ -62,7 +85,14 @@ export default function HomeOverview({ onQuickPaid,onRecordDebt,debts, repayment
           </div>;
         })}
       </div>}
-      {['owe','owed'].includes(filter)?<GroupedBalances sending={waiting.filter(p=>p.sending)} onQuickPaid={onQuickPaid} offline={offline} debts={mine} user={user} person={person} bills={bills} filter={filter} onOpen={onOpen} onPaid={d=>onAction(d,'paid')} onReceived={d=>onAction(d,'received')} onOffsets={onOffsets}/>:<BalanceList offline={offline} debts={filter==='pending'?waiting:history} user={user} person={person} bills={bills} filter="all" onReopen={d=>onAction(d,"reopen")} paidHistory={filter==='paid'} pendingHistory={filter==='pending'} onOpen={onOpen}/>}
+      {['owe','owed'].includes(filter)&&<GroupedBalances compact
+        sending={waiting.filter(p=>p.sending)} onQuickPaid={onQuickPaid} offline={offline}
+        debts={mine} user={user} person={person} bills={bills} filter={filter} onOpen={onOpen}
+        onPaid={d=>onAction(d,'paid')} onReceived={d=>onAction(d,'received')} onOffsets={onOffsets}/>}
+      {(filter==='paid'||(filter==='pending'&&(waiting.length>0||!approvals.length)))&&
+        <BalanceList offline={offline} debts={filter==='pending'?waiting:history}
+          user={user} person={person} bills={bills} filter="all" onReopen={d=>onAction(d,"reopen")}
+          paidHistory={filter==='paid'} pendingHistory={filter==='pending'} onOpen={onOpen}/>}
       {filter==='owed'&&debts.filter(d=>d.guest_owner_id===user.id&&d.creditor_id!==user.id&&payableAmount(d)>0).map(d=><div className="balance-entry friend-balance" key={d.id}>
         <button className="balance-row payment-person-row" onClick={()=>onOpen(d.bill_id)}>
           <Avatar person={person(d.debtor_id)}/><span className="row-description"><strong>{person(d.debtor_id).name} owes {person(d.creditor_id).name}</strong>
@@ -72,7 +102,7 @@ export default function HomeOverview({ onQuickPaid,onRecordDebt,debts, repayment
         <button className="button" disabled={offline} onClick={()=>onAction(d,'received')}>Mark as paid</button></div>)}
       {filter==='paid'&&!offline&&<><h3>Smart Offset history</h3><OffsetHistory user={user} person={person} onBill={onOpen}/></>}
     </section>
-    {approvals.length>0&&<section className="card approval-card"><div className="section-heading"><h2>Did these payments arrive?</h2><span className="count-pill">{approvals.length}</span></div><p className="muted">Confirm the amount received, not the original bill total.</p><BalanceList offline={offline} debts={approvals} user={user} person={person} bills={bills} filter="all" onOpen={onOpen} onConfirm={d=>onAction(d,'confirm')} onReject={d=>onAction(d,'reject')}/></section>}
+    {filter==='pending'&&approvals.length>0&&<section className="card approval-card"><div className="section-heading"><h2>Did these payments arrive?</h2><span className="count-pill">{approvals.length}</span></div><p className="muted">Confirm the amount received, not the original bill total.</p><BalanceList offline={offline} debts={approvals} user={user} person={person} bills={bills} filter="all" onOpen={onOpen} onConfirm={d=>onAction(d,'confirm')} onReject={d=>onAction(d,'reject')}/></section>}
     {onOffsets&&<OffsetSummary debts={mine} user={user} onOpen={onOffsets}/>}
     </>}
   </div>;
@@ -84,7 +114,7 @@ export function combinedBalance(rows,bills){
     amount:rows.reduce((sum,d)=>sum+payableAmount(d),0),paid_amount:0,offset_amount:0,pending_amount:0,status:'assigned'};
 }
 
-export function GroupedBalances({sending=[],onQuickPaid,debts,user,person,bills,filter,onOpen,onPaid,onReceived,onOffsets,offline=false}) {
+export function GroupedBalances({compact=false,sending=[],onQuickPaid,debts,user,person,bills,filter,onOpen,onPaid,onReceived,onOffsets,offline=false}) {
   const incoming=filter==='owed',groups=new Map();
   for(const d of debts) {
     if(d[incoming?'creditor_id':'debtor_id']!==user.id||!payableAmount(d)) continue;
@@ -100,14 +130,21 @@ export function GroupedBalances({sending=[],onQuickPaid,debts,user,person,bills,
     const busy=offline||sending.length>0;
     const count=new Set(rows.map(d=>d.bill_id)).size;
     return <section className="balance-entry friend-balance" key={other}>
-      <div className="payment-person-row"><Avatar person={otherPerson}/><div className="row-description"><strong>{otherPerson.name}</strong><small>{incoming?'Owes you':'You owe'} · {count} {count===1?'bill':'bills'}</small></div><strong className="payment-row-total">{money(amount)}</strong></div>
+      <details className="person-breakdown">
+        <summary className="payment-person-row">
+          <Avatar person={otherPerson}/>
+          <span className="row-description"><strong>{otherPerson.name}</strong>
+            <small>{count} {count===1?'bill':'bills'} <ChevronDown size={19} aria-hidden="true"/></small>
+          </span>
+          <strong className="payment-row-total">{compact?compactMoney(amount):money(amount)}</strong>
+        </summary>
+        {rows.map(d=><button className="balance-row payment-bill-row" key={d.id} onClick={()=>onOpen(d.bill_id)}><span>{bills.find(b=>b.id===d.bill_id)?.title||'Shared bill'}<GuestShare debt={d} bills={bills}/></span><strong className="payment-row-total">{money(payableAmount(d))}</strong><ChevronRight size={15} aria-hidden="true"/></button>)}{!incoming&&otherPerson.paymentDetails&&<p>Transfer details · {otherPerson.paymentDetails}</p>}</details>
       {onOffsets&&debts.some(d=>d.debtor_id===user.id&&d.creditor_id===other&&mutualOffsetAmount(d)>0)&&<p className="offset-note">{money(debts.filter(d=>d.debtor_id===user.id&&d.creditor_id===other).reduce((s,d)=>s+mutualOffsetAmount(d),0))} automatically cleared against what you owed {person(other).name}. <button className="text-button" onClick={()=>onOffsets({friend:other})}>View breakdown</button></p>}
       {rows.some(d => d.last_rejected_at) && <p className="notice">A payment wasn’t confirmed. The unpaid amount is back here; its original clock continues.</p>}
-      <details><summary>View bill breakdown</summary>{rows.map(d=><button className="balance-row payment-bill-row" key={d.id} onClick={()=>onOpen(d.bill_id)}><span>{bills.find(b=>b.id===d.bill_id)?.title||'Shared bill'}<GuestShare debt={d} bills={bills}/></span><strong className="payment-row-total">{money(payableAmount(d))}</strong><ChevronRight size={15} aria-hidden="true"/></button>)}{!incoming&&otherPerson.paymentDetails&&<p>Transfer details · {otherPerson.paymentDetails}</p>}</details>
       {incoming?onReceived&&<button className="button primary" disabled={offline} onClick={()=>onReceived(group)}>Mark as paid</button>:
         <div className="pay-actions">
-          <button className="button primary" disabled={busy} onClick={()=>(onQuickPaid||onPaid)(group)}>I’ve paid {money(amount)}</button>
-          <button className="text-button" disabled={busy} onClick={()=>onPaid(group)}>Partial payment{count>1?' or choose bills':''}</button>
+          <button className="button primary" disabled={busy} onClick={()=>(onQuickPaid||onPaid)(group)}>I’ve paid {compact?compactMoney(amount):money(amount)}</button>
+          <button className="text-button" disabled={busy} onClick={()=>onPaid(group)}>Partial payment{!compact&&count>1?' or choose bills':''}</button>
         </div>}
     </section>;
   })}</div>;

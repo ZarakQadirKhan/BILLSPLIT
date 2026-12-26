@@ -1,21 +1,4 @@
-.page-heading.payments-heading {
-  max-width: 960px;
-  align-items: center;
-  gap: 12px;
-}
-.payments-heading > .button { flex: none; }
 .simple-home.payments-page { grid-template-columns: minmax(0, 1fr); }
-.payments-page .payment-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-}
-.payments-page .payment-tabs button {
-  min-width: 0;
-  padding-inline: 4px;
-  white-space: normal;
-  line-height: 1.25;
-}
 .balance-entry .payment-person-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content);
@@ -119,26 +102,6 @@
 }
 .review-deadline time {font-size:.82rem}
 
-.pay-summary {
-  display:grid;
-  gap:4px;
-  margin:16px 0;
-  padding:18px 20px;
-  background:linear-gradient(118deg,#3921ba,#5330da);
-  color:white;
-  border-radius:20px;
-  font-weight:600;
-}
-.pay-summary strong { font-size:clamp(1.5rem,6vw,2.1rem); letter-spacing:-.035em; overflow-wrap:anywhere; }
-.pay-summary small { color:#f1ecff; font-weight:500; line-height:1.45; }
-.payments-page .payment-list-card .friend-balance {
-  padding:16px;
-  margin:12px 0;
-  border:1px solid var(--border);
-  border-radius:18px;
-  gap:2px;
-  overflow-wrap:anywhere;
-}
 .pay-actions { display:grid; gap:4px; width:100%; min-width:0; }
 .pay-actions :is(.button,.text-button) { width:100%; min-height:44px; justify-content:center; white-space:normal; line-height:1.3; }
 .pay-actions .button.primary {min-height:48px;}
@@ -151,11 +114,95 @@
 .waiting-person .review-deadline {font-size:.8rem;margin:6px 0 0; padding:0;background:none;}
 .waiting-person time {display:none;}
 @media(max-width:520px){
-  .payments-page .payment-list-card {padding:12px;}
-  .payments-page .payment-list-card .friend-balance {padding:12px 12px 4px;}
-  .payments-page .payment-tabs button {font-size:.8rem; min-height:44px;}
-  .payments-page .friend-balance .payment-person-row {grid-template-columns:auto minmax(0,1fr);}
-  .friend-balance .payment-person-row>.avatar {grid-row:1/3;}
-  .friend-balance .payment-person-row>.payment-row-total {grid-column:2;justify-self:start;font-size:1.16rem;white-space:normal;}
   .payments-page .waiting-block .pending-summary {grid-template-columns:minmax(0,1fr);gap:4px;}
+}
+
+.app-shell.wallet {
+  --wallet-bg:#f9f8ff;
+  --tile-coral:#ffafac;
+  --tile-mint:#bdf4d9;
+  --tile-ink:#16132c;
+  --pending-gold:#ffbe36;
+  --wallet-ink:#18142f;
+  --wallet-soft:#70668f;
+  --wallet-rule:#c8bfdf;
+  --wallet-action:#5021b1;
+  background:var(--wallet-bg);
+  color:var(--wallet-ink);
+}
+html[data-theme="dark"] .app-shell.wallet {
+  --wallet-bg:#0e0e1b;
+  --wallet-ink:#faf9ff;
+  --wallet-soft:#bcb7d8;
+  --wallet-rule:#44415a;
+  --wallet-action:#bea4ff;
+}
+.wallet .topbar {background:var(--wallet-bg);border:none;color:var(--wallet-ink);box-shadow:none;}
+.wallet .topbar .payments-title {font-size:clamp(1rem,5vw,1.35rem);letter-spacing:-.04em;margin:0;color:inherit;}
+.wallet .topbar .icon-button {color:inherit;}
+.wallet .payments-page {width:100%;max-width:740px;margin-inline:auto;color:var(--wallet-ink);}
+.wallet .payment-list-card {min-width:0;padding:0;background:none;border:none;}
+.pay-summary {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+.balance-tile {
+  container-type:inline-size;
+  border:0;
+  border-radius:clamp(16px,5vw,26px);
+  background:var(--tile-coral);
+  color:var(--tile-ink);
+  text-align:left;
+  padding:clamp(12px,3.6vw,24px);
+  min-height:clamp(96px,27vw,138px);
+}
+.balance-tile + .balance-tile {background:var(--tile-mint);}
+.balance-tile[aria-pressed=true] {box-shadow:inset 0 -4px 0 #17122e33;}
+.balance-tile span,.pay-heading,.pay-offline {display:flex;align-items:center;justify-content:space-between;gap:4px;}
+.balance-tile span {font-size:clamp(.86rem,13cqi,1.25rem);font-weight:750;letter-spacing:-.03em;}
+.balance-tile svg {width:clamp(18px,17cqi,26px);height:auto;stroke-width:2.5;}
+.balance-tile strong {display:block;margin-top:6px;letter-spacing:-.05em;line-height:1.14;font-size:clamp(1rem,calc(174cqi / var(--digits)),2.35rem);overflow-wrap:anywhere;}
+.payment-links {display:grid;grid-template-columns:1fr 1fr;margin:16px 0 30px;align-items:center;}
+.payment-links button {display:flex;align-items:center;justify-content:center;gap:8px;min-height:46px;font-size:clamp(.95rem,4.2vw,1.12rem);background:none;border:none;color:inherit;font-weight:700;position:relative;border-radius:12px;}
+.payment-links button+button:before {content:'';position:absolute;left:0;height:26px;border-left:1px solid var(--wallet-rule);}
+.payment-links button[aria-pressed=true] {background:#9070ef26;color:var(--wallet-action);}
+.payment-links b {font-size:.88rem;padding:3px 8px;border-radius:18px;background:var(--pending-gold);color:var(--tile-ink);}
+.pay-heading h2 {margin:0;font-size:clamp(1.35rem,7vw,1.9rem);letter-spacing:-.045em;color:inherit;}
+.wallet :is(.pay-heading,.pay-actions,.pay-offline) .text-button {color:var(--wallet-action);font-size:1rem;font-weight:700;min-height:44px;}
+.pay-heading button {flex-wrap:wrap;justify-content:end;}
+.pay-heading small {width:100%;}
+.pay-offline {font-size:.9rem;}
+.wallet .payment-list-card .balance-list {margin:0;gap:0;}
+.wallet .payment-list-card .friend-balance {padding:26px 0 12px;gap:12px;border:0;background:none;overflow-wrap:anywhere;}
+.wallet .friend-balance+.friend-balance {border-top:1px solid var(--wallet-rule);}
+.person-breakdown summary {list-style:none;}
+.person-breakdown summary::-webkit-details-marker {display:none;}
+.person-breakdown small {display:flex;align-items:center;gap:4px;}
+.person-breakdown[open] summary svg {transform:rotate(180deg);}
+.wallet .person-breakdown summary.payment-person-row {
+  grid-template-columns:auto minmax(0,1fr) minmax(0,max-content);padding:0;gap:10px;color:inherit;
+}
+.wallet .person-breakdown .avatar {--avatar-size:clamp(48px,16vw,64px);}
+.wallet .person-breakdown .row-description strong {font-size:clamp(1rem,5vw,1.3rem);color:inherit;letter-spacing:-.03em;}
+.wallet .person-breakdown .row-description small {color:var(--wallet-soft);font-size:1rem;}
+.wallet .person-breakdown summary>.payment-row-total {grid-column:auto;font-size:clamp(1.05rem,5.9vw,1.55rem);color:inherit;letter-spacing:-.035em;white-space:normal;max-width:42vw;}
+.wallet .friend-balance .button.primary {width:100%;background:linear-gradient(110deg,#602eea,#5730de);border:none;border-radius:13px;box-shadow:none;min-height:48px;font-size:1.07rem;color:white;}
+.wallet .payment-list-card .empty {padding:32px 12px;min-height:0;}
+@media(max-width:360px){
+  .pay-summary {gap:8px;}
+  .payment-links button {gap:5px;}
+  .wallet .person-breakdown .avatar {--avatar-size:44px;}
+  .wallet .person-breakdown summary.payment-person-row {gap:7px;}
+}
+
+.wallet .payments-page .payment-list-card .empty { margin:12px 0; }
+.wallet .page-footer {display:none;}
+.wallet .pay-heading button:disabled {opacity:.6;}
+.wallet .payment-list-card .person-breakdown summary .row-description {min-width:0;overflow-wrap:anywhere;}
+.wallet .person-breakdown .row-description small {display:flex;align-items:center;}
+@media(max-width:480px){
+  .wallet .topbar .currency-label {display:none;}
+  .wallet .payments-page {padding-top:8px;}
+}
+@media(min-width:800px){
+  .wallet .payment-list-card .friend-balance {grid-template-columns:minmax(0,1fr) 240px;align-items:start;gap:14px 28px;}
+  .wallet .friend-balance > .pay-actions,.wallet .friend-balance > .button {grid-column:2;grid-row:1;}
+  .wallet .friend-balance > :is(.notice,.offset-note) {grid-column:1/-1;}
 }

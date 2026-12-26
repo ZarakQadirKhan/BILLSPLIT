@@ -297,9 +297,11 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     let selectedAction;
     const waiting={id:'pending',bill_id:'bill',debtor_id:'sara',creditor_id:'ali',amount:20000,status:'marked_paid'};
     render(React.createElement(HomeOverview,{paymentsPage:true,debts:[waiting],user,person:pid=>pid==='ali'?user:sara,bills:[{id:'bill',title:'Test ride'}],onOpen(){},onAction:(d,a)=>selectedAction=a,onCreate(){},onBills(){}}));
+    fireEvent.click(screen.getByRole('button',{name:/Pending.*1/}));
     assert.ok(screen.getByRole('heading',{name:'Did these payments arrive?'}));
     fireEvent.click(screen.getByRole('button',{name:'Confirm received'}));
     assert.equal(selectedAction,'confirm');
+    fireEvent.click(screen.getByRole('button',{name:'You owe'}));
     assert.ok(screen.getByRole('heading',{name:'Nothing to pay'}));
     cleanup();
     const { PaymentModal } = await vite.ssrLoadModule('/src/ui.jsx');
@@ -318,7 +320,9 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     const paymentBills=[{id:'meal1',title:'Dinner'},{id:'meal2',title:'Ride home'}];
     let grouped;
     render(React.createElement(HomeOverview,{paymentsPage:true,debts:[partiallyPaid,anotherDebt],repayments:[report],user,person:pid=>pid==='ali'?user:sara,bills:paymentBills,onOpen(){},onAction:(d)=>grouped=d,onCreate(){},onBills(){}}));
-    assert.ok(screen.getAllByText(/800.00/).length);
+    assert.match(screen.getByRole('button',{name:'You owe'}).textContent,/800$/);
+    assert.ok(screen.getByRole('button',{name:/Pending.*1/}));
+    assert.match(document.querySelector('.person-breakdown summary').textContent,/2 bills/);
     assert.match(screen.getByRole('button',{name:/Awaiting confirmation — don’t pay again/}).textContent,/500.00/);
     assert.equal(screen.getAllByRole('button',{name:/^I’ve paid Rs/}).length,1,'friend gets one button across bills');
     fireEvent.click(screen.getByRole('button',{name:/^I’ve paid Rs/}));assert.equal(grouped.debts.length,2);cleanup();
@@ -341,6 +345,10 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     assert.equal(paymentBody.amountCents,12500);assert.deepEqual(paymentBody.debtIds,['guest-debt']);cleanup();
 
     render(React.createElement(HomeOverview,{paymentsPage:true,debts:[partiallyPaid,anotherDebt],repayments:[report],user:sara,person:pid=>pid==='ali'?user:sara,bills:paymentBills,onOpen(){},onAction:(d,a)=>{grouped=d;selectedAction=a;},onCreate(){},onBills(){}}));
+    assert.equal(screen.queryByRole('button',{name:'Confirm received'}),null);
+    fireEvent.click(screen.getByRole('button',{name:/Pending.*1/}));
+    assert.ok(screen.getByRole('button',{name:'Confirm received'}));
+    assert.equal(screen.queryByText('Nothing awaiting confirmation'),null);
     fireEvent.click(screen.getByRole('button',{name:'Owed to you',exact:true}));
     fireEvent.click(screen.getByRole('button',{name:'Mark as paid',exact:true}));
     assert.equal(selectedAction,'received');assert.equal(grouped.amount,80000,'pending amount is excluded');cleanup();
@@ -526,7 +534,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       assert.equal(quickRequests,1);
       assert.ok(screen.getByText('Reporting payment…'));
       assert.equal(screen.queryByRole('button',{name:/^I’ve paid Rs/}),null);
-      assert.match(document.querySelector('.pay-summary').textContent,/0\.00/);
+      assert.match(screen.getByRole('button',{name:'You owe'}).textContent,/Rs\s*0$/);
       await act(async()=>release());
       assert.ok(screen.getByRole('button',{name:/^I’ve paid Rs.*1,200/}));
       fireEvent.click(screen.getByRole('button',{name:/^Partial payment/}));

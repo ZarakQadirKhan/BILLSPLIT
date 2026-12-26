@@ -450,7 +450,7 @@ export default function App({voiceServices}={}) {
   );
   return (
     <div className={`app-shell ${editor && editor.kind !== 'ride' ? 'paisay-option-one paisay-food'
-      : route.screen==='overview' ? 'paisay-option-one paisay-home' : ''}`}>
+      : route.screen==='overview' ? 'paisay-option-one paisay-home' : view==='payments' ? 'wallet' : ''}`}>
       {modal?.type==='ledger'&&<Modal title={person(modal.id).name} onClose={()=>setModal(null)}><Ledger onQuickPaid={quickPaid} state={state} friend={person(modal.id)} person={person} open={setModal} onBill={openBill} offline={connection.offline}/></Modal>}
       {modal?.type==='spending'&&<Modal title="My spending" onClose={()=>setModal(null)}><Spending state={state} onBill={openBill}/></Modal>}
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
@@ -466,7 +466,7 @@ export default function App({voiceServices}={}) {
         <header className="topbar">
           <button className="icon-button" disabled={!user} aria-label="Open menu" aria-haspopup="dialog" aria-expanded={modal?.type==='navigation'} onClick={()=>setModal({type:'navigation'})}><Menu/></button>
           {route.screen==='overview' && <span className="paisay-wordmark" aria-label="Paisay Dou"><span>Paisay Dou</span><b aria-hidden="true">$</b></span>}
-          <span className="breadcrumb">
+          {view==="payments"?<h1 className="payments-title">Your payments</h1>:<span className="breadcrumb">
             Your space <ChevronRight size={14} />{" "}
             {editor
               ? "New bill"
@@ -480,7 +480,7 @@ export default function App({voiceServices}={}) {
                     friends: "Friends",
                     activity: "Activity", admin:"Admin dashboard",
                   }[view]}
-          </span>
+          </span>}
           <div className="top-actions">
             <span className="currency-label">
               PKR <span>Pakistani rupee</span>
@@ -692,16 +692,16 @@ export default function App({voiceServices}={}) {
                 </div>
               )}
               {view==='admin'&&user.isAdmin&&!connection.offline&&<AdminDashboard key={user.id} onUpdated={()=>refresh({sync:false})}/>}
-              {view!=='admin'&&view!=='overview' && <div className={view==='payments'?'page-heading payments-heading':'page-heading'}><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='payments'?'Your payments':view==='friends'?'Friends':'Activity'}</h1>
+              {!['admin','overview','payments'].includes(view) && <div className="page-heading"><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='friends'?'Friends':'Activity'}</h1>
                 {view==='activity' && <button className="button" onClick={()=>setModal({type:'spending'})}><ChartColumn size={18} aria-hidden="true"/> My spending</button>}
                 {view==='friends' && <button className="button" onClick={()=>setModal({type:'addFriend'})}>Add a friend</button>}
-                {view==='payments' && <button className="button" disabled={connection.offline} onClick={()=>setModal({type:'paymentTools'})}>
-                  More{state.groupPlans?.some(p=>p.status==='pending')?' · Plans pending':' …'}
-                </button>}
                 {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
               </div>}
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
-              {["overview","payments"].includes(view) && <HomeOverview onQuickPaid={quickPaid} onRecordDebt={()=>setModal({type:"recordDebt"})} key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
+              {["overview","payments"].includes(view) && <HomeOverview
+                onMore={()=>setModal({type:'paymentTools'})}
+                hasPlans={state.groupPlans?.some(p=>p.status==='pending')}
+                onRetry={()=>refresh()} onQuickPaid={quickPaid} onRecordDebt={()=>setModal({type:"recordDebt"})} key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
               {modal?.type==='paymentTools'&&<Modal title="More payment options" onClose={nav.closeOverlay}>
                 <button className="button primary full" disabled={connection.offline} onClick={()=>setModal({type:'recordDebt',direction:paymentTab==='owed'?'they_owe':'i_owe'})}><Plus size={17}/> Record a debt</button>
                 <GroupSettlements state={state} offline={connection.offline} person={person} onBill={openBill} refresh={refresh}/>

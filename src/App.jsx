@@ -1,7 +1,9 @@
 import {applyReport,previewReport} from './payment-preview.js';
 import GroupSettlements from './GroupSettlements.jsx';
 import {ActivitySearch,Ledger,Spending} from './Insights.jsx';
-import {billMatches} from '../shared/insights.js';
+import BillHistory from './BillHistory.jsx';
+import {frequentFirst} from './workflow.js';
+import './workflow.css';
 import BillChanges,{TransferInbox} from './BillChanges.jsx';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -15,7 +17,6 @@ import {
   Check,
   CheckCheck,
   X,
-  Search,
   ChevronRight,
   Copy,
   AlertCircle,
@@ -28,7 +29,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  calculate, billAudience,
+  billAudience,
   newRideBill,
   money,
   id,
@@ -36,24 +37,21 @@ import {
 import { request, saveSession, token } from "./api.js";
 import {
   Avatar,
-  Badge,
   Modal,
   Empty,
   Onboarding,
   NameModal,
   Profile,
   PaymentModal,
-  shortDate,
 } from "./ui.jsx";
 import {draftDefaults} from './draft-work.js';
 import SpeakBill from './SpeakBill.jsx';
 import { previewVoiceBill, proposalForEditor } from '../shared/voice-bill.js';
 import { draftSnapshot } from '../shared/bill-snapshot.js';
 import {guestLabel,newGuestId} from '../shared/guests.js';
-import {queueGuest,syncGuests} from './offline/guests.js';
+import {queueGuest,syncGuests,withLocalGuests} from './offline/guests.js';
 import {warmProfilePhotos} from './Avatar.jsx';
 import {offlineStore} from './offline/storage.js';
-import WhatsAppLink from './WhatsAppLink.jsx';
 import AdminDashboard from './AdminDashboard.jsx';
 import BillEditor from "./BillEditor.jsx";
 import BillDetails from "./BillDetails.jsx";
@@ -88,7 +86,7 @@ export default function App({voiceServices}={}) {
   const state=React.useMemo(()=>sending.reduce(applyReport,snapshot),[sending,snapshot]);
   const [toast,setToast]=useState('');
   const [signupRecovery,setSignupRecovery]=useState(null);
-  const nav=useAppNavigation(state?.user.whatsAppLinked ? state : null,flushEditor,setError);
+  const nav=useAppNavigation(state,flushEditor,setError);
   const {route,editor,modal}=nav;
   const lastTap=useRef(0);
   const currentScreen=useRef();
@@ -107,26 +105,40 @@ export default function App({voiceServices}={}) {
     new URLSearchParams(location.hash.slice(1)).get("join"),
   );
   const [invite, setInvite] = useState(null),
-    [filter, setFilter] = useState("recent"),
+    [filter, setFilter] = useState("all"),
     [search, setSearch] = useState("");
-  const refresh = useCallback(async ({sync=true}={}) => {
+  const [syncing,setSyncing]=useState(false);
+  const refresh = useCallback(async ({sync=true,initial=false}={}) => {
     const session=token(),version=++generation.current;
     if (!session) {setState(null);setLoading(false);return;}
+    const slow=setTimeout(()=>{if(generation.current===version)setSyncing(true);},350);
+    let resolved=false;
+    if(initial&&!location.hash){
+      void offlineStore.cached(session).then(async cached=>{
+        const preview=cached&&await withLocalGuests(cached.state);
+        if(!cached||resolved||generation.current!==version||token()!==session)return;
+        setConnection({offline:true,lastSync:cached.lastSync});
+        setSyncing(navigator.onLine!==false);
+        setState(preview);
+        setLoading(false);
+      }).catch(()=>{});
+    }
     try {
       const loaded=await loadState({request,token:session,currentToken:token});
       if(token()!==session||generation.current!==version)return;
+      resolved=true;
       setOffline(loaded.offline);setConnection(loaded);setState(old=>loaded.offline&&old&&old.user.id===loaded.state?.user.id?old:loaded.state);setError('');
       if(loaded.authRequired){setError('Recover your profile to continue. Unsent bills stay on this device.');return;}
-      if(loaded.state?.user.whatsAppLinked&&!loaded.offline&&sync){
+      if(loaded.state?.user&&!loaded.offline&&sync){
         await synchronize();
         if(token()!==session||generation.current!==version)return;
         const fresh=await loadState({request,token:session,currentToken:token});if(token()!==session||generation.current!==version)return;setState(old=>fresh.offline&&old&&old.user.id===fresh.state?.user.id?old:fresh.state);setOffline(fresh.offline);setConnection(fresh);
       }
     } catch (e) { if(!e.stale)setError(e.message); }
-    finally { setLoading(false); }
+    finally { resolved=true;clearTimeout(slow);if(version===generation.current){setSyncing(false);setLoading(false);} }
   }, []);
   useEffect(() => {
-    refresh();
+    refresh({initial:true});
     if (inviteToken)
       request(`/invite/${inviteToken}`)
         .then(setInvite)
@@ -145,11 +157,9 @@ export default function App({voiceServices}={}) {
     const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('paisay-offline-v1'):null;
     if(channel)channel.onmessage=()=>{signal();refresh({sync:false});};
     const workerMessage=event=>{if(event.data?.type==='offline-queue-changed')signal();refresh({sync:false});};
-    window.addEventListener('paisay-link-required',workerMessage);
     navigator.serviceWorker?.addEventListener('message',workerMessage);
     return () => {
       clearInterval(timer);channel?.close();window.removeEventListener('offline',lost);window.removeEventListener('online',online);window.removeEventListener('paisay-network-lost',lost);window.removeEventListener('paisay-auth-invalid',invalid);window.removeEventListener('storage',changed);navigator.serviceWorker?.removeEventListener('message',workerMessage);
-      window.removeEventListener('paisay-link-required',workerMessage);
       document.removeEventListener("visibilitychange", visible);
     };
   }, [refresh, inviteToken]);
@@ -173,7 +183,7 @@ export default function App({voiceServices}={}) {
     bills = state?.bills || [],
     debts = state?.debts || [];
   useEffect(()=>{
-    if(connection.offline||!state?.user.whatsAppLinked)return;
+    if(connection.offline||!state?.user)return;
     const session=token();
     if(!session)return;
     let active=true;
@@ -285,12 +295,12 @@ export default function App({voiceServices}={}) {
   const Editor = editor?.kind === "ride" ? RideEditor : BillEditor;
   const navigate = (target,tab) => {
     nav.open(target==='payments' ? {screen:target,tab:tab || (route.screen==='payments' ? paymentTab : 'owe')} : {screen:target});
-    setFilter("recent");
+    setFilter("all");
     setSearch("");
   };
   useEffect(() => {
     const context = document.modelContext;
-    if (!context?.registerTool || !state?.user.whatsAppLinked) return;
+    if (!context?.registerTool || !state?.user) return;
     const lifecycle = new AbortController();
     Promise.resolve(
       context.registerTool(
@@ -433,20 +443,9 @@ export default function App({voiceServices}={}) {
         try{await navigator.clipboard.writeText(recoveryCode);notify('Recovery code copied.');}
         catch{field.focus();field.select();}
       }}><Copy size={17}/> Copy recovery code</button>
-      <small>Creating a new code replaces your previous recovery code.</small>
+      {signupRecovery?<button className="button full" onClick={()=>setSignupRecovery(null)}>I’ve saved it · Start splitting</button>:
+        <small>Creating a new code replaces your previous recovery code.</small>}
     </Modal>
-  );
-  if(user && user.whatsAppLinked!==true)return (
-    <main className="link-onboarding">
-      <section className="card">
-        <h1>Link your WhatsApp to continue</h1>
-        {connection.offline?<p>Connect to the internet to verify your number on this device.</p>:
-          <WhatsAppLink required key={user.id} onLinkChanged={refresh}/>}
-        {error&&<p role="alert">{error}</p>}
-        {connection.offline&&<button className="button" onClick={()=>refresh()}>Try again</button>}
-      </section>
-      {recoveryDialog}
-    </main>
   );
   return (
     <div className={`app-shell ${editor && editor.kind !== 'ride' ? 'paisay-option-one paisay-food'
@@ -503,7 +502,10 @@ export default function App({voiceServices}={}) {
           </div>
         </header>
         <main>
-          {!user&&!loading&&<p className="notice">Connect and sign in once on this device before using Paisay Dou offline.</p>}
+          {user&&<div className="connection-chip" data-status={syncing?'sync':connection.offline?'offline':'online'}>
+            <span role="status">{syncing?'Syncing':connection.offline?'Offline':'Connected'}</span>
+            {connection.offline&&!syncing&&<button className="text-button" onClick={()=>refresh()}>Retry</button>}
+          </div>}
           {user&&<OfflinePanel user={user} people={editorPeople} connection={connection} onSync={()=>refresh()} onOpen={openBill} onClear={all=>{if(all)setLocalDrafts([]);setConnection(c=>({...c,lastSync:null}));if(all){setState(null);setError('Offline data cleared. Connect to load this profile again.');}}} onEdit={(row,copy=false)=>{const b={...row.payload.bill,...row.payload.base?{id:row.payload.base.id,version:row.payload.base.version}:{}};if(copy){delete b.id;delete b.version;}nav.openEditor({...b,entryMode:'manual',...copy?{}:{_queueId:row.operationId},_localDraftId:id()});}}/>}
           {error && (
             <div className="notice error" role="alert">
@@ -511,22 +513,6 @@ export default function App({voiceServices}={}) {
               <span>{error}</span>
               <button onClick={() => setError("")} aria-label="Dismiss error">
                 <X size={16} />
-              </button>
-            </div>
-          )}
-          {user && !connection.offline && (!user.emailVerified || !user.emailConfigured) && (
-            <div className="notice">
-              <Bell size={18} />
-              <span>
-                {!user.emailConfigured
-                  ? "Email sender setup is pending. In-app payment updates work normally."
-                  : "Verify your email to receive bill shares and payment approval requests."}
-              </span>
-              <button
-                className="text-button"
-                onClick={() => setModal({ type: "profile" })}
-              >
-                Email settings
               </button>
             </div>
           )}
@@ -546,7 +532,7 @@ export default function App({voiceServices}={}) {
             </div>
           )}
           {user&&!loading&&!editor&&!outing&&<TransferInbox state={state} refresh={refresh} offline={connection.offline}/>}
-          {user&&!loading&&!editor&&!detail&&!outing&&homeDrafts.length>0&&<section className="resume-drafts">
+          {user&&!loading&&!editor&&!detail&&!outing&&view!=="bills"&&homeDrafts.length>0&&<section className="resume-drafts">
             <strong>Saved drafts</strong>
             {homeDrafts.map(d=>{
               const title=d.bill.title||'untitled bill';
@@ -608,7 +594,7 @@ export default function App({voiceServices}={}) {
               initialVoice={nav.voice}
               onAddMoreVoice={!editor._queueId&&!connection.offline ? draftId=>nav.open({screen:'overview',correctDraftId:draftId},{replace:true}) : undefined}
               outings={outings}
-              people={[...editorPeople,...historicalGuests.filter(p=>billAudience(editor).includes(p.id))]
+              people={frequentFirst([...editorPeople,...historicalGuests.filter(p=>billAudience(editor).includes(p.id))],bills,user.id)
                 .filter(p=>p.guest||(!editor.outingId||outings.find(o=>o.id===editor.outingId)?.members.includes(p.id))&& (p.claimed||editor.participants.includes(p.id)))}
               user={user}
               onProfile={() => setModal({ type: "profile" })}
@@ -633,7 +619,7 @@ export default function App({voiceServices}={}) {
               notify={notify}
             />
           ) : detail ? (
-            <BillDetails allDebts={debts} onQuickPaid={quickPaid} controls={detail.groupSettlement?<p>Approved group settlement</p>:<BillChanges key={detail.id+':'+detail.version} state={state} bill={detail} user={user} person={person} people={visiblePeople} debts={debts.filter(d=>d.bill_id===detail.id)} offline={connection.offline} refresh={refresh} discard={()=>discardDraft(homeDrafts.find(d=>d.bill.id===detail.id)||{id:detail.id,bill:detail,serverOnly:true},detail)}/>} offline={connection.offline}
+            <BillDetails onProfile={()=>setModal({type:'profile'})} allDebts={debts} onQuickPaid={quickPaid} controls={detail.groupSettlement?<p>Approved group settlement</p>:<BillChanges key={detail.id+':'+detail.version} state={state} bill={detail} user={user} person={person} people={visiblePeople} debts={debts.filter(d=>d.bill_id===detail.id)} offline={connection.offline} refresh={refresh} discard={()=>discardDraft(homeDrafts.find(d=>d.bill.id===detail.id)||{id:detail.id,bill:detail,serverOnly:true},detail)}/>} offline={connection.offline}
               bills={bills}
               onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})}
               repayments={state.repayments || []}
@@ -701,7 +687,7 @@ export default function App({voiceServices}={}) {
               {["overview","payments"].includes(view) && <HomeOverview
                 onMore={()=>setModal({type:'paymentTools'})}
                 hasPlans={state.groupPlans?.some(p=>p.status==='pending')}
-                onRetry={()=>refresh()} onQuickPaid={quickPaid} onRecordDebt={()=>setModal({type:"recordDebt"})} key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
+                onQuickPaid={quickPaid} onRecordDebt={()=>setModal({type:"recordDebt"})} key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
               {modal?.type==='paymentTools'&&<Modal title="More payment options" onClose={nav.closeOverlay}>
                 <button className="button primary full" disabled={connection.offline} onClick={()=>setModal({type:'recordDebt',direction:paymentTab==='owed'?'they_owe':'i_owe'})}><Plus size={17}/> Record a debt</button>
                 <GroupSettlements state={state} offline={connection.offline} person={person} onBill={openBill} refresh={refresh}/>
@@ -712,69 +698,22 @@ export default function App({voiceServices}={}) {
               {route.screen==='overview' && route.correctDraftId && !correction &&
                 <button className="text-button" onClick={()=>nav.open({screen:'overview'},{replace:true})}>Back to Home</button>}
               {view === "bills" && billSection==='bills' && (
-                <section className="card">
-                  <div className="list-toolbar">
-                    <div className="tabs">
-                      {[
-                        ["recent", "Recent bills"],
-                        ["all", "All bills"],
-                        ["draft", "Drafts"],
-                        ["open", "Unsettled"],
-                        ["settled", "Settled"],
-                      ].map(([key, name]) => (
-                        <button
-                          key={key}
-                          aria-pressed={filter === key}
-                          className={filter === key ? "active" : ""}
-                          onClick={() => setFilter(key)}
-                        >
-                          {name}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="search-field">
-                      <Search size={17} />
-                      <input
-                        aria-label="Search bills"
-                        placeholder="Find a bill…"
-                        value={search}
-                        onChange={(e) => setSearch(e.target.value)}
-                      />
-                    </div>
-                  </div>
-                  <BillList
-                    bills={(filter === "recent" && !search.trim() ? bills.slice(0,4) : bills).filter((b) => {
-                      const settled =
-                        b.status === "published" &&
-                        debts
-                          .filter((d) => d.bill_id === b.id)
-                          .every((d) => d.status === "confirmed");
-                      return (
-                        billMatches(b,search,debts,person) &&
-                        (filter === "recent" || filter === "all" ||
-                          (filter === "draft" && b.status === "draft") ||
-                          (filter === "open" &&
-                            b.status === "published" &&
-                            !settled) ||
-                          (filter === "settled" && settled))
-                      );
-                    })}
-                    debts={debts}
-                    person={person}
-                    onOpen={openBill}
-                    onCreate={startBill}
-                  />
-                </section>
+                <BillHistory bills={bills} debts={debts} localDrafts={localDrafts} person={person} user={user}
+                  filter={filter} setFilter={setFilter} search={search} setSearch={setSearch}
+                  onOpen={openBill} onResume={bill=>nav.openEditor(bill)} onCreate={startBill}/>
               )}
+              {view==='payments'&&paymentTab==='owed'&&!user.paymentDetails&&!connection.offline&&owed>0&&
+                <button className="text-button profile-hint" onClick={()=>setModal({type:'profile'})}>Add transfer details so friends know where to pay you</button>}
               {view === "friends" && (
                 <>
+                {!user.photoVersion&&!connection.offline&&<button className="text-button profile-hint" onClick={()=>setModal({type:'profile'})}>Add a photo so friends can recognize you</button>}
                 <FriendRequests visiblePeople={people} offline={connection.offline} requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
                 {ownGuests.length>0&&<section className="card">
                   <div className="section-heading"><h2>Guests</h2></div>
                   <div className="friends-grid">
                     {ownGuests.map(guest=><div className="card friend-card" key={guest.id}>
                       <div className="friend-top"><Avatar person={guest}/><span className="badge">{guest.pending?'Guest · Sync pending':'Guest'}</span></div>
-                      <h3>{guest.rawName}</h3><button className="button full" onClick={()=>setModal({type:'ledger',id:guest.id})}>View ledger</button>
+                      <h3>{guest.rawName}</h3><button className="button full" onClick={()=>setModal({type:'ledger',id:guest.id})}>View statement</button>
                       <button className="button danger full" type="button" aria-label={`Delete guest ${guest.rawName}`}
                         disabled={connection.offline||guest.pending||!!deletingGuest} onClick={()=>removeGuest(guest)}>
                         <Trash2 size={16}/> {deletingGuest===guest.id?'Deleting…':'Delete guest'}
@@ -810,7 +749,7 @@ export default function App({voiceServices}={}) {
                               {p.claimed ? "Joined" : "Invite pending"}
                             </span>
                           </div>
-                          <h2>{p.name}</h2><button className="button full" onClick={()=>setModal({type:'ledger',id:p.id})}>View ledger</button>
+                          <h2>{p.name}</h2><button className="button full" onClick={()=>setModal({type:'ledger',id:p.id})}>View statement</button>
                           {p.username && <p className="muted">@{p.username}</p>}
                           <div className="friend-balances">
                             <span>
@@ -1041,49 +980,3 @@ export default function App({voiceServices}={}) {
 }
 
 export { BalanceList } from './HomeOverview.jsx';
-function BillList({ bills, debts, person, onOpen, onCreate }) {
-  if (!bills.length)
-    return (
-      <Empty
-        icon={Receipt}
-        title="A clean slate"
-        text="Add your first receipt and make splitting the bill the easy part."
-      >
-        <button className="text-button" onClick={onCreate}>
-          Create a bill <Plus size={16} />
-        </button>
-      </Empty>
-    );
-  return (
-    <div className="bill-list">
-      {bills.map((b) => {
-        const result = calculate(b),
-          settled =
-            b.status === "published" &&
-            debts
-              .filter((d) => d.bill_id === b.id)
-              .every((d) => d.status === "confirmed");
-        return (
-          <button className="bill-row" key={b.id} onClick={() => onOpen(b.id)}>
-            <span className="bill-icon">
-              {b.directDebt ? <Wallet size={19}/> : b.kind === "ride" ? <Car size={19} /> : <Utensils size={19} />}
-            </span>
-            <span className="row-description">
-              <strong>{b.title}</strong>
-              <small>
-                {b.directDebt ? <>{shortDate(b.date)} · Recorded debt</> : <>{shortDate(b.date)} <span>·</span> {b.participants.length}{" "}
-                {b.participants.length === 1 ? "person" : "people"}{" "}
-                <span>·</span> Paid by {(b.payments || [{ personId: b.paidBy }]).map(p => person(p.personId).name).join(" & ")}</>}
-              </small>
-            </span>
-            <span className="bill-row-right">
-              <strong>{money(result.total)}</strong>
-              <Badge status={settled ? "settled" : b.status} />
-            </span>
-            <ChevronRight size={16} />
-          </button>
-        );
-      })}
-    </div>
-  );
-}

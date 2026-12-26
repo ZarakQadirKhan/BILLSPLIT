@@ -222,14 +222,6 @@ export async function createApi(dataDirectory, options = {}) {
   api.delete('/profile/photo',(req,res)=>photos.write(req,res,req.user.id));
   api.get('/whatsapp/link',async(req,res)=>res.json(await pilot.profile(req.user.id)));
   api.post('/whatsapp/link',async(req,res)=>res.json(await pilot.linkAction(req.user.id,req.body?.action,req.body?.attempt)));
-  api.use(async(req,res,next)=>{
-    const link=await db.one('wa_links',{userId:req.user.id},{projection:{binding:1}});
-    if(link?.binding)return next();
-    if(req.method==='GET'&&req.path==='/state'){
-      return res.json({user:{...selfUser(req.user),whatsAppLinked:false},people:[],bills:[],debts:[],events:[],outings:[]});
-    }
-    return res.status(428).json({code:'whatsapp_link_required',error:'Link your WhatsApp number to continue.'});
-  });
   api.get('/people/:id/photo/:version',photos.read);
   mountAdmin(api,db,reminders,photos,event);
   api.post('/guests', async(req,res)=>res.json(await saveGuest(db,req.user.id,req.body)));
@@ -287,6 +279,7 @@ export async function createApi(dataDirectory, options = {}) {
     await deliver();
     const userId = req.user.id;
     const state = await db.transaction(async () => {
+      const link=await db.one('wa_links',{userId},{projection:{binding:1}});
       const outings=await db.many('outings',{members:userId},{sort:{createdAt:-1}});
       const rows = await db.many('bills', visibleBillFilter(userId,outings), { sort: { created_at: -1 } });
       const contacts = await db.many('contacts', { owner_id: userId });
@@ -303,7 +296,7 @@ export async function createApi(dataDirectory, options = {}) {
       const events = await db.many('events', { user_id: userId }, { sort: { created_at: -1 }, limit: 200 });
       const scoreboard = await readScoreboard(db, people, rows, debts, (options.clock?.() ?? new Date()).getTime());
       const emailQueue = await db.many('email_outbox', { user_id: userId, kind: { $in:emailKinds }, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } });
-      return { ...await settlementState(db,userId,options.clock??(()=>new Date())),...await changeState(db,userId,rows,contacts), user: {...selfUser(await getUser(userId)),whatsAppLinked:true}, people: people.map(publicUser), guests:guests.map(guestProfile),billGuests:billGuests.map(guestProfile), scoreboard, friendRequests, outings, bills: rows.map(billResult), debts: debts.map(debtResult), repayments, events, emailDelivery: { queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null } };
+      return { ...await settlementState(db,userId,options.clock??(()=>new Date())),...await changeState(db,userId,rows,contacts), user: {...selfUser(await getUser(userId)),whatsAppLinked:!!link?.binding}, people: people.map(publicUser), guests:guests.map(guestProfile),billGuests:billGuests.map(guestProfile), scoreboard, friendRequests, outings, bills: rows.map(billResult), debts: debts.map(debtResult), repayments, events, emailDelivery: { queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null } };
     });
     res.json(state);
   });

@@ -1,3 +1,4 @@
+import TransferDetails from './TransferDetails.jsx';
 import React, { useState } from 'react';
 import { ArrowRight, ArrowUpRight, ArrowDownLeft, CheckCheck, Hourglass, History, ChevronDown, ChevronRight, Receipt, Car, ArrowLeftRight } from 'lucide-react';
 import { calculate,money } from '../shared/calculations.js';
@@ -25,7 +26,7 @@ function GuestShare({debt,bills}){
   return share?<small>Bill share {money(share.total)}</small>:null;
 }
 
-export default function HomeOverview({ onMore,hasPlans,onRetry,onQuickPaid,onRecordDebt,debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, onChangeFilter, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
+export default function HomeOverview({ onMore,hasPlans,onQuickPaid,onRecordDebt,debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, onChangeFilter, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
   const captionId=React.useId();
   const [localFilter,setLocalFilter]=useState(initialFilter);
   const filter=onChangeFilter ? initialFilter : localFilter, setFilter=onChangeFilter || setLocalFilter;
@@ -40,8 +41,7 @@ export default function HomeOverview({ onMore,hasPlans,onRetry,onQuickPaid,onRec
   const total=key=>mine.filter(d=>d[key]===user.id).reduce((sum,d)=>sum+payableAmount(d),0);
   const outgoing=total('debtor_id'),incoming=total('creditor_id');
   const digits=Math.max(compactMoney(outgoing).length,compactMoney(incoming).length);
-  return <div className={paymentsPage?'simple-home payments-page':'simple-home'}>{offline&&paymentsPage&&<div className="pay-offline">Offline · Saved balances<button className="text-button" onClick={onRetry}>Retry</button></div>}
-    {offline&&!paymentsPage&&<p className="offline-only-note">Last-synced balances. Connect to report or approve payments, view offset history, or change friends and profile details.</p>}
+  return <div className={paymentsPage?'simple-home payments-page':'simple-home'}>
     {!paymentsPage && <><div className="quick-create" aria-label="Create a shared expense">
       <button className="create-expense create-food" onClick={()=>onCreate('food')}>
         <Receipt size={26} aria-hidden="true"/><span><strong>Split a bill</strong><small>Scan or enter items</small></span><ArrowRight size={20} aria-hidden="true"/>
@@ -133,9 +133,10 @@ export function GroupedBalances({compact=false,sending=[],onQuickPaid,debts,user
           </span>
           <strong className="payment-row-total">{compact?compactMoney(amount):money(amount)}</strong>
         </summary>
-        {rows.map(d=><button className="balance-row payment-bill-row" key={d.id} onClick={()=>onOpen(d.bill_id)}><span>{bills.find(b=>b.id===d.bill_id)?.title||'Shared bill'}<GuestShare debt={d} bills={bills}/></span><strong className="payment-row-total">{money(payableAmount(d))}</strong><ChevronRight size={15} aria-hidden="true"/></button>)}{!incoming&&otherPerson.paymentDetails&&<p>Transfer details · {otherPerson.paymentDetails}</p>}</details>
+        {rows.map(d=><button className="balance-row payment-bill-row" key={d.id} onClick={()=>onOpen(d.bill_id)}><span>{bills.find(b=>b.id===d.bill_id)?.title||'Shared bill'}<GuestShare debt={d} bills={bills}/></span><strong className="payment-row-total">{money(payableAmount(d))}</strong><ChevronRight size={15} aria-hidden="true"/></button>)}</details>
       {onOffsets&&debts.some(d=>d.debtor_id===user.id&&d.creditor_id===other&&mutualOffsetAmount(d)>0)&&<p className="offset-note">{money(debts.filter(d=>d.debtor_id===user.id&&d.creditor_id===other).reduce((s,d)=>s+mutualOffsetAmount(d),0))} automatically cleared against what you owed {person(other).name}. <button className="text-button" onClick={()=>onOffsets({friend:other})}>View breakdown</button></p>}
       {rows.some(d => d.last_rejected_at) && <p className="notice">A payment wasn’t confirmed. The unpaid amount is back here; its original clock continues.</p>}
+      {!incoming&&!offline&&<TransferDetails person={otherPerson}/>}
       {incoming?onReceived&&<button className="button primary" disabled={offline} onClick={()=>onReceived(group)}>Mark as paid</button>:
         <div className="pay-actions">
           <button className="button primary" disabled={busy} onClick={()=>(onQuickPaid||onPaid)(group)}>I’ve paid {compact?compactMoney(amount):money(amount)}</button>

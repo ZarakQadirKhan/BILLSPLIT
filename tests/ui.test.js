@@ -59,6 +59,15 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     assert.equal(screen.getByRole('button',{name:'Review before sending'}).disabled,false);
     cleanup();
 
+    const twoItems={...bill,items:[bill.items[0],{...bill.items[0],id:'next',name:'Soup',quantity:1}]};
+    render(React.createElement(BillEditor,{initial:twoItems,people:[user,sara],user,onClose(){},onSaved(){},notify(){}}));
+    fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));
+    fireEvent.click(screen.getByRole('button',{name:'Add one Dinner plates to Ali'}));
+    assert.notEqual(document.activeElement,document.querySelectorAll('.tap-item')[1]);
+    fireEvent.click(screen.getByRole('button',{name:'Add one Dinner plates to Sara'}));
+    assert.equal(document.activeElement,document.querySelectorAll('.tap-item')[1]);
+    cleanup();
+
     // Manual entry works without scanning; payer contributions immediately recalculate.
     const manual={...bill,entryMode:'manual',receiptTotalCents:null};
     manual.items[0].allocations=[{personId:'ali',quantity:1},{personId:'sara',quantity:1}];
@@ -574,10 +583,10 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       await act(async()=>{});
       fireEvent.change(screen.getByLabelText('Your name'),{target:{value:'Ali'}});
       fireEvent.change(screen.getByLabelText('Username'),{target:{value:'Ali_123'}});
-      fireEvent.change(screen.getByLabelText('Email address'),{target:{value:'ali@example.test'}});
+      assert.equal(screen.getByLabelText('Email address (optional)').required,false);
       await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Create my profile'})));
-      assert.equal(screen.queryByRole('button',{name:/Split a bill/}),null);
-      assert.ok(screen.getByRole('heading',{name:'Link your WhatsApp to continue'}));
+      assert.ok(screen.getByRole('button',{name:/Split a bill/}));
+      assert.equal(screen.queryByRole('heading',{name:'Link your WhatsApp to continue'}),null);
       assert.ok(screen.getByRole('heading',{name:'Keep your recovery code safe'}));
       assert.equal(localStorage.getItem('tab-together-session'),'synthetic-test-session');
       cleanup();

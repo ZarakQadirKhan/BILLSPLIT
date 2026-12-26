@@ -108,8 +108,7 @@ test('signed WhatsApp messages link both identities, attach media, review, publi
     assert.match(await send(incoming(a,'I owe')),/Generate a code/);assert.equal(ai.length,0);
     const setup=(await app.call('/state','alice')).data;
     assert.equal(setup.user.whatsAppLinked,false);
-    assert.deepEqual(setup.people,[]);
-    assert.equal((await app.call('/bills','alice',{bill:app.bill('alice','bob')})).status,428);
+    assert.ok(setup.people.some(p=>p.id==='bob'));
     await link('alice',a);
     assert.equal((await app.call('/state','alice')).data.user.whatsAppLinked,true);
     assert.equal((await app.call('/whatsapp/link','alice')).data.remindersAllowed,false);
@@ -168,12 +167,13 @@ test('signed WhatsApp messages link both identities, attach media, review, publi
     const beforeUnlink=out.length;
     const staleJob=await webhook(incoming(a,'Outstanding'));await app.call('/whatsapp/link','alice',{action:'unlink'});await app.pilot.processJob(staleJob);
     assert.equal((await app.call('/state','alice')).data.user.whatsAppLinked,false);
-    assert.equal((await app.call('/offline-publications','alice',{})).status,428);
+    assert.equal((await app.call('/offline-publications','alice',{})).status,400);
+    assert.ok((await app.call('/state','alice')).data.bills.length);
     assert.equal(out.length,beforeUnlink);assert.match(await send(incoming(a,'Outstanding')),/Generate a code/);
   }finally{await app.close();}
 });
 
-test('registering or recovering a profile cannot skip mandatory phone verification',async t=>{
+test('new and recovered profiles can use the app without granting WhatsApp or admin access',async t=>{
   const app=await offlineServer({whatsapp:{config:config()}});
   t.after(()=>app.close());
   const created=await app.call('/register',null,{name:'New member',username:'newmember',whatsAppLinked:true});
@@ -185,7 +185,22 @@ test('registering or recovering a profile cannot skip mandatory phone verificati
     assert.equal(setup.data.user.whatsAppLinked,false);
     assert.deepEqual(setup.data.bills,[]);
     assert.equal((await app.call('/whatsapp/link',session)).data.enabled,true);
-    assert.equal((await app.call('/repayments',session,{})).status,428);
-    assert.equal((await app.call('/admin/history',session)).status,428);
+    assert.equal((await app.call('/repayments',session,{})).status,400);
+    assert.equal((await app.call('/admin/history',session)).status,403);
   }
+});
+
+test('unlinked friends can publish, report and confirm a payment',async t=>{
+  const app=await offlineServer();
+  t.after(()=>app.close());
+  for(const id of ['alice','bob'])await app.user(id,{linked:false});
+  await app.link('alice','bob');
+  const b=await app.publish('alice','bob',240000);
+  const state=(await app.call('/state','bob')).data;
+  const debt=state.debts.find(d=>d.bill_id===b.id);
+  const report=await app.call('/repayments','bob',{requestId:'unlinked-report',debtIds:[debt.id],amountCents:debt.amount});
+  assert.equal(report.status,201);
+  const result=await app.call('/repayments/'+encodeURIComponent(report.data.id)+'/action','alice',{action:'confirm'});
+  assert.equal(result.data.status,'confirmed');
+  assert.equal((await app.call('/state','bob')).data.debts[0].paid_amount,debt.amount);
 });

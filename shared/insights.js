@@ -72,13 +72,14 @@ export function friendLedger(state, other) {
     (d.creditor_id === me && d.debtor_id === other) ||
     (d.debtor_id === me && d.creditor_id === other);
   const debts = state.debts.filter(pair);
-  const add = (d, at, label, value, rank = 1) =>
+  const add = (d, at, label, value, rank = 1, reportedAmount) =>
     events.push({
       at: at || d.assigned_at || "",
       label,
       value,
       billId: d.bill_id,
       rank,
+      ...(reportedAmount?{reportedAmount}:{}),
     });
   for (const d of debts) {
     const sign = d.creditor_id === me ? 1 : -1;
@@ -109,7 +110,7 @@ export function friendLedger(state, other) {
               d,
               p.created_at,
               p.status === "pending" ? "Awaiting confirmation" : p.status==="withdrawn"?"Report withdrawn":"Rejected",
-              0,
+              0, 1, a.amount,
             );
         }
     }

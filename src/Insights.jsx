@@ -1,3 +1,4 @@
+import {groupByDay} from './workflow.js';
 import React, { useState } from "react";
 import { Search } from "lucide-react";
 import { money, calculate } from "../shared/calculations.js";
@@ -32,6 +33,7 @@ export function Ledger({ onQuickPaid, state, friend, person, open, onBill, offli
           )}
         </div>
       </div>
+      {offline&&<small>Last synced balances. Connect for individual payment details.</small>}
       <div className="insight-actions">
         <button
           className="button"
@@ -74,6 +76,19 @@ export function Ledger({ onQuickPaid, state, friend, person, open, onBill, offli
         )}
       </div>
       {notice && <small role="status">{notice}</small>}
+      {events.length>0&&<section className="statement">
+        <h3>Running statement</h3>
+        <small>+ They owe you · − You owe them</small>
+        {groupByDay(events,e=>e.at?new Date(e.at).toLocaleDateString('en-CA'):'').map(([label,rows])=>
+          <section key={label}><h4>{label}</h4>
+            {rows.map((e,i)=><button key={i} className="statement-line" onClick={()=>onBill(e.billId)}>
+              <span>{e.title}<small>{e.at&&new Date(e.at).toLocaleDateString('en-GB',{day:'numeric',month:'short'})} · {e.label==='Original amount'?'Bill':e.label}</small></span>
+              <span>{e.value===0?(e.reportedAmount?money(e.reportedAmount):'—'):(e.value>0?'+':'−')+money(Math.abs(e.value))}
+                <small>{e.balance===0?'Even':'Net '+(e.balance<0?'−':'+')+money(Math.abs(e.balance))}</small>
+              </span>
+            </button>)}
+          </section>)}
+      </section>}
       {["owe", "owed"].map(
         (filter) =>
           debts.some(
@@ -110,29 +125,6 @@ export function Ledger({ onQuickPaid, state, friend, person, open, onBill, offli
           </button>
         ))}
       </details>
-      <h3>Account history</h3>
-      <small>
-        Positive balances are owed to you. Negative balances are yours to pay.
-      </small>
-      {events.map((e, i) => (
-        <button
-          key={i}
-          className="insight-line"
-          onClick={() => onBill(e.billId)}
-        >
-          <span>
-            {e.title}
-            <small>
-              {e.at.slice(0, 10)} · {e.label}
-            </small>
-          </span>
-          <span>
-            {e.value > 0 ? "+" : ""}
-            {money(e.value)}
-            <small>Balance {money(e.balance)}</small>
-          </span>
-        </button>
-      ))}
       {!events.length && <p>No debts between you yet.</p>}
     </div>
   );

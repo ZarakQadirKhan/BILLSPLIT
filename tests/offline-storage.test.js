@@ -70,32 +70,17 @@ test('a crash between durable enqueue and editor cleanup cannot resurrect or res
  await assert.rejects(enqueue('a',{...b,title:'Changed after queue'},{store:reopened}),/already queued/);await reopened.close();
 });
 
-test('queued bills wait for a verified phone and survive a link being removed',async()=>{
+test('unlinking WhatsApp preserves balances and queued bills sync normally',async()=>{
  const {store}=await setup();
  try{
   const row=await enqueue('a',bill(),{store});
-  await store.markWhatsAppUnlinked('different-session');
-  assert.equal((await store.cached('test-session')).state.user.whatsAppLinked,true);
-  await store.markWhatsAppUnlinked('test-session');
-  const locked=(await store.cached('test-session')).state;
-  assert.equal(locked.user.whatsAppLinked,false);
-  assert.deepEqual(locked.bills,[]);
-  for(const user of [{id:'a'}, locked.user]){
-   await store.bind({user},'test-session');
-   let requests=0;
-   await syncOutbox({store,locks:null,fetcher:async()=>{requests++;return success(row);}});
-   assert.equal(requests,0);
-   assert.equal((await store.get('outbox',row.id)).status,'queued');
-  }
-  await store.bind(state(),'test-session');
-  await syncOutbox({store,locks:null,fetcher:async()=>response(428,{code:'whatsapp_link_required'})});
-  assert.equal((await store.get('outbox',row.id)).status,'retrying');
-  assert.ok((await store.get('outbox',row.id)).payload);
-  assert.equal((await store.get('outbox',row.id)).lastError,'whatsapp_link_required');
-  assert.equal((await store.cached('test-session')).state.user.whatsAppLinked,false);
-  await syncOutbox({store,locks:null,fetcher:()=>assert.fail('Wait for verified linking')});
-  await store.bind(state(),'test-session');
-  await syncOutbox({store,locks:null,fetcher:async()=>success(row)});
+  const snapshot=state();
+  snapshot.user.whatsAppLinked=false;
+  await store.bind(snapshot,'test-session');
+  assert.equal((await store.cached('test-session')).state.bills[0].id,'old');
+  let requests=0;
+  for(let i=0;i<2;i++)await syncOutbox({store,locks:null,fetcher:async()=>{requests++;return success(row);}});
+  assert.equal(requests,1);
   assert.equal((await store.get('outbox',row.id)).status,'sent');
  }finally{await store.close();}
 });
@@ -103,6 +88,7 @@ test('queued bills wait for a verified phone and survive a link being removed',a
 test('the saved profile thumbnail survives an offline reopen and stays scoped to the current account and version',async()=>{
  const {store,indexedDB}=await setup();
  const snapshot=state();
+ snapshot.user.whatsAppLinked=false;
  snapshot.user.photoVersion='first';
  snapshot.people[1].photoVersion='other';
  await store.bind(snapshot,'test-session');

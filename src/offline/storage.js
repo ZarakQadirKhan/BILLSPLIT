@@ -12,7 +12,7 @@ export function sanitizeState(state){
  if(!state?.user?.id)throw Error('No active profile');
  const person=p=>({...pick(p,['id','name','username','claimed']),...typeof p.photoVersion==='string'?{photoVersion:p.photoVersion}:{}});
  const photoVersion=typeof state.user.photoVersion==='string'?state.user.photoVersion:null;
- const bills=(state.bills||[]).slice(0,100).flatMap(b=>{try{return [{...draftSnapshot(b),publishedAt:b.publishedAt,createdAt:b.createdAt,...b.directDebt===true?{directDebt:true}:{}}];}catch{return [];}});
+ const bills=(state.bills||[]).slice(0,100).flatMap(b=>{try{return [{...draftSnapshot(b),awaitingClaims:!!b.claimCode,hasOpenDebts:(state.debts||[]).some(d=>d.bill_id===b.id&&d.status!=="confirmed"),publishedAt:b.publishedAt,createdAt:b.createdAt,...b.directDebt===true?{directDebt:true}:{}}];}catch{return [];}});
  return {user:{...person(state.user),photoVersion,whatsAppLinked:state.user.whatsAppLinked===true},guests:(state.guests||[]).map(g=>({...person(g),guest:true})),billGuests:(state.billGuests||[]).map(g=>({...person(g),guest:true})),people:(state.people||[]).map(person),outings:(state.outings||[]).map(o=>({id:o.id,title:o.title,members:[...o.members],creatorId:o.creatorId,version:o.version})),bills,
   debts:(state.debts||[]).filter(d=>d.debtor_id===state.user.id||d.creditor_id===state.user.id||(state.guests||[]).some(g=>g.id===d.debtor_id)).map(d=>pick(d,['id','bill_id','debtor_id','creditor_id','guest_owner_id','amount','paid_amount','offset_amount','group_offset_amount','pending_amount','status','assigned_at'])),repayments:[],events:[],scoreboard:[],friendRequests:[],emailDelivery:null};
 }
@@ -46,7 +46,7 @@ export function createOfflineStore({indexedDB=globalThis.indexedDB,name=DB_NAME}
   const auth=await r(t('auth').get('current'));
   if(!token||auth?.token!==token)return null;
   const cached=await r(t('cached_state').get(auth.userId));
-  if(cached?.state.user.whatsAppLinked!==true||photoVersions(cached.state).get(personId)!==version)return null;
+  if(cached?.state.user.id!==auth.userId||photoVersions(cached.state).get(personId)!==version)return null;
   return auth.userId;
  }
  const get=(s,id)=>transaction([s],(t,r)=>r(t(s).get(id)),'readonly');
@@ -61,7 +61,7 @@ export function createOfflineStore({indexedDB=globalThis.indexedDB,name=DB_NAME}
     if(!isCurrent())throw Error('Session changed');
     const prior=await r(t('auth').get('current'));
     if(prior && prior.token!==token)await clearPhotos(t,r,prior.userId);
-    await clearPhotos(t,r,userId,snapshot.user.whatsAppLinked?photoVersions(snapshot):new Map());
+    await clearPhotos(t,r,userId,photoVersions(snapshot));
     await r(t('auth').put({id:'current',userId,token}));
     await r(t('meta').put({id:'active',userId}));
     await r(t('cached_state').put({id:userId,userId,schemaVersion:CACHE_VERSION,state:snapshot,lastSync:at}));
@@ -84,15 +84,6 @@ export function createOfflineStore({indexedDB=globalThis.indexedDB,name=DB_NAME}
       (userId===personId?await r(t('meta').get(legacyPhotoKey(userId))):null);
     return photo?.version===version?photo.blob:null;
    },'readonly');
-  },
-  async markWhatsAppUnlinked(token){
-   await transaction(['auth','cached_state','meta'],async(t,r)=>{
-    const auth=await r(t('auth').get('current'));
-    if(!token||auth?.token!==token)return;
-    await clearPhotos(t,r,auth.userId);
-    const saved=await r(t('cached_state').get(auth.userId));
-    if(saved)await r(t('cached_state').put({...saved,state:sanitizeState({user:{...saved.state.user,whatsAppLinked:false}})}));
-   });
   },
   async invalidate(token){await transaction(['auth','meta'],async(t,r)=>{const a=await r(t('auth').get('current'));if(!token||a?.token===token){if(a)await clearPhotos(t,r,a.userId);await r(t('auth').clear());await r(t('meta').delete('active'));}});},
   async cached(token){return transaction(['auth','meta','cached_state'],async(t,r)=>{const a=await r(t('auth').get('current')),active=await r(t('meta').get('active'));if(!token||a?.token!==token||a.userId!==active?.userId)return null;const row=await r(t('cached_state').get(a.userId));return row?.schemaVersion===CACHE_VERSION?row:null;},'readonly');},

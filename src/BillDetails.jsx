@@ -1,3 +1,4 @@
+import TransferDetails from './TransferDetails.jsx';
 import {PersonName} from './Avatar.jsx';
 import React from "react";
 import {
@@ -19,7 +20,7 @@ import {DebtSettlement} from './SmartOffset.jsx';
 import { BalanceList,combinedBalance } from './HomeOverview.jsx';
 
 export default function BillDetails({
-  bill, controls,
+  bill, controls, onProfile,
   bills = [bill],
   debts,allDebts=debts,onQuickPaid,
   repayments = [],
@@ -97,6 +98,7 @@ export default function BillDetails({
           {!isRide&&bill.status==='draft'&&bill.creatorId===user.id&&(user.whatsAppClaims||bill.claimCode)&&
             <section className="card">
               <h2>WhatsApp item claims</h2>
+              {onProfile&&!offline&&user.whatsAppPilot&&!user.whatsAppLinked&&<button className="text-button" onClick={onProfile}>Link WhatsApp in Profile to use chat (optional)</button>}
               {bill.claimCode ? <>
                 <p>Share <strong>BILL {bill.claimCode}</strong> with participants. Only selected participants with a linked WhatsApp account can use it. They see the quantities still available.</p>
                 <div className="action-row">
@@ -173,6 +175,7 @@ export default function BillDetails({
                 <p className="muted">Transfer reference: {myDebt.reference}</p>
               )}
               <div className="action-row">
+                {payableAmount(myDebt)>0&&!offline&&<TransferDetails person={payer}/>}
                 {payableAmount(myDebt)>0 && <div className="pay-actions">
                   {group&&<><strong>Across {new Set(rows.map(d=>d.bill_id)).size} bills · {money(group.amount)}</strong>
                     <button className="button primary" disabled={busy} onClick={()=>onQuickPaid(group)}>I’ve paid {payer.name} for all bills</button></>}

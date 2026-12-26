@@ -1,3 +1,4 @@
+import {nextAssignment} from './workflow.js';
 import {scannedPart} from '../shared/receipt-groups.js';
 import BillCompletion from './BillCompletion.jsx';
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -1080,7 +1081,12 @@ export default function BillEditor({
                     participants={participants}
                     user={user}
                     onSeparate={() => separate(item)}
-                    onChange={(patch) => changeItem(item.id, patch)}
+                    onChange={(patch) => {
+                      const resolved=typeof patch==='function'?patch(item):patch;
+                      changeItem(item.id,resolved);
+                      const next=nextAssignment(bill.items,item,resolved);
+                      if(next)jumpTo(next);
+                    }}
                   />
                 ))}
               </section>

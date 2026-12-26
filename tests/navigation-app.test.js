@@ -160,16 +160,13 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     assert.equal(requests.filter(([path])=>path.endsWith('/discard')).length,1);
     assert.deepEqual(await store.list('drafts',user.id),[legacy]);
 
-    // An existing unlinked profile cannot open the ledger, including from its offline cache.
+    // An existing profile can use Home and its offline cache without WhatsApp.
     cleanup();user.whatsAppLinked=false;render(React.createElement(App));
-    await screen.findByRole('button',{name:'Approve this phone'});
-    assert.equal(screen.queryByRole('button',{name:homeButton}),null);
-    assert.equal(screen.queryByText('Saved drafts'),null);
-    disconnected=true;cleanup();render(React.createElement(App));
-    await screen.findByText(/Connect to the internet to verify/);
-    disconnected=false;click('Try again');
-    fireEvent.click(await screen.findByRole('button',{name:'Approve this phone'}));
     await screen.findByRole('button',{name:homeButton});
+    assert.equal(screen.queryByRole('button',{name:'Approve this phone'}),null);
+    disconnected=true;cleanup();render(React.createElement(App));
+    await screen.findByRole('button',{name:homeButton});
+    assert.equal(requests.some(([path])=>path==='/api/whatsapp/link'),false);
     assert.deepEqual(await store.list('drafts',user.id),[legacy]);
   }finally{
     store.saveDraft=saveDraft;win.Storage.prototype.setItem=setItem;

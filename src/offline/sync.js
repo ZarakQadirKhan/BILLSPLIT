@@ -15,7 +15,7 @@ export async function syncOutbox({store=offlineStore,fetcher=globalThis.fetch,lo
   try{
    const auth=await store.get('auth','current');if(!auth)return {authRequired:true};
    const cached=await store.get('cached_state',auth.userId);
-   if(cached?.state?.user?.whatsAppLinked!==true)return;
+   if(cached?.state?.user?.id!==auth.userId)return;
    await syncGuests(auth,store,fetcher);
    const rows=(await store.list('outbox',auth.userId)).filter(r=>UNSENT.includes(r.status)&&r.status!=='needs_attention'&&r.nextRetryAt<=now()).sort((a,b)=>a.createdAt-b.createdAt||a.operationId.localeCompare(b.operationId));
    for(const candidate of rows){
@@ -42,12 +42,7 @@ export async function syncOutbox({store=offlineStore,fetcher=globalThis.fetch,lo
     }
     async function handle(response){
      if(response.status===401){await update({status:'retrying',lastError:'auth'});await store.invalidate(auth.token);return 'auth';}
-     if(response.status===428){
-      await store.markWhatsAppUnlinked(auth.token);
-      await update({status:'retrying',lastError:'whatsapp_link_required',nextRetryAt:0});
-      return 'stop';
-     }
-     if([408,429,500,502,503,504].includes(response.status)){
+     if([408,428,429,500,502,503,504].includes(response.status)){
       const delay=retryAfterMs(response.headers?.get('Retry-After'),now());
       await update({status:'retrying',lastError:'temporary',retryNotBefore:now()+delay,nextRetryAt:now()+retryDelay(row.attemptCount,random,delay)});
       return 'stop';

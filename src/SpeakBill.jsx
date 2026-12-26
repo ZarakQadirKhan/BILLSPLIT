@@ -112,7 +112,7 @@ export default function SpeakBill({user,correction,offline,onReturn,onResult,onD
     <div className={debtContext?"debt-voice-dock":"home-voice-dock"}>
       {correction&&<div className="voice-status">Correcting {correction.title||'untitled bill'}<strong>{completionQuestions(correction)[0]?.label}</strong> <button className="text-button" onClick={()=>{reset();onReturn();}}>Return to draft</button></div>}
       <div role="status" className="voice-status" aria-live="polite">
-        {offline?'Connect to speak a bill. You can still enter it manually.':phase==='recording'?<>
+        {offline?null:phase==='recording'?<>
           <strong>Listening</strong> <span role="timer" aria-live="off">0:{String(Math.min(seconds,VOICE_SECONDS)).padStart(2,'0')}</span>
           {seconds>=VOICE_SECONDS-10&&<span aria-live="off"> · {Math.max(0,VOICE_SECONDS-seconds)}s left</span>}
           <meter className="voice-level" min={0} max={1} value={level} aria-label="Microphone level"/>

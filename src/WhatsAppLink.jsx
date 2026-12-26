@@ -1,7 +1,7 @@
-import React,{useEffect,useState} from 'react';
+import React,{useState} from 'react';
 import {request} from './api.js';
 
-export default function WhatsAppLink({required=false,onLinkChanged}={}){
+export default function WhatsAppLink({onLinkChanged}={}){
   const [state,setState]=useState(null),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function update(action){
     setBusy(true);setError('');
@@ -14,12 +14,11 @@ export default function WhatsAppLink({required=false,onLinkChanged}={}){
       }
       next??=await request('/whatsapp/link');
       setState(next);
-      if((required&&next.linked)||action==='unlink')await onLinkChanged?.();
+      if(action==='approve'||action==='unlink')await onLinkChanged?.();
     }catch(e){setError(e.message);}finally{setBusy(false);}
   }
-  useEffect(()=>{if(required)void update();},[required]);
   const contents=<>
-    {required&&<p>Verify a WhatsApp number approved for Paisay Dou. If yours hasn’t been added yet, ask the organizer to add it. Payment reminders are optional.</p>}
+    {!state?.linked&&<p>Link an approved phone to use Paisay Dou in WhatsApp. Linking and payment reminders are optional.</p>}
     {state?.enabled===false&&<p role="status">WhatsApp linking is temporarily unavailable. Ask the organizer to check the connection, then refresh.</p>}
     {state?.linked?<><p>Linked number ending in <strong>{state.linked}</strong>.</p>
       <label className="whatsapp-reminders">
@@ -38,7 +37,7 @@ export default function WhatsAppLink({required=false,onLinkChanged}={}){
     <button className="text-button" disabled={busy} onClick={()=>update()}>Refresh linking status</button>
     {error&&<p role="alert">{error}</p>}
   </>;
-  return required?contents:<details className="profile-recovery" onToggle={e=>{if(e.currentTarget.open&&!state&&!busy)void update();}}>
+  return <details className="profile-recovery" onToggle={e=>{if(e.currentTarget.open&&!state&&!busy)void update();}}>
     <summary>WhatsApp pilot</summary>{contents}
   </details>;
 }

@@ -161,7 +161,7 @@ export function Onboarding({ invite, onSubmit }) {
       <p>
         {recover
           ? "Enter your private recovery code to use your existing profile."
-          : "Create your profile, then link your approved WhatsApp number to start splitting bills."}
+          : "Create your profile and save your recovery code to start splitting bills."}
       </p>
       <form
         onSubmit={async (e) => {
@@ -173,7 +173,7 @@ export function Onboarding({ invite, onSubmit }) {
               name,
               recover ? code : null,
               recover ? null : normalizeUsername(username),
-              recover ? null : normalizeEmail(email),
+              recover || !email.trim() ? null : normalizeEmail(email),
             );
           } catch (e) {
             setError(e.message);
@@ -226,19 +226,17 @@ export function Onboarding({ invite, onSubmit }) {
               case-sensitive.
             </small>
             <label>
-              Email address
+              Email address (optional)
               <input
                 type="email"
                 autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 maxLength={254}
-                required
               />
             </label>
             <small>
-              We’ll send a verification code before delivering bill and payment
-              notifications. Your email is not shown to friends.
+              Optional. You can add and verify your email later in Profile.
             </small>
           </>
         )}

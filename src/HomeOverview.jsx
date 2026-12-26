@@ -74,17 +74,12 @@ export default function HomeOverview({ onMore,hasPlans,onRetry,onQuickPaid,onRec
       <div className="pay-heading"><h2>{headings[filter]}</h2>
         <button className="text-button" disabled={offline} onClick={onMore}>More <span aria-hidden="true">•••</span>{hasPlans&&<small>Plans pending</small>}</button>
       </div>
-      {filter==='owe'&&waiting.length>0&&<div className="waiting-block">
-        {reported.length>0&&<button className="pending-summary" onClick={()=>setFilter('pending')}><span>Awaiting confirmation — don’t pay again</span><strong>{money(reported.reduce((s,p)=>s+p.amount,0))}</strong></button>}
-        {[...new Set(waiting.map(p=>p.creditor_id))].map(id=>{
-          const rows=waiting.filter(p=>p.creditor_id===id);
-          return <div key={id} className="waiting-person">
-            <div><strong>{person(id).name}</strong><strong>{money(rows.reduce((n,p)=>n+p.amount,0))}</strong></div>
-            {rows.map(p=><div key={p.id}>{rows.length>1&&<small>{money(p.amount)}</small>}
-              {p.sending?<small role="status">Reporting payment…</small>:<ReviewDeadline deadline={p.auto_confirm_at}/>}</div>)}
-          </div>;
-        })}
-      </div>}
+      {filter==='owe'&&waiting.some(p=>p.sending)&&<p role="status">Reporting payment…</p>}
+      {filter==='pending'&&reported.length>0&&
+        <div className="pending-summary">
+          <span>Awaiting confirmation — don’t pay again</span>
+          <strong>{money(reported.reduce((sum,p)=>sum+p.amount,0))}</strong>
+        </div>}
       {['owe','owed'].includes(filter)&&<GroupedBalances compact
         sending={waiting.filter(p=>p.sending)} onQuickPaid={onQuickPaid} offline={offline}
         debts={mine} user={user} person={person} bills={bills} filter={filter} onOpen={onOpen}

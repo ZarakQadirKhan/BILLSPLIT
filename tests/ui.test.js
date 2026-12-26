@@ -323,7 +323,15 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     assert.match(screen.getByRole('button',{name:'You owe'}).textContent,/800$/);
     assert.ok(screen.getByRole('button',{name:/Pending.*1/}));
     assert.match(document.querySelector('.person-breakdown summary').textContent,/2 bills/);
-    assert.match(screen.getByRole('button',{name:/Awaiting confirmation — don’t pay again/}).textContent,/500.00/);
+    const chooseBalance=name=>fireEvent.click(screen.getByRole('button',{name}));
+    assert.equal(screen.queryByText(/Awaiting confirmation —/),null);
+    chooseBalance('Owed to you');
+    assert.equal(screen.queryByText(/Awaiting confirmation —/),null);
+    assert.equal(screen.getByRole('button',{name:'You owe'}).getAttribute('aria-pressed'),'false');
+    chooseBalance(/Pending.*1/);
+    assert.match(screen.getByText(/Awaiting confirmation — don’t pay again/).parentElement.textContent,/500.00/);
+    assert.equal(screen.getByRole('button',{name:'Owed to you'}).getAttribute('aria-pressed'),'false');
+    chooseBalance('You owe');
     assert.equal(screen.getAllByRole('button',{name:/^I’ve paid Rs/}).length,1,'friend gets one button across bills');
     fireEvent.click(screen.getByRole('button',{name:/^I’ve paid Rs/}));assert.equal(grouped.debts.length,2);cleanup();
     let paymentBody;

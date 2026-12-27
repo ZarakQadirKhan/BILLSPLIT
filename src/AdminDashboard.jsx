@@ -1,3 +1,4 @@
+import {Receipt,Users,MessageCircle,History} from 'lucide-react';
 import React,{useEffect,useState} from 'react';
 import AdminProfiles from './AdminProfiles.jsx';
 import {request} from './api.js';
@@ -42,14 +43,16 @@ export default function AdminDashboard({onUpdated}){
   const [pairPage,setPairPage]=useState(0);
   const [batch,setBatch]=useState(null),[history,setHistory]=useState(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const [recipients,setRecipients]=useState(null),[selected,setSelected]=useState(new Set());
-  const [showProfiles,setShowProfiles]=useState(false);
+  const [section,setSection]=useState('Bills');
   const [ledgerRevision,setLedgerRevision]=useState(0);
   const recent=async()=>setHistory(await request('/admin/history'));
   useEffect(()=>{let active=true;const timer=setTimeout(async()=>{
     try{const query=new URLSearchParams({q,status,payment,page,pairPage});const data=await request('/admin/ledger?'+query);if(active)setLedger(data);}
     catch(e){if(active){setLedger(null);setError(e.message);}}
   },200);return()=>{active=false;clearTimeout(timer);};},[q,status,payment,page,pairPage,ledgerRevision]);
-  useEffect(()=>{recent().catch(e=>setError(e.message));},[]);
+  useEffect(()=>{
+    if(section==='Activity'||section==='Reminders')recent().catch(e=>setError(e.message));
+  },[section]);
   async function load(path,method='GET',body){
     if(busy)return;
     setBusy(true);setError('');
@@ -75,8 +78,13 @@ export default function AdminDashboard({onUpdated}){
       return next;
     });
   }
-  return <div className="editor-main"><h1>Admin dashboard</h1>{error&&<p role="alert" className="notice">{error}</p>}
-    <section className="card"><h2>WhatsApp payment reminders</h2>
+  return <div className="admin-dashboard"><h1>Admin dashboard</h1>
+    <nav className="admin-tabs" aria-label="Dashboard sections">
+      {Object.entries({Bills:Receipt,People:Users,Reminders:MessageCircle,Activity:History}).map(([name,Icon])=>
+        <button key={name} aria-pressed={section===name} onClick={()=>{setSection(name);setError('');}}><Icon size={20}/>{name}</button>)}
+    </nav>
+    {error&&<p role="alert" className="notice">{error}</p>}
+    {section==='Reminders'&&<section className="card"><h2>WhatsApp payment reminders</h2>
       <div className="admin-reminder-actions">
         <button className="button" disabled={busy} onClick={chooseRecipients}>Select people</button>
         <button className="button primary" disabled={busy} onClick={()=>load('preview','POST',{})}>Remind everyone</button>
@@ -100,15 +108,15 @@ export default function AdminDashboard({onUpdated}){
           <button className="button" disabled={busy} onClick={()=>load('batches/'+batch.id)}>Refresh results</button></>}
       </div>}
       {!!history?.batches.length&&<details><summary>Previous batches</summary>{history.batches.map(b=><button className="button" key={b.id} disabled={busy} onClick={()=>load('batches/'+b.id)}>{new Date(b.createdAt).toLocaleString()}</button>)}</details>}
-    </section>
-    <details className="card" onToggle={e=>{if(e.currentTarget.open)setShowProfiles(true);}}><summary>Manage user profiles</summary>
-      {showProfiles&&<AdminProfiles onSaved={async()=>{
+    </section>}
+    {section==='People'&&<section className="card"><h2>Manage user profiles</h2>
+      <AdminProfiles onSaved={async()=>{
         setLedgerRevision(n=>n+1);
         try {await Promise.all([onUpdated?.(),recent()]);}
         catch(e){setError(e.message);}
-      }}/>}
-    </details>
-    <section className="card"><h2>Bills and repayments</h2>
+      }}/>
+    </section>}
+    {section==='Bills'&&<section className="card"><h2>Bills and repayments</h2>
       <label>Search by bill, person or date<input value={q} onChange={e=>{search(e.target.value);setPage(0);setPairPage(0);}}/></label>
       <div className="form-grid"><label>Bill status<select value={status} onChange={e=>{setStatus(e.target.value);setPage(0);setPairPage(0);}}><option value="">All</option><option>draft</option><option>published</option><option>cancelled</option></select></label>
       <label>Payment state<select value={payment} onChange={e=>{setPayment(e.target.value);setPage(0);setPairPage(0);}}><option value="">All</option>{['payable','pending','settled'].map(k=><option key={k} value={k}>{title(k)}</option>)}</select></label></div>
@@ -125,7 +133,13 @@ export default function AdminDashboard({onUpdated}){
           {ledger.balanceCount>25&&<><button className="button" disabled={!pairPage} onClick={()=>setPairPage(pairPage-1)}>Previous balances</button> <button className="button" disabled={(pairPage+1)*25>=ledger.balanceCount} onClick={()=>setPairPage(pairPage+1)}>Next balances</button></>}
         </details>
       </>}
-    </section>
-    <details className="card"><summary>Recent admin activity</summary>{history?.audit.map((a,i)=><p key={i}>{new Date(a.at).toLocaleString()} · {a.actor} · {a.action} {a.operation} {a.reason}{a.subject && ' · Account '+a.subject}</p>)}</details>
+    </section>}
+    {section==='Activity'&&<section className="card"><h2>Recent admin activity</h2>
+      {history?.audit.map((a,i)=><div className="admin-log" key={i}>
+        <strong>{a.action==='admin access denied'?'Denied · ':''}{a.operation||a.action}</strong> {a.reason}
+        <small>{new Date(a.at).toLocaleString()} · {a.actor}</small>
+        {a.subject&&<small>Account · {a.subject}</small>}
+      </div>)}
+    </section>}
   </div>;
 }

@@ -23,7 +23,7 @@ import { createOffsetService } from './mutual-offsets.js';
 import { lockLedgerUsers } from './ledger-locks.js';
 import { mountOffsetRoutes } from './offset-routes.js';
 import { payableAmount } from '../shared/payments.js';
-import {mountAdmin,createAdminReminders,isAdmin} from './admin.js';
+import {consumeAdminCode,mountAdmin,createAdminReminders,isAdmin} from './admin.js';
 import {createProfilePhotos,photoBody,photoFields} from './profile-photos.js';
 import { mountFriends, pendingFriendRequests } from './friends.js';
 import { readScoreboard } from './scoreboard.js';
@@ -206,9 +206,15 @@ export async function createApi(dataDirectory, options = {}) {
     res.status(201).json(result);
   });
   api.post('/recover', limited, async (req, res) => {
-    const user = await db.one('users', { recovery_hash: hash(clean(req.body?.code, 100)), claimed: true });
-    if (!user) fail('Recovery code not recognized.', 401);
-    res.json({ token: await issueSession(user.id), user: selfUser(user) });
+    const code=clean(req.body?.code,100);
+    res.set('Cache-Control','private, no-store');
+    const recover=async()=>{
+      const user=code.startsWith('PD-')?await consumeAdminCode(db,code,event,options.clock)
+        :await db.one('users',{recovery_hash:hash(code),claimed:true});
+      if(!user)fail('Recovery code not recognized or expired.',401);
+      return {token:await issueSession(user.id),user:selfUser(user)};
+    };
+    res.json(code.startsWith('PD-')?await db.transaction(recover):await recover());
   });
   api.use(requireUser);
   function visibleBillFilter(userId,outings) {
@@ -230,7 +236,7 @@ export async function createApi(dataDirectory, options = {}) {
   api.get('/whatsapp/link',async(req,res)=>res.json(await pilot.profile(req.user.id)));
   api.post('/whatsapp/link',async(req,res)=>res.json(await pilot.linkAction(req.user.id,req.body?.action,req.body?.attempt)));
   api.get('/people/:id/photo/:version',photos.read);
-  mountAdmin(api,db,reminders,photos,event);
+  mountAdmin(api,db,reminders,photos,event,options.clock);
   api.post('/guests', async(req,res)=>res.json(await saveGuest(db,req.user.id,req.body)));
   api.delete('/guests/:id',async(req,res)=>{
     await deleteGuest(db,req.user.id,req.params.id);
@@ -357,7 +363,7 @@ export async function createApi(dataDirectory, options = {}) {
     await deliver(); res.json({ ok: true });
   });
   api.post('/recovery-code', async (req, res) => {
-    const recoveryCode = secret(); await db.update('users', { id: req.user.id }, { $set: { recovery_hash: hash(recoveryCode) } }); res.json({ recoveryCode });
+    const recoveryCode = secret(); await db.update('users', { id: req.user.id }, { $set: { recovery_hash: hash(recoveryCode) }, $unset:{admin_recovery:1} }); res.json({ recoveryCode });
   });
   api.post('/friends', async (req, res) => {
     const name = clean(req.body.name, 60); if (!name) fail('Enter your friend’s name.');

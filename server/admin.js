@@ -1,6 +1,6 @@
 import express from 'express';
 import {photoBody,photoFields} from './profile-photos.js';
-import {randomUUID,randomInt} from 'node:crypto';
+import {randomUUID,randomInt,randomBytes} from 'node:crypto';
 import {calculate,money} from '../shared/calculations.js';
 import {confirmedAmount,payableAmount,pendingAmount,offsetAmount} from '../shared/payments.js';
 import {guestLabel} from '../shared/guests.js';
@@ -266,12 +266,28 @@ export function createAdminReminders(db,config,enabled,clock=()=>new Date()){
   return {recipients,preview,confirm,next,take,ack,batch};
 }
 
-export function mountAdmin(api,db,reminders,photos,event){
+// Called inside the same transaction that creates the session. Two clients
+// racing to redeem a code cannot both commit the removal.
+export async function consumeAdminCode(db,code,event,clock=()=>new Date()){
+  const filter={claimed:true,'admin_recovery.digest':hash(code),'admin_recovery.expiresAt':{$gt:clock()}};
+  const target=await db.one('users',filter);
+  if(!target)return null;
+  const {issuer}=target.admin_recovery;
+  if(!isAdmin(await db.one('users',{id:issuer})))return null;
+  const result=await db.update('users',{...filter,id:target.id},{$unset:{admin_recovery:1}});
+  if(!result.matchedCount)return null;
+  await audit(db,issuer,'temporary recovery code used',{subject:target.id});
+  await event(target.id,null,'A temporary recovery code was used to sign in to your account. Contact your admin if this was unexpected.');
+  return target;
+}
+
+export function mountAdmin(api,db,reminders,photos,event,clock=()=>new Date()){
   const router=express.Router();
   router.use(async(req,res,next)=>{
     res.set('Cache-Control','private, no-store');
     const authorized=isAdmin(req.user);
-    const operation=req.method==='PATCH'&&/^\/users\/[^/]+\/(?:username|profile)$/.test(req.path)?'edit user profile':
+    const operation=req.path.endsWith('/recovery-code')?'manage temporary recovery':
+      req.method==='PATCH'&&/^\/users\/[^/]+\/(?:username|profile)$/.test(req.path)?'edit user profile':
       req.path.startsWith('/batches/')?(req.method==='POST'?'confirm batch':'view batch'):
       ({'/ledger':'view ledger','/preview':'preview batch','/reminder-recipients':'list reminder recipients','/history':'view history','/users':'search registered users'}[req.path]||'unknown operation');
     await audit(db,req.user.id,authorized?'admin access':'admin access denied',{operation});
@@ -288,6 +304,35 @@ export function mountAdmin(api,db,reminders,photos,event){
     const users = await db.many('users',filter,{projection:{...personFields,photo_version:1},sort:{name:1,id:1},skip:page*25,limit:26});
     res.json({users:users.slice(0,25).map(({id,name,username,photo_version})=>({id,name,username,...photoFields({photo_version})})),more:users.length>25});
   });
+  async function manageCode(req,res){
+    const actor=req.user.id,subject=req.params.id;
+    const revoke=req.method==='DELETE';
+    if(req.body?.accountId!==subject)fail(400,'Confirm the selected account.');
+    if(!revoke&&(await db.rateLimit('admin-recovery:'+actor)).count>5)
+      fail(429,'Please wait a minute before generating another code.');
+    const response=await db.transaction(async()=>{
+      const authorized=await db.update('users',{id:actor,claimed:true,email_verified:true,is_admin:true},{$inc:{admin_recovery_revision:1}});
+      if(!authorized.matchedCount)fail(403,'Admin access required.');
+      const target={id:subject,claimed:true};
+      if(revoke){
+        if(typeof req.body.issueId!=='string')fail(400,'Missing code reference.');
+        const result=await db.update('users',{...target,'admin_recovery.id':req.body.issueId},{$unset:{admin_recovery:1}});
+        if(!result.matchedCount)fail(409,'That code was already used, revoked or replaced.');
+        await audit(db,actor,'temporary recovery code revoked',{subject});
+        return {revoked:true};
+      }
+      const recoveryCode='PD-'+randomBytes(24).toString('base64url');
+      const issueId=randomUUID(),expiresAt=new Date(clock().getTime()+15*60000);
+      const result=await db.update('users',target,{$set:{admin_recovery:{id:issueId,issuer:actor,digest:hash(recoveryCode),expiresAt}}});
+      if(!result.matchedCount)fail(404,'Registered user not found.');
+      await audit(db,actor,'temporary recovery code issued',{subject});
+      await event(subject,null,'An admin created a one-time sign-in code for your account. It expires in 15 minutes. If unexpected, create a new recovery code in Profile to cancel it.');
+      return {recoveryCode,issueId,expiresAt};
+    });
+    res.json(response);
+  }
+  router.post('/users/:id/recovery-code',manageCode);
+  router.delete('/users/:id/recovery-code',manageCode);
   router.put('/users/:id/photo',photoBody,(req,res)=>photos.write(req,res,req.params.id,true));
   router.delete('/users/:id/photo',(req,res)=>photos.write(req,res,req.params.id,true));
   router.patch(['/users/:id/username','/users/:id/profile'],async(req,res)=>{

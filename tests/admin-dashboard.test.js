@@ -21,6 +21,7 @@ test('admin dashboard previews, confirms explicitly and distinguishes acceptance
     if(url.includes('/admin/users?'))return Response.json({users:[
       {id:'bob-first',name:'Bob',username:'bob'},{id:'bob-second',name:'Bob',username:'other_bob'}
     ],more:false});
+    if(url.endsWith('/admin/users/bob-second/recovery-code'))return Response.json({recoveryCode:'fake-code',expiresAt:new Date(Date.now()+900000),issueId:'test-only'});
     if(url.endsWith('/admin/users/bob-second/profile'))return Response.json({id:'bob-second',name:'Robert',username:'new_bob'});
     if(url.endsWith('/reminder-recipients'))return Response.json({rows:[
       {user:'bob',name:'Bob',total:35000},{user:'sam',name:'Sam',total:1000,reason:'WhatsApp is unlinked'}]});
@@ -46,6 +47,7 @@ test('admin dashboard previews, confirms explicitly and distinguishes acceptance
   assert.equal(dinner.open,true);
   assert.match(dinner.querySelector('.admin-debts').textContent,/Bob → Ali.*Awaiting confirmation/);
   assert.equal(requests.filter(([,m])=>m==='POST').length,0);
+  fireEvent.click(screen.getByRole('button',{name:'Reminders'}));
   fireEvent.click(screen.getByRole('button',{name:'Remind everyone'}));
   await screen.findByText('Review before sending');
   assert.deepEqual(requests.find(([url])=>url.endsWith('/preview'))[2],{});
@@ -64,8 +66,22 @@ test('admin dashboard previews, confirms explicitly and distinguishes acceptance
   fireEvent.click(screen.getByRole('button',{name:'Refresh results'}));
   await waitFor(()=>assert.equal(screen.getByRole('button',{name:'Refresh results'}).disabled,false));
   assert.equal(requests.filter(([url])=>url.endsWith('/confirm')).length,1);
-  fireEvent.click(screen.getByText('Manage user profiles'));
+  fireEvent.click(screen.getByRole('button',{name:'People'}));
   fireEvent.click(await screen.findByRole('button',{name:/other_bob/}));
+  let copied;
+  const previous=Object.getOwnPropertyDescriptor(navigator,'clipboard');
+  Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{copied=value;}}});
+  t.after(()=>{if(previous)Object.defineProperty(navigator,'clipboard',previous);else delete navigator.clipboard;});
+  fireEvent.click(screen.getByText('Generate recovery code'));
+  assert.ok(!requests.some(([url])=>url.endsWith('/recovery-code')));
+  fireEvent.click(screen.getByText('Confirm and generate'));
+  fireEvent.click(await screen.findByText('Copy recovery code'));
+  assert.equal(copied,'fake-code');
+  assert.deepEqual(requests.find(([url])=>url.endsWith('/recovery-code')),['/api/admin/users/bob-second/recovery-code','POST',{accountId:'bob-second'}]);
+  fireEvent.click(screen.getByText('Revoke code'));
+  await screen.findByText('Code revoked.');
+  assert.equal(screen.queryByDisplayValue('fake-code'),null);
+  fireEvent.click(screen.getByText('Display name and username'));
   fireEvent.change(screen.getByRole('textbox',{name:'Display name'}),{target:{value:'Robert'}});
   fireEvent.change(screen.getByRole('textbox',{name:'Username'}),{target:{value:'New_Bob'}});
   fireEvent.click(screen.getByRole('button',{name:'Save profile names'}));

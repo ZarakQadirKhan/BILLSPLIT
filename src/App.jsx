@@ -505,7 +505,7 @@ export default function App({voiceServices}={}) {
         {user&&<header className="topbar">
           <button className="icon-button" disabled={!user} aria-label="Open menu" aria-haspopup="dialog" aria-expanded={modal?.type==='navigation'} onClick={()=>setModal({type:'navigation'})}><Menu/></button>
           {route.screen==='overview' && <span className="paisay-wordmark" aria-label="Paisay Dou"><span>Paisay Dou</span><b aria-hidden="true">$</b></span>}
-          {view==="payments"?<h1 className="payments-title">Your payments</h1>:<span className="breadcrumb">
+          {view==="payments"?<h1 className="payments-title">Your payments</h1>:view==="admin"?<strong> Paisay Dou </strong>:<span className="breadcrumb">
             Your space <ChevronRight size={14} />{" "}
             {editor
               ? "New bill"

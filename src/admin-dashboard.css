@@ -25,3 +25,46 @@
 .admin-recipient span { min-width: 0; overflow-wrap: anywhere; }
 .admin-recipient small { display: block; }
 .admin-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.admin-dashboard {
+  --admin-accent:#4524c8;--admin-line:#dbd5ed;--admin-soft:#f0ebff;--admin-muted:#625d77;
+  width:min(100%,850px);margin-inline:auto;overflow-wrap:anywhere;
+  font-family:'DM Sans Variable',system-ui,sans-serif;
+}
+html[data-theme=dark] .admin-dashboard {
+  --admin-accent:#c9baff;--admin-line:#4c4664;--admin-soft:#322953;--admin-muted:#c5bfda;
+}
+.admin-dashboard h1 {font-size:clamp(1.65rem,6vw,2.3rem);letter-spacing:-.05em;margin:0 0 18px}
+.admin-dashboard h2 {font-size:1.22rem;letter-spacing:-.03em;margin:0 0 16px}
+.admin-dashboard .card {padding:clamp(14px,4vw,26px);border-radius:20px;min-width:0}
+.admin-tabs {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:5px;background:var(--admin-soft);border-radius:18px;margin-bottom:16px}
+.admin-tabs button {min-height:64px;padding:5px 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;color:var(--admin-muted);background:transparent;border:none;border-radius:14px;font-weight:700;font-size:clamp(.66rem,3vw,.92rem)}
+html[data-theme] .admin-tabs button[aria-pressed=true] {color:white;background:#5732db;box-shadow:0 3px 8px #29105e26}
+.admin-dashboard .form-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:12px;margin-top:14px}
+.admin-dashboard :is(label,input,select,button,details,textarea) {min-width:0;max-width:100%}
+.admin-dashboard .button {white-space:normal;line-height:1.3;min-height:46px}
+.admin-dashboard .admin-photo-list .button {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;width:100%;padding:12px;gap:12px;border-radius:15px;color:inherit}
+.admin-dashboard .admin-photo-list .button:hover {background:var(--admin-soft)}
+.admin-photo-list small,.admin-person-head small,.admin-log small {display:block;color:var(--admin-muted);font-weight:450;margin-top:3px}
+.admin-person-head {display:flex;align-items:center;gap:14px;padding:14px 0 22px}
+.admin-person-head .avatar {--avatar-size:58px}
+.admin-person-head h3,.admin-recovery h3 {font-size:1.12rem;margin:0}
+.admin-person-head strong {color:var(--admin-accent);font-size:.93rem}
+.admin-recovery {background:var(--admin-soft);border-radius:17px;padding:16px;display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-bottom:18px}
+.admin-recovery h3 {display:flex;gap:8px;align-items:center}
+.admin-recovery p {margin:0;font-size:.94rem;line-height:1.5}
+.admin-recovery textarea {font:1rem/1.4 monospace;overflow-wrap:anywhere;resize:none;min-height:5rem}
+.admin-person details,.admin-log,.admin-debts li {border-top:1px solid var(--admin-line)}
+.admin-dashboard summary {cursor:pointer;font-weight:650}
+.admin-dashboard details:not(.admin-bill)>summary {padding-block:16px}
+.admin-log {padding-block:14px}
+.admin-log strong {display:block;text-transform:capitalize}
+.admin-reminder-actions .button {flex:1 1 140px}
+.admin-dashboard .admin-recipient {display:grid;grid-template-columns:22px 1fr;gap:12px;padding:12px 0;border-top:1px solid var(--admin-line)}
+.admin-dashboard .admin-recipient input {accent-color:#5732db;width:21px;min-height:0;height:21px}
+.admin-dashboard .admin-recipient small {margin-top:4px;color:var(--admin-muted)}
+.admin-bill-total {max-width:54%;white-space:normal;text-align:right;overflow-wrap:anywhere}
+.admin-debts dl div {flex-wrap:wrap}
+.admin-debts dd {margin-left:auto}
+html[data-theme=dark] .admin-bill-settled {background:#123c34;border-color:#2e7966;color:#b5f7d9}
+@media(min-width:600px){.admin-tabs button {flex-direction:row;gap:9px;min-height:48px}}

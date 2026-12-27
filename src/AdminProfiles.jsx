@@ -1,3 +1,6 @@
+import {Avatar} from './Avatar.jsx';
+import AdminRecovery from './AdminRecovery.jsx';
+import {ArrowLeft,ChevronRight} from 'lucide-react';
 import React,{useEffect,useState} from 'react';
 import {request} from './api.js';
 import ProfilePhotoEditor from './ProfilePhotoEditor.jsx';
@@ -74,15 +77,31 @@ export default function AdminProfiles({onSaved}) {
     return onSaved?.();
   }
 
+  if(selected)return <div className="admin-person">
+    <button className="text-button" onClick={()=>setSelected(null)}><ArrowLeft size={18}/>All profiles</button>
+    <div className="admin-person-head"><Avatar person={selected}/><div>
+      <h3>{selected.name}</h3>{selected.username&&<strong>@{selected.username}</strong>}
+      <small>Account ID · {selected.id}</small>
+    </div></div>
+    <AdminRecovery key={selected.id} person={selected} path={selectedPath}/>
+    <details><summary>Display name and username</summary>
+      <ProfileIdentityEditor key={selected.id} person={selected} path={selectedPath}
+        onSaved={fields=>updateSelected(selected.id,fields)}/>
+    </details>
+    <details><summary>Profile picture</summary>
+      <ProfilePhotoEditor key={'photo:'+selected.id} person={selected} path={selectedPath+'/photo'}
+        onSaved={photoVersion=>updateSelected(selected.id,{photoVersion})}/>
+    </details>
+  </div>;
   return <div>
     <label>Search registered users<input type="search" value={query} onChange={e=>{
       setResult(null);setQuery(e.target.value);setPage(0);
-    }} placeholder="Name, username or account ID"/></label>
+    }} placeholder="Name, @username or ID"/></label>
     {error && <p className="inline-error" role="alert">{error}</p>}
     <div className="admin-photo-list">
       {result?.users.map(person=><button key={person.id} type="button" className="button"
-        aria-pressed={selected?.id===person.id} onClick={()=>setSelected(person)}>
-        {person.name} {person.username && `(@${person.username})`}<br/><small>{person.id}</small>
+        onClick={()=>setSelected(person)}>
+        <Avatar person={person}/><span>{person.name}<small>{person.username?'@'+person.username:person.id}</small></span><ChevronRight size={18}/>
       </button>)}
       {result && !result.users.length && <p>No matching registered users.</p>}
     </div>
@@ -90,11 +109,6 @@ export default function AdminProfiles({onSaved}) {
       <button className="button" disabled={!page} onClick={()=>{setResult(null);setPage(page-1);}}>Previous users</button>
       <button className="button" disabled={!result?.more} onClick={()=>{setResult(null);setPage(page+1);}}>Next users</button>
     </div>}
-    {selected && <div><h3>{selected.name} {selected.username && `(@${selected.username})`}</h3>
-      <ProfileIdentityEditor key={selected.id} person={selected} path={selectedPath}
-        onSaved={fields=>updateSelected(selected.id,fields)}/>
-      <ProfilePhotoEditor key={'photo:'+selected.id} person={selected} path={selectedPath+'/photo'}
-        onSaved={photoVersion=>updateSelected(selected.id,{photoVersion})}/>
-    </div>}
+
   </div>;
 }

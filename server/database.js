@@ -15,6 +15,7 @@ export async function openDatabase(_directory, options = {}) {
     await mongo.collection('group_plans').createIndex({members:1,status:1});
     await mongo.collection('participant_aliases').createIndex({owner:1,name:1});
     await mongo.collection('users').createIndex({ username: 1 }, { unique: true, partialFilterExpression: { username: { $type: 'string' } } });
+    await mongo.collection('users').createIndex({'admin_recovery.digest':1},{unique:true,sparse:true});
     await mongo.collection('users').createIndex({ recovery_hash: 1 }, { unique: true, partialFilterExpression: { recovery_hash: { $type: 'string' } } });
     await mongo.collection('guests').createIndex({owner_id:1});
     await mongo.collection('contacts').createIndex({ owner_id: 1, person_id: 1 }, { unique: true });

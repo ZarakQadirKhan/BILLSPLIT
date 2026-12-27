@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {offlineServer} from './helpers/offline-server.js';
+
+test('temporary recovery is scoped, private, replaceable and single-use under concurrent sign-ins',async t=>{
+  let time=Date.now();
+  const s=await offlineServer({clock:()=>new Date(time)});
+  t.after(()=>s.close());
+  for(const id of ['admin','alice','bob'])await s.user(id);
+  await s.db.update('users',{id:'admin'},{$set:{is_admin:true}});
+  await s.db.insert('users',{id:'invite',claimed:false});
+  const issue=(id='alice',actor='admin')=>s.call('/admin/users/'+id+'/recovery-code',actor,{accountId:id});
+  const redeem=code=>s.call('/recover','',{code});
+  const revoke=issueId=>fetch(s.base+'/api/admin/users/alice/recovery-code',{method:'DELETE',headers:{Authorization:'Bearer admin','Content-Type':'application/json'},body:JSON.stringify({accountId:'alice',issueId})});
+  assert.equal((await issue('alice','bob')).status,403);
+  assert.equal((await issue('alice','')).status,401);
+  assert.equal((await issue('invite')).status,404);
+  const first=(await issue()).data;
+  assert.ok(first.recoveryCode);
+  const second=(await issue()).data;
+  assert.equal((await redeem(first.recoveryCode)).status,401);
+  assert.equal((await revoke(first.issueId)).status,409);
+  const results=await Promise.all([redeem(second.recoveryCode),redeem(second.recoveryCode)]);
+  assert.deepEqual(results.map(r=>r.status).sort(),[200,401]);
+  assert.equal(results.find(r=>r.status===200).data.user.id,'alice');
+  assert.equal((await redeem('offline-test-alice')).status,200);
+  const third=(await issue()).data;
+  const revoked=await revoke(third.issueId);
+  assert.equal(revoked.status,200);
+  assert.match(revoked.headers.get('cache-control'),/no-store/);
+  assert.equal((await redeem(third.recoveryCode)).status,401);
+  const fourth=(await issue()).data;
+  const history=(await s.call('/admin/history','admin')).data;
+  assert.ok(history.audit.some(a=>a.subject==='alice'&&a.action==='temporary recovery code used'));
+  const events=await s.db.many('events',{user_id:'alice'});
+  assert.ok(events.some(e=>e.message.includes('used to sign in')));
+  const data=JSON.stringify([events,history,await s.db.many('users',{}),await s.call('/state','alice'),await s.call('/admin/users','admin')]);
+  for(const row of [first,second,third,fourth])assert.equal(data.includes(row.recoveryCode),false);
+  time+=15*60000;
+  assert.equal((await redeem(fourth.recoveryCode)).status,401);
+  assert.equal((await issue()).status,429);
+});
+
+test('owner rotation or loss of issuer privileges invalidates unredeemed codes',async t=>{
+  const s=await offlineServer();
+  t.after(()=>s.close());
+  await s.user('admin');await s.user('alice');
+  await s.db.update('users',{id:'admin'},{$set:{is_admin:true}});
+  const issue=async()=>(await s.call('/admin/users/alice/recovery-code','admin',{accountId:'alice'})).data.recoveryCode;
+  const code=await issue();
+  assert.ok(code);
+  await s.call('/recovery-code','alice',{});
+  assert.equal((await s.call('/recover','',{code})).status,401);
+  const another=await issue();
+  assert.ok(another);
+  await s.db.update('users',{id:'admin'},{$set:{is_admin:false}});
+  assert.equal((await s.call('/recover','',{code:another})).status,401);
+});

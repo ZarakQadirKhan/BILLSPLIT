@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Monitor, Sun, Moon } from "lucide-react";
 export default function Appearance() {
   const [choice, set] = useState(
-    document.documentElement.dataset.appearance || "system",
+    document.documentElement.dataset.appearance || "dark",
   );
   function change(value) {
     set(value);

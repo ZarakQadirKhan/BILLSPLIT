@@ -109,6 +109,10 @@ export default function App({voiceServices}={}) {
   const [invite, setInvite] = useState(null),
     [filter, setFilter] = useState("all"),
     [search, setSearch] = useState("");
+  // Reveal cached Home immediately, even if the network refresh is still running.
+  useEffect(()=>{
+    if(!loading)window.dispatchEvent(new window.Event('paisay-ready'));
+  },[loading]);
   const [syncing,setSyncing]=useState(false);
   const retry=useRef({step:0,busy:false});
   const [retryStep,setRetryStep]=useState(0);

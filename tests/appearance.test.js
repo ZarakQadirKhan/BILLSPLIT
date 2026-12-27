@@ -40,7 +40,7 @@ test("Appearance defaults to dark and respects saved choices before React mounts
 
 test('startup overlaps a one-use session request with animation, and allows early dismissal',async()=>{
   const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
-  for(const mode of ['normal','skip','reduced']){
+  for(const mode of ['normal','skip','reduced','slow','stalled']){
     const {window:w}=new JSDOM(page,{url:'https://example.test',runScripts:'outside-only'});
     const media=new w.EventTarget();
     media.matches=mode==='reduced';
@@ -48,7 +48,9 @@ test('startup overlaps a one-use session request with animation, and allows earl
     w.localStorage.setItem('tab-together-session','sample');
     w.AbortSignal=AbortSignal;
     const calls=[],timers=[];
-    w.fetch=async(...args)=>{calls.push(args);return 'response';};
+    let resolve;
+    const response=new Promise(r=>{resolve=r;});
+    w.fetch=(...args)=>{calls.push(args);return response;};
     w.requestAnimationFrame=fn=>fn();
     w.setTimeout=(fn,ms)=>timers.push({fn,ms});
     const [init,launch]=w.document.querySelectorAll('script:not([type])');
@@ -56,14 +58,26 @@ test('startup overlaps a one-use session request with animation, and allows earl
     assert.equal(calls.length,1);
     assert.equal(calls[0][0],'/api/state');
     assert.equal(calls[0][1].cache,'no-store');
-    assert.equal(await w.takeLaunchState(mode==='skip'?'new-session':'sample'),mode==='skip'?undefined:'response');
+    const pending=w.takeLaunchState(mode==='skip'?'new-session':'sample');
+    if(mode==='skip')assert.equal(pending,undefined);
+    if(mode==='normal'){
+      resolve('response');
+      assert.equal(await pending,'response');
+    }
     assert.equal(w.takeLaunchState,undefined);
     w.eval(launch.textContent);
     w.dispatchEvent(new w.Event('paisay-ready'));
     if(mode!=='reduced'){
       assert.ok(w.document.querySelector('#root[inert]'));
       if(mode==='skip')w.document.querySelector('#launch').click();
-      else timers.find(t=>t.ms===1500).fn();
+      else {
+        timers.find(t=>t.ms===3000).fn();
+        if(mode==='slow'||mode==='stalled'){
+          assert.ok(w.document.querySelector('#root[inert]'));
+          if(mode==='slow'){resolve('response');await pending;}
+          else timers.find(t=>t.ms===5000).fn();
+        }
+      }
     }
     assert.equal(w.document.querySelector('#root[inert]'),null);
     assert.equal(w.document.documentElement.hasAttribute('data-launch'),false);

@@ -24,6 +24,11 @@
      const pending=fetch('/api/state',{
        headers:{Authorization:'Bearer '+session},cache:'no-store',signal:AbortSignal.timeout(12000)
      }).catch(()=>null);
+     document.documentElement.setAttribute('data-connecting','');
+     pending.then(()=>{
+       document.documentElement.removeAttribute('data-connecting');
+       window.dispatchEvent(new Event('paisay-launch-response'));
+     });
      window.takeLaunchState=current=>{
        delete window.takeLaunchState;
        return current===session?pending:undefined;
@@ -56,7 +61,7 @@ html[data-theme=dark] #launch {
 }
 #launch:after {transform:rotate(-21deg);left:-2%;bottom:-20%}
 #launch .launch-art {position:relative;width:min(100vw,55vh,440px);font-size:min(1vw,.55vh,4.4px);transform:translateY(-8%)}
-#launch .coin {width:34em;display:block;margin:auto;filter:drop-shadow(0 3em 2em #2a096643);animation:coin-drop 1.07s both}
+#launch .coin {width:34em;display:block;margin:auto;filter:drop-shadow(0 3em 2em #2a096643);animation:coin-drop 1.2s backwards,coin-flip .9s 1.2s ease-in-out infinite}
 #launch b {display:block;font-size:13.4em;letter-spacing:-.075em;margin-top:.37em;font-weight:950;line-height:1.08;animation:launch-in .42s .55s both}
 #launch .launch-quote {display:block;font-size:4.45em;letter-spacing:-.025em;font-weight:600;margin:.8em auto 0;line-height:1.3;width:88%;text-wrap:balance;animation:launch-in .36s .88s both}
 #launch .spark {position:absolute;top:3em;left:22%;width:5em;fill:white;animation:launch-pop .54s .56s both}
@@ -70,9 +75,14 @@ html[data-theme=dark] #launch {
   90% {transform:translateY(-5%) rotate(2deg)}
   100% {transform:none}
 }
+@keyframes coin-flip {
+  0% {transform:perspective(600px) rotateY(0deg)}
+  50% {transform:perspective(600px) rotateY(180deg)}
+  100% {transform:perspective(600px) rotateY(360deg)}
+}
 @keyframes launch-in {from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
 @keyframes launch-pop {0%{transform:scale(0) rotate(-50deg)}55%{transform:scale(1.35)}100%{transform:scale(1)}}
-@media(prefers-reduced-motion:reduce){#launch .launch-art > *{animation:none}}
+@media(prefers-reduced-motion:reduce){#launch .launch-art > *{animation:none!important}}
 </style></head><body>
 <div id="launch" role="status" aria-label="Opening Paisay Dou">
   <div class="launch-art" aria-hidden="true">
@@ -94,9 +104,15 @@ html[data-theme=dark] #launch {
   document.querySelector('#launch .launch-quote').textContent=quotes[Math.floor(Math.random()*quotes.length)];
   const splash=document.getElementById('launch');
   const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let ready=false,finished=reduced;
+  let ready=false,finished=false,skipRequested=reduced,closed=false;
+  let minimum,limit;
   function reveal(){
-    if(!ready||!finished)return;
+    if(closed||!ready)return;
+    if(!skipRequested&&(!finished||document.documentElement.hasAttribute('data-connecting')))return;
+    closed=true;
+    clearTimeout(minimum);
+    clearTimeout(limit);
+    window.removeEventListener('paisay-launch-response',reveal);
     window.removeEventListener('keydown',skip);
     splash.removeEventListener('click',skip);
     document.getElementById('root').removeAttribute('inert');
@@ -106,15 +122,20 @@ html[data-theme=dark] #launch {
     setTimeout(()=>splash.remove(),200);
   }
   function skip(){
-    if(finished)return;
-    finished=true;
+    skipRequested=true;
     reveal();
   }
   window.addEventListener('paisay-ready',()=>{ready=true;reveal();},{once:true});
   if(!reduced){
     splash.addEventListener('click',skip);
     window.addEventListener('keydown',skip);
-    requestAnimationFrame(()=>setTimeout(skip,1500));
+    window.addEventListener('paisay-launch-response',reveal);
+    requestAnimationFrame(()=>{
+      if(closed)return;
+      minimum=setTimeout(()=>{finished=true;reveal();},3000);
+      // Keep cached Home accessible even when the first network request stalls.
+      limit=setTimeout(skip,5000);
+    });
   }
 })();
 </script>

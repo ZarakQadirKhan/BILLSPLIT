@@ -209,3 +209,32 @@ html[data-theme="dark"] .app-shell.wallet {
   .wallet .friend-balance > .pay-actions,.wallet .friend-balance > .button {grid-column:2;grid-row:1;}
   .wallet .friend-balance > :is(.notice,.offset-note) {grid-column:1/-1;}
 }
+
+.pay-options {display:flex;align-items:center;}
+.pay-options .text-button {flex:1;min-width:0;padding-inline:3px;}
+.pay-options .text-button + .text-button {border-left:1px solid var(--wallet-rule,#cec8e2);border-radius:0;}
+.pay-actions.bill-picker {gap:8px;grid-template-columns:minmax(0,1fr);}
+.pick-heading {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:.92rem;}
+.pay-actions .pick-heading .text-button {width:auto;padding-inline:0;}
+.bill-picker .pick-bill {
+  display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:center;
+  border:1px solid var(--wallet-rule,#ccc6df);border-radius:14px;min-height:60px;
+  padding:10px 12px;margin:0;cursor:pointer;color:inherit;font-size:.96rem;
+}
+.bill-picker .pick-bill.picked {
+  background:color-mix(in srgb,var(--wallet-action,#7351e7) 10%,transparent);
+  border-color:var(--wallet-action,#7351e7);
+}
+.bill-picker .pick-bill input {width:21px;height:21px;min-height:0;margin:0;accent-color:#5931dc;}
+.pick-bill span {overflow-wrap:anywhere;line-height:1.25;}
+.pick-bill small {display:block;margin-top:4px;color:var(--wallet-soft,#6c6480);font-weight:400;}
+.pick-bill strong {font-variant-numeric:tabular-nums;overflow-wrap:anywhere;text-align:right;max-width:35vw;}
+.bill-picker .button.primary {margin-top:6px;}
+@media(max-width:380px){
+  .wallet .pay-actions .text-button {font-size:.88rem;}
+  .bill-picker .pick-bill {gap:8px;padding:9px;font-size:.9rem;}
+}
+@media(min-width:800px){
+  .wallet .friend-balance > .pay-actions.bill-picker {grid-column:1/-1;grid-row:auto;}
+  .wallet .pay-actions .pay-options .text-button {font-size:.86rem;}
+}

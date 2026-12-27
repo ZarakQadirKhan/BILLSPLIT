@@ -4,7 +4,7 @@ import { ArrowRight, ArrowUpRight, ArrowDownLeft, CheckCheck, Hourglass, History
 import { calculate,money } from '../shared/calculations.js';
 import { payableAmount, pendingAmount, externalConfirmedAmount, mutualOffsetAmount, repaymentCard } from '../shared/payments.js';
 import OffsetHistory, {OffsetSummary} from './SmartOffset.jsx';
-import { Avatar, Badge, Empty } from './ui.jsx';
+import { Avatar, Badge, Empty, shortDate } from './ui.jsx';
 import './payments-layout.css';
 
 const compactMoney=cents=>money(cents).replace(/\.00$/,'');
@@ -109,7 +109,46 @@ export function combinedBalance(rows,bills){
     amount:rows.reduce((sum,d)=>sum+payableAmount(d),0),paid_amount:0,offset_amount:0,pending_amount:0,status:'assigned'};
 }
 
-export function GroupedBalances({compact=false,sending=[],onQuickPaid,debts,user,person,bills,filter,onOpen,onPaid,onReceived,onOffsets,offline=false}) {
+function BillPicker({rows,bills,name,busy,onCancel,onSubmit}) {
+  const [selected,setSelected]=useState([]);
+  const byBill=new Map();
+  for(const row of rows){
+    if(!byBill.has(row.bill_id))byBill.set(row.bill_id,[]);
+    byBill.get(row.bill_id).push(row);
+  }
+  const choices=[...byBill].map(([id,entries])=>{
+    const bill=bills.find(b=>b.id===id);
+    // A refreshed balance or a new debt on a bill must be selected again.
+    const key=JSON.stringify([id,entries.map(d=>[d.id,d.revision,payableAmount(d)])]);
+    return {key,bill,entries,amount:entries.reduce((n,d)=>n+payableAmount(d),0)};
+  });
+  const chosen=choices.filter(c=>selected.includes(c.key));
+  const all=chosen.length===choices.length;
+  const picked=chosen.flatMap(c=>c.entries);
+  const total=chosen.reduce((n,c)=>n+c.amount,0);
+  return <div className="pay-actions bill-picker" role="group" aria-label={'Select bills for '+name}>
+    <div className="pick-heading">
+      <strong aria-live="polite">{chosen.length} of {choices.length} selected</strong>
+      <button className="text-button" onClick={()=>setSelected(all?[]:choices.map(c=>c.key))}>{all?'Deselect all':'Select all'}</button>
+    </div>
+    {choices.map(({key,bill,amount})=>{
+      const checked=selected.includes(key);
+      return <label key={key} className={'pick-bill'+(checked?' picked':'')}>
+        <input type="checkbox" checked={checked} onChange={()=>setSelected(checked?selected.filter(k=>k!==key):[...selected,key])}/>
+        <span>{bill?.title||'Shared bill'}{bill?.date&&<small>{shortDate(bill.date)}</small>}</span>
+        <strong>{money(amount)}</strong>
+      </label>;
+    })}
+    <button className="button primary" disabled={busy||!total||picked.length>100}
+      onClick={()=>{onSubmit(combinedBalance(picked,bills));onCancel();}}>
+      {picked.length>100?'Select fewer bills':total?'I’ve paid '+money(total):'Choose bills to continue'}
+    </button>
+    <button className="text-button" onClick={onCancel}>Cancel</button>
+  </div>;
+}
+
+export function GroupedBalances(props) {
+  const {debts,user,filter,sending=[]}=props;
   const incoming=filter==='owed',groups=new Map();
   for(const d of debts) {
     if(d[incoming?'creditor_id':'debtor_id']!==user.id||!payableAmount(d)) continue;
@@ -118,14 +157,20 @@ export function GroupedBalances({compact=false,sending=[],onQuickPaid,debts,user
   }
   if(!groups.size&&sending.length&&!incoming)return null;
   if(!groups.size)return <Empty icon={CheckCheck} title={incoming?'No outstanding payments here':'Nothing to pay'} text="Payments awaiting approval are shown separately."/>;
-  return <div className="balance-list">{[...groups].map(([other,rows])=>{
+  return <div className="balance-list">{[...groups].map(([other,rows])=>
+    <FriendBalance key={other} {...props} other={other} rows={rows} incoming={incoming} busy={props.offline||sending.length>0}/>
+  )}</div>;
+}
+
+function FriendBalance({other,rows,compact,busy,onQuickPaid,debts,user,person,bills,incoming,onOpen,onPaid,onReceived,onOffsets,offline}){
+    const [selecting,setSelecting]=useState(false);
+    const breakdown=React.useRef(null);
     const amount=rows.reduce((sum,d)=>sum+payableAmount(d),0);
     const otherPerson=person(other);
     const group=combinedBalance(rows,bills);
-    const busy=offline||sending.length>0;
     const count=new Set(rows.map(d=>d.bill_id)).size;
-    return <section className="balance-entry friend-balance" key={other}>
-      <details className="person-breakdown">
+    return <section className="balance-entry friend-balance">
+      <details ref={breakdown} className="person-breakdown">
         <summary className="payment-person-row">
           <Avatar person={otherPerson}/>
           <span className="row-description"><strong>{otherPerson.name}</strong>
@@ -138,12 +183,16 @@ export function GroupedBalances({compact=false,sending=[],onQuickPaid,debts,user
       {rows.some(d => d.last_rejected_at) && <p className="notice">A payment wasn’t confirmed. The unpaid amount is back here; its original clock continues.</p>}
       {!incoming&&!offline&&<TransferDetails person={otherPerson}/>}
       {incoming?onReceived&&<button className="button primary" disabled={offline} onClick={()=>onReceived(group)}>Mark as paid</button>:
+        selecting?<BillPicker rows={rows} bills={bills} name={otherPerson.name} busy={busy}
+          onSubmit={onQuickPaid||onPaid} onCancel={()=>setSelecting(false)}/>:
         <div className="pay-actions">
           <button className="button primary" disabled={busy} onClick={()=>(onQuickPaid||onPaid)(group)}>I’ve paid {compact?compactMoney(amount):money(amount)}</button>
-          <button className="text-button" disabled={busy} onClick={()=>onPaid(group)}>Partial payment{!compact&&count>1?' or choose bills':''}</button>
+          <div className="pay-options">
+            {count>1&&<button className="text-button" disabled={busy} onClick={()=>{breakdown.current.open=false;setSelecting(true);}}>Select bills</button>}
+            <button className="text-button" disabled={busy} onClick={()=>onPaid(group)}>Partial payment</button>
+          </div>
         </div>}
     </section>;
-  })}</div>;
 }
 
 export function ReviewDeadline({deadline}){

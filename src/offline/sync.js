@@ -67,6 +67,7 @@ export async function syncOutbox({store=offlineStore,fetcher=globalThis.fetch,lo
    }
    // Only terminal lightweight metadata expires, never unsent payloads.
    await store.transaction(['outbox'],async(t,r)=>{for(const row of await r(t('outbox').index('userId').getAll(auth.userId)))if(['sent','cancelled'].includes(row.status)&&row.updatedAt<now()-30*86400000)await r(t('outbox').delete(row.id));});
+   return {idle:rows.length===0};
   }finally{await store.release(owner);}
  }
  return locks?.request?locks.request('paisay-sync-v1',{ifAvailable:true},lock=>lock?work():undefined):work();

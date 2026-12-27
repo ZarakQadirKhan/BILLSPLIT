@@ -181,6 +181,13 @@ export async function createApi(dataDirectory, options = {}) {
     const person = await getUser(invite.person_id), owner = await getUser(invite.owner_id);
     res.json({ name: person.name, invitedBy: owner.name });
   });
+  api.post('/username-availability', async (req,res)=>{
+    res.set('Cache-Control','no-store');
+    const limit=await db.rateLimit('username-check:'+hash(req.ip||'unknown'));
+    if(limit.count>30)fail('Please wait before checking another username.',429);
+    const username=normalizeUsername(req.body?.username);
+    res.json({available:!(await db.one('users',{username}))});
+  });
   api.post('/register', limited, async (req, res) => {
     if (req.user) fail('This device already has a profile.');
     const name = clean(req.body?.name, 60), username = normalizeUsername(req.body?.username); if (!name) fail('Enter your name.');

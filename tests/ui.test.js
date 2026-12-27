@@ -603,6 +603,30 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       assert.equal(screen.queryByRole('heading',{name:'Link your WhatsApp to continue'}),null);
       assert.ok(screen.getByRole('heading',{name:'Keep your recovery code safe'}));
       assert.equal(localStorage.getItem('tab-together-session'),'synthetic-test-session');
+      const press=name=>fireEvent.click(screen.getByRole('button',{name}));
+      press('Close dialog');
+      assert.equal(screen.getByLabelText('Recovery code').value,'synthetic-recovery');
+      assert.ok(screen.getByRole('button',{name:'Continue'}).disabled);
+      fireEvent.click(screen.getByLabelText('I’ve saved my code somewhere safe'));
+      press('Continue');
+      await screen.findByText('Make it yours');
+      press(/Try a practice bill/);
+      press('Scan sample receipt');
+      press('Both of us');
+      assert.match(screen.getByText(/Sam owes you/).textContent,/500.00/);
+      press('Sam only');
+      assert.match(screen.getByText(/Sam owes you/).textContent,/1,000.00/);
+      press('Review split');
+      assert.ok(screen.getByText(/Sam pays you outside/));
+      press('Back to setup');
+      press(/Speak a bill.*example/);
+      assert.ok(screen.getByText(/Recordings go to OpenAI/));
+      press('Back to setup');
+      press(/Profile picture.*recognize/);
+      assert.ok(screen.getByLabelText('Choose profile picture'));
+      press('Back to setup');
+      press('Skip to Home');
+      await waitFor(()=>assert.ok(!screen.queryByText('Make it yours')));
       cleanup();
     } finally { globalThis.fetch=nativeFetch; }
   } finally { cleanup(); await vite.close(); dom.window.close(); }

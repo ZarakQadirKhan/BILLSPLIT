@@ -37,3 +37,36 @@ test("Appearance defaults to dark and respects saved choices before React mounts
   window.close();
   reload.window.close();
 });
+
+test('startup overlaps a one-use session request with animation, and allows early dismissal',async()=>{
+  const page=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  for(const mode of ['normal','skip','reduced']){
+    const {window:w}=new JSDOM(page,{url:'https://example.test',runScripts:'outside-only'});
+    const media=new w.EventTarget();
+    media.matches=mode==='reduced';
+    w.matchMedia=()=>media;
+    w.localStorage.setItem('tab-together-session','sample');
+    w.AbortSignal=AbortSignal;
+    const calls=[],timers=[];
+    w.fetch=async(...args)=>{calls.push(args);return 'response';};
+    w.requestAnimationFrame=fn=>fn();
+    w.setTimeout=(fn,ms)=>timers.push({fn,ms});
+    const [init,launch]=w.document.querySelectorAll('script:not([type])');
+    w.eval(init.textContent);
+    assert.equal(calls.length,1);
+    assert.equal(calls[0][0],'/api/state');
+    assert.equal(calls[0][1].cache,'no-store');
+    assert.equal(await w.takeLaunchState(mode==='skip'?'new-session':'sample'),mode==='skip'?undefined:'response');
+    assert.equal(w.takeLaunchState,undefined);
+    w.eval(launch.textContent);
+    w.dispatchEvent(new w.Event('paisay-ready'));
+    if(mode!=='reduced'){
+      assert.ok(w.document.querySelector('#root[inert]'));
+      if(mode==='skip')w.document.querySelector('#launch').click();
+      else timers.find(t=>t.ms===1500).fn();
+    }
+    assert.equal(w.document.querySelector('#root[inert]'),null);
+    assert.equal(w.document.documentElement.hasAttribute('data-launch'),false);
+    w.close();
+  }
+});

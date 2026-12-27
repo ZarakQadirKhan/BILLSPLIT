@@ -22,9 +22,10 @@ export async function loadState({request,token,store=offlineStore,currentToken=(
 }
 export async function synchronize(){
  const session=typeof localStorage!=='undefined'?localStorage.getItem('tab-together-session'):null;
- await syncOutbox({onChange:async()=>{signal();const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('paisay-offline-v1'):null;channel?.postMessage('changed');channel?.close();}});
+ const outcome=await syncOutbox({onChange:async()=>{signal();const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('paisay-offline-v1'):null;channel?.postMessage('changed');channel?.close();}});
  signal();
  if(!await offlineStore.get('auth','current')&&typeof window!=='undefined'&&localStorage.getItem('tab-together-session')===session){localStorage.removeItem('tab-together-session');window.dispatchEvent(new window.Event('paisay-auth-invalid'));}
+ return outcome?.idle;
 }
 export async function scheduleSync(){
  try{const registration=await navigator.serviceWorker?.getRegistration();await registration?.sync?.register(SYNC_TAG);}catch{}

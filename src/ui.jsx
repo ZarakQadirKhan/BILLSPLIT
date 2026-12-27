@@ -8,7 +8,7 @@ import {
   Plus,
   Copy,
   ShieldCheck,
-  Users,
+  Wallet,
   ArrowRight,
 } from "lucide-react";
 import WhatsAppLink from "./WhatsAppLink.jsx";
@@ -135,6 +135,36 @@ export function Breakdown({ result, compact = false }) {
     </div>
   );
 }
+function useAvailability(value) {
+  const [result,setResult]=useState(null);
+  const name=value.toLowerCase();
+  const valid=/^[a-z0-9_]{3,24}$/.test(name);
+  useEffect(()=>{
+    setResult(null);
+    if(!valid)return;
+    const controller=new AbortController();
+    const timer=setTimeout(async()=>{
+      let status='unknown';
+      const timeout=setTimeout(()=>controller.abort(),5000);
+      try {
+        const response=await fetch('/api/username-availability',{
+          method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({username:name}),signal:controller.signal,cache:'no-store'
+        });
+        if(response.ok){
+          const {available}=await response.json();
+          if(typeof available==='boolean')status=available?'free':'taken';
+        }
+      } catch { /* Registration still checks uniqueness. */ }
+      finally{clearTimeout(timeout);}
+      if(active)setResult({name,status});
+    },400);
+    let active=true;
+    return ()=>{active=false;clearTimeout(timer);controller.abort();};
+  },[valid,name]);
+  return !valid?'invalid':result?.name===name?result.status:'checking';
+}
+
 export function Onboarding({ invite, onSubmit }) {
   const [name, setName] = useState(""),
     [username, setUsername] = useState(""),
@@ -146,29 +176,22 @@ export function Onboarding({ invite, onSubmit }) {
   useEffect(() => {
     if (invite) setName(invite.name);
   }, [invite]);
+  const availability=useAvailability(recover?'':username);
+  const taken=availability==='taken';
   return (
-    <section className="card welcome">
-      <div className="scan-icon">
-        <Users size={30} />
+    <section className="card welcome join-card">
+      <div className="join-banner">
+        <div aria-hidden="true"><Wallet size={30}/><b>$</b></div>
+        <h1>{recover?'Welcome back.':invite?invite.invitedBy+' saved you a seat.':'Let’s split the bill.'}</h1>
+        <p>{recover?'Enter your private code to restore your profile.':'Share a meal, split a ride or keep track of who owes what.'}</p>
       </div>
-      <h2>
-        {recover
-          ? "Welcome back to your tab."
-          : invite
-            ? `${invite.invitedBy} saved you a seat.`
-            : "A name to go with your tab."}
-      </h2>
-      <p>
-        {recover
-          ? "Enter your private recovery code to use your existing profile."
-          : "Create your profile and save your recovery code to start splitting bills."}
-      </p>
       <form
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
           setError("");
           try {
+            if(!recover&&taken)return;
             await onSubmit(
               name,
               recover ? code : null,
@@ -197,7 +220,7 @@ export function Onboarding({ invite, onSubmit }) {
             <label>
               Your name
               <input
-                autoFocus
+                autoComplete="name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. Zarak"
@@ -209,7 +232,9 @@ export function Onboarding({ invite, onSubmit }) {
               Username
               <input
                 value={username}
-                onChange={(e) => setUsername(e.target.value)}
+                onChange={(e) => {setUsername(e.target.value);setError("");}}
+                aria-describedby="username-check"
+                aria-invalid={taken}
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
@@ -221,9 +246,10 @@ export function Onboarding({ invite, onSubmit }) {
                 required
               />
             </label>
-            <small>
-              3–24 letters, numbers or underscores. Usernames are unique and not
-              case-sensitive.
+            <small id="username-check" role="status" data-check={availability}>
+              {{free:'@'+username.toLowerCase()+' is available',taken:'Already taken. Try another username.',
+                checking:'Checking availability…',unknown:'We’ll check when you create your profile.',
+                invalid:'Use 3–24 letters, numbers or underscores.'}[availability]}
             </small>
             <label>
               Email address (optional)
@@ -236,7 +262,7 @@ export function Onboarding({ invite, onSubmit }) {
               />
             </label>
             <small>
-              Optional. You can add and verify your email later in Profile.
+              You can add and verify it later in Profile.
             </small>
           </>
         )}
@@ -245,7 +271,7 @@ export function Onboarding({ invite, onSubmit }) {
             {error}
           </p>
         )}
-        <button className="button primary" disabled={busy} type="submit">
+        <button className="button primary" disabled={busy||(!recover&&taken)} type="submit">
           {busy ? (
             <Loader2 className="spin" size={18} />
           ) : (

@@ -12,6 +12,12 @@ self.addEventListener('fetch',event=>{
  if(request.method!=='GET'||url.origin!==self.location.origin||url.pathname==='/api'||url.pathname.startsWith('/api/')||request.headers.has('Authorization')||url.search)return;
  if(request.mode==='navigate'){
   event.respondWith((async()=>{
+   // Serve the installed shell and its matching hashed bundle together.
+   // The next service worker installs updates in a separate versioned cache.
+   if(url.pathname==='/'){
+     const shell=await caches.open(CACHE).then(cache=>cache.match('/')).catch(()=>null);
+     if(shell)return shell;
+   }
    try{return await fetch(request,{signal:AbortSignal.timeout(4000)});}catch{
     return await (await caches.open(CACHE)).match('/')||new Response('<!doctype html><meta name="viewport" content="width=device-width"><h1>Connect once to use Paisay Dou offline</h1><p>Open the app online and sign in on this device first.</p>',{headers:{'Content-Type':'text/html'},status:503});
    }

@@ -1,3 +1,4 @@
+import FirstSteps,{SaveCode} from './FirstSteps.jsx';
 import {applyReport,previewReport} from './payment-preview.js';
 import GroupSettlements from './GroupSettlements.jsx';
 import {ActivitySearch,Ledger,Spending} from './Insights.jsx';
@@ -109,7 +110,7 @@ export default function App({voiceServices}={}) {
   const [invite, setInvite] = useState(null),
     [filter, setFilter] = useState("all"),
     [search, setSearch] = useState("");
-  // Reveal cached Home immediately, even if the network refresh is still running.
+  // Signal readiness independently of the launch animation and any remaining sync.
   useEffect(()=>{
     if(!loading)window.dispatchEvent(new window.Event('paisay-ready'));
   },[loading]);
@@ -145,10 +146,12 @@ export default function App({voiceServices}={}) {
       if(token()!==session||generation.current!==version)return;
       resolved=true;
       failed=loaded.offline;
+      if(initial)setLoading(false);
       setOffline(loaded.offline);setConnection(loaded);setState(old=>loaded.offline&&old&&old.user.id===loaded.state?.user.id?old:loaded.state);setError('');
       if(loaded.authRequired){setError('Recover your profile to continue. Unsent bills stay on this device.');return;}
       if(loaded.state?.user&&!loaded.offline&&sync){
-        await synchronize();
+        const idle=await synchronize();
+        if(initial&&idle&&!loaded.state.guests?.some(g=>g.pending))return;
         if(token()!==session||generation.current!==version)return;
         const fresh=await loadState({request,token:session,currentToken:token});if(token()!==session||generation.current!==version)return;setState(old=>fresh.offline&&old&&old.user.id===fresh.state?.user.id?old:fresh.state);setOffline(fresh.offline);setConnection(fresh);failed=fresh.offline;
       }
@@ -479,19 +482,11 @@ export default function App({voiceServices}={}) {
   };
   const detail = bills.find((b) => b.id === detailId);
   const recoveryCode=signupRecovery || (modal?.type==='recovery' && modal.code);
-  const recoveryDialog=recoveryCode && (
-    <Modal title="Keep your recovery code safe" onClose={()=>signupRecovery?setSignupRecovery(null):setModal(null)}>
-      <p className="muted">Save this private code to reopen your profile on another device. Anyone with it can access your account.</p>
-      <textarea aria-label="Recovery code" readOnly rows={3} value={recoveryCode}/>
-      <button className="button primary full" onClick={async e=>{
-        const field=e.currentTarget.previousElementSibling;
-        try{await navigator.clipboard.writeText(recoveryCode);notify('Recovery code copied.');}
-        catch{field.focus();field.select();}
-      }}><Copy size={17}/> Copy recovery code</button>
-      {signupRecovery?<button className="button full" onClick={()=>setSignupRecovery(null)}>I’ve saved it · Start splitting</button>:
-        <small>Creating a new code replaces your previous recovery code.</small>}
-    </Modal>
-  );
+  const recoveryDialog=recoveryCode&&<SaveCode code={recoveryCode} signup={!!signupRecovery} onDone={()=>{
+    if(!signupRecovery){setModal(null);return;}
+    setSignupRecovery(null);
+    setModal({type:'firstSteps'});
+  }}/>;
   return (
     <div className={`app-shell ${editor && editor.kind !== 'ride' ? 'paisay-option-one paisay-food'
       : route.screen==='overview' ? 'paisay-option-one paisay-home' : view==='payments' ? 'wallet' : ''}`}>
@@ -507,7 +502,7 @@ export default function App({voiceServices}={}) {
         </nav>
       </Modal>}
       <div className="main-shell">
-        <header className="topbar">
+        {user&&<header className="topbar">
           <button className="icon-button" disabled={!user} aria-label="Open menu" aria-haspopup="dialog" aria-expanded={modal?.type==='navigation'} onClick={()=>setModal({type:'navigation'})}><Menu/></button>
           {route.screen==='overview' && <span className="paisay-wordmark" aria-label="Paisay Dou"><span>Paisay Dou</span><b aria-hidden="true">$</b></span>}
           {view==="payments"?<h1 className="payments-title">Your payments</h1>:<span className="breadcrumb">
@@ -545,7 +540,7 @@ export default function App({voiceServices}={}) {
               <Avatar person={user} name={user?.name || "You"} small />
             </button>
           </div>
-        </header>
+        </header>}
         <main>
           {(user||connection.offline&&token())&&<div className="connection-chip" data-status={syncing||retrying?'sync':connection.offline?'offline':'online'}>
             <span role="status">{retrying?`Retrying ${retryStep} of ${retryDelays.length}`:syncing?'Syncing':connection.offline?'Offline':'Connected'}</span>
@@ -605,15 +600,6 @@ export default function App({voiceServices}={}) {
             </div>
           ) : !user ? (
             <>
-              <div className="page-heading">
-                <div>
-                  <div className="eyebrow">GOOD FOOD. FAIR SHARES.</div>
-                  <h1>
-                    Let’s settle up<span>.</span>
-                  </h1>
-                  <p>All your shared moments, without the mental math.</p>
-                </div>
-              </div>
               {connection.offline&&<p className="notice" role="status">Connect once and sign in on this device before using Paisay Dou offline.</p>}
               <Onboarding invite={invite} onSubmit={onBoard} />
             </>
@@ -995,6 +981,8 @@ export default function App({voiceServices}={}) {
           </button>
         </Modal>
       )}
+      {user&&modal?.type==='firstSteps'&&<FirstSteps state={state} refresh={refresh} offline={connection.offline}
+        close={nav.closeOverlay} start={()=>startSelectedBill('food')}/>}
       {recoveryDialog}
       {modal?.type === "copy" && (
         <Modal title="Copy this text" onClose={() => setModal(null)}>

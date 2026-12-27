@@ -1,0 +1,46 @@
+.welcome.join-card {
+  max-width:460px;padding:0 22px 18px;overflow:hidden;border-radius:24px;
+  margin:clamp(6px,3vh,32px) auto;animation:join-in .36s ease-out both;
+}
+.join-card .join-banner {
+  margin:0 -22px;padding:22px 18px 20px;color:white;
+  background:radial-gradient(ellipse at 100% 0%,#8055eb,transparent 65%),linear-gradient(135deg,#321a9c,#5232d4);
+}
+.join-banner>div {position:relative;width:54px;height:54px;display:grid;place-items:center;margin:auto;background:#ffffff28;border-radius:18px}
+.join-banner b {
+  position:absolute;top:-4px;right:-7px;display:grid;place-items:center;border-radius:50%;
+  width:26px;height:26px;font-size:18px;animation:join-coin .7s .1s both;
+}
+html[data-theme] .join-banner b {background:#d5fa4c;color:#20115c}
+.join-card .join-banner h1 {color:inherit;font-size:clamp(1.5rem,7vw,2rem);letter-spacing:-.05em;margin:12px 0 4px;overflow-wrap:anywhere}
+.join-card .join-banner p {color:inherit;margin:0 auto;line-height:1.4;max-width:32ch}
+.welcome.join-card form {gap:14px;margin:20px auto 10px;max-width:none}
+.join-card form small {margin-top:-4px;line-height:1.4;font-size:.8rem}
+.join-card .welcome-note {margin-top:10px;padding-top:12px}
+.join-card input {font-size:1rem;min-height:46px}
+.join-card [data-check=free] {color:#126046}
+.join-card [data-check=taken] {color:#a21b43}
+.join-card .text-button {white-space:normal;min-height:44px}
+@keyframes join-in {from{opacity:0;transform:translateY(12px)}}
+@keyframes join-coin {0%{transform:translateY(-55px) rotate(-90deg)}65%{transform:translateY(4px)}85%{transform:translateY(-4px)}100%{transform:none}}
+@media(prefers-reduced-motion:reduce){.welcome.join-card,.join-banner b{animation:none}}
+dialog.first-steps[open] {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;overflow-wrap:anywhere}
+.first-steps :is(p,small,textarea,.modal-heading,.button) {margin:0;line-height:1.45}
+.first-steps textarea {font:1rem/1.45 monospace;resize:none;overflow-wrap:anywhere}
+.first-steps .code-saved {display:flex;align-items:center;gap:10px;min-height:46px;cursor:pointer}
+.first-steps .code-saved input {width:22px;height:22px;flex:none;accent-color:#5330db;margin:0}
+.first-steps .text-button {min-height:44px;justify-content:center}
+.first-steps .setup-option {
+  display:grid;align-items:center;grid-template-columns:42px minmax(0,1fr) 20px;gap:12px;
+  border-radius:16px;background:transparent;border:1px solid #d6d0e6;
+  color:inherit;padding:12px;text-align:left;font-size:1rem;font-weight:750;
+}
+.setup-option svg:first-child {width:42px;height:42px;padding:10px;border-radius:13px;background:#ede6ff;color:#4924ad}
+.setup-option:nth-of-type(even) svg:first-child {background:#d7fae9;color:#166043}
+.setup-option small {display:block;font-size:.82rem;font-weight:450;margin-top:2px}
+.first-steps blockquote,.practice-receipt {border-radius:16px;margin:0;background:#f2edff;padding:16px;line-height:1.55}
+.practice-receipt span {display:flex;justify-content:space-between;gap:10px;padding:5px 0}
+.practice-receipt span:last-child {border-top:1px dashed currentColor;font-weight:700}
+.practice-choice {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.practice-choice .button {white-space:normal}
+html[data-theme] .practice-choice button[aria-pressed=true] {color:#20115c;background:#d5fa4c;border-color:#94b535}

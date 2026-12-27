@@ -17,18 +17,22 @@
  }
  window.addEventListener('paisay-appearance',e=>{preference=e.detail;apply()});
  document.documentElement.setAttribute('data-launch','');
- window.addEventListener('paisay-ready',()=>{
+ // Fetch in parallel with the bundle. Only this session may consume the response.
+ try {
+   const session=localStorage.getItem('tab-together-session');
+   if(session){
+     const pending=fetch('/api/state',{
+       headers:{Authorization:'Bearer '+session},cache:'no-store',signal:AbortSignal.timeout(12000)
+     }).catch(()=>null);
+     window.takeLaunchState=current=>{
+       delete window.takeLaunchState;
+       return current===session?pending:undefined;
+     };
+   }
+ } catch { /* The normal state request remains available. */ }
+ window.addEventListener('paisay-launch-end',()=>{
    document.documentElement.removeAttribute('data-launch');
    apply();
-   const splash=document.getElementById('launch');
-   if(!splash)return;
-   if(matchMedia('(prefers-reduced-motion: reduce)').matches){splash.remove();return;}
-   // A warm start can finish while the coin is still above the viewport.
-   if (splash.querySelector('.coin').getBoundingClientRect().bottom <= 0) {
-     splash.classList.add('instant');
-   }
-   splash.classList.add('leaving');
-   setTimeout(()=>splash.remove(),200);
  },{once:true});
  system.addEventListener('change',apply);
  apply();
@@ -68,7 +72,6 @@ html[data-theme=dark] #launch {
 }
 @keyframes launch-in {from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:none}}
 @keyframes launch-pop {0%{transform:scale(0) rotate(-50deg)}55%{transform:scale(1.35)}100%{transform:scale(1)}}
-#launch.instant .launch-art > * {animation:none}
 @media(prefers-reduced-motion:reduce){#launch .launch-art > *{animation:none}}
 </style></head><body>
 <div id="launch" role="status" aria-label="Opening Paisay Dou">
@@ -84,10 +87,35 @@ html[data-theme=dark] #launch {
     <span class="launch-quote"></span>
   </div>
 </div>
+<div id="root" inert></div>
 <script>
 (function(){
   const quotes=['Dosti apni jagah, paisay apni jagah.','Bhai, paisay dou.','Kal pakka de dunga.','Transfer kar diya? Screenshot bhejo.','Udhaar mohabbat ki kainchi hai.','Bill split karo, dosti nahi.'];
   document.querySelector('#launch .launch-quote').textContent=quotes[Math.floor(Math.random()*quotes.length)];
+  const splash=document.getElementById('launch');
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let ready=false,finished=reduced;
+  function reveal(){
+    if(!ready||!finished)return;
+    window.removeEventListener('keydown',skip);
+    splash.removeEventListener('click',skip);
+    document.getElementById('root').removeAttribute('inert');
+    window.dispatchEvent(new Event('paisay-launch-end'));
+    if(reduced){splash.remove();return;}
+    splash.classList.add('leaving');
+    setTimeout(()=>splash.remove(),200);
+  }
+  function skip(){
+    if(finished)return;
+    finished=true;
+    reveal();
+  }
+  window.addEventListener('paisay-ready',()=>{ready=true;reveal();},{once:true});
+  if(!reduced){
+    splash.addEventListener('click',skip);
+    window.addEventListener('keydown',skip);
+    requestAnimationFrame(()=>setTimeout(skip,1500));
+  }
 })();
 </script>
-<div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>
+<script type="module" src="/src/main.jsx"></script></body></html>

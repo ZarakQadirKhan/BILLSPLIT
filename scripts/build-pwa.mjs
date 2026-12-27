@@ -2,7 +2,7 @@ import {readFile,writeFile,readdir} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {build} from 'esbuild';
 const entries=await readdir('dist/assets');
-const assets=['/','/manifest.webmanifest','/favicon.svg','/icons/icon-192.png','/icons/icon-512.png','/icons/apple-touch-icon.png',...entries.filter(p=>/\.(js|css|woff2?|ttf|svg|png)$/.test(p)).map(p=>'/assets/'+p)];
+const assets=['/','/manifest.webmanifest','/favicon.svg','/icons/coin-192.png','/icons/coin-512.png','/icons/apple-touch-icon.png',...entries.filter(p=>/\.(js|css|woff2?|ttf|svg|png)$/.test(p)).map(p=>'/assets/'+p)];
 const hash=createHash('sha256');for(const path of assets)hash.update(await readFile(path==='/'?'dist/index.html':'dist'+path));
 hash.update(await readFile('src/offline/worker.js'));hash.update(await readFile('src/offline/sync.js'));hash.update(await readFile('src/offline/storage.js'));
 const version='v1-'+hash.digest('hex').slice(0,16);

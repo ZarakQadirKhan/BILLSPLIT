@@ -17,6 +17,11 @@ test('built worker installs public shell, reopens without network, excludes priv
  let pending;handlers.install({waitUntil:p=>pending=p});await pending;
  assert.equal(calls.length,3);assert.ok(calls.every(([,opts])=>opts.credentials==='omit'));
  handlers.activate({waitUntil:p=>pending=p});await pending;assert.equal(claimed,true);assert.equal(cacheMaps.has('paisay-shell-old'),false);assert.equal(cacheMaps.has('unrelated-cache'),true);assert.deepEqual(await store.get('outbox',row.id),row);
+ const beforeLaunch=calls.length;
+ const homeRequest={url:'https://app.test/',mode:'navigate',method:'GET',headers:new Headers()};
+ assert.match(await(await dispatch(homeRequest)).text(),/App shell/);
+ assert.equal(calls.length,beforeLaunch,'installed Home opens without waiting for a network navigation');
+ assert.equal(await(await dispatch({...homeRequest,url:'https://app.test/privacy.html'})).text(),'public asset');
  online=false;
  const request=(path,extra={})=>({url:'https://app.test'+path,method:'GET',headers:new Headers(),mode:'cors',...extra});
  function dispatch(req){let response;handlers.fetch({request:req,respondWith:p=>response=p});return response;}

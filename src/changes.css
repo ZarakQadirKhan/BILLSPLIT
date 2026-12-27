@@ -89,20 +89,11 @@
 html[data-theme="dark"] .paisay-option-one {
   --paisay-ink: #f4efff;
   --paisay-indigo: #563bdd;
-  --paisay-lime: #d5fa4c;
   --paisay-mint: #153f39;
   --paisay-peach: #452e2c;
   --paisay-lavender: #352c56;
   --paisay-line: #50486a;
   background: #131222;
-}
-html[data-theme="dark"]
-  :is(
-    .paisay-wordmark b,
-    .paisay-food .bill-participants .participant-chip.selected,
-    .paisay-home .quick-create .create-food > svg:last-child
-  ) {
-  color: #20115c;
 }
 html[data-theme="dark"] :is(.button.primary, .home-mic) {
   background: #563bdd;

@@ -17,6 +17,14 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
   try {
     const { default:BillEditor } = await vite.ssrLoadModule('/src/BillEditor.jsx');
     const user = {whatsAppLinked:true, id:'ali',name:'Ali',claimed:true,paymentDetails:'' }, sara = { id:'sara',name:'Sara',claimed:true,paymentDetails:'' };
+    const {Profile}=await vite.ssrLoadModule('/src/ui.jsx');
+    let savedProfile;
+    render(React.createElement(Profile,{user:{...user,username:'ali'},onClose(){},onSave:data=>{savedProfile=data;}}));
+    assert.ok(screen.getByLabelText('Display name').readOnly);
+    assert.ok(screen.getByLabelText('Username').readOnly);
+    await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Save profile'})));
+    assert.deepEqual(savedProfile,{email:'',emailNotifications:true,paymentDetails:''});
+    cleanup();
     const bill = newBill('ali'); bill.title='Dinner'; bill.participants=['ali','sara']; bill.items=[{id:'food',name:'Dinner plates',quantity:2,unitPriceCents:1500000,eligible:true,allocations:[]}]; bill.discount={...bill.discount,type:'percent',rate:50,eligibleCapCents:2000000}; bill.receiptTotalCents=2000000;
     render(React.createElement(BillEditor,{initial:bill,people:[user,sara],user,onAddFriend(){},onProfile(){},onClose(){},onSaved(){},notify(){}}));
     assert.ok(screen.getByText(/10,000.00 saved/));

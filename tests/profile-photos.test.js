@@ -43,6 +43,10 @@ test('admins can rename profiles by ID without rewriting past bills, debts or re
   assert.equal((await s.db.one('users',{id:'bob'})).name,'Bob');
   assert.deepEqual(await patch(profile,'alice',{name:' Robert '}),{status:200,data:{id:'bob',name:'Robert',username:'new_bob'}});
   assert.equal((await patch('/profile','bob',{paymentDetails:'cash'})).status,200);
+  for(const edit of [{name:'Bob'},{username:'free_handle'},{name:'Bob',username:'bob'}]){
+    assert.equal((await patch('/profile','bob',{...edit,paymentDetails:'overwrite'})).status,403);
+  }
+  assert.equal((await s.db.one('users',{id:'bob'})).payment_details,'cash');
   const {user,bills,events}= (await s.call('/state','bob')).data;
   assert.equal(user.username,'new_bob');
   assert.equal(user.name,'Robert');

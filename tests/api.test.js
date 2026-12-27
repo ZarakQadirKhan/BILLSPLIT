@@ -80,7 +80,7 @@ test('MongoDB: settlement, rides, permissions, concurrent actions and durable hi
   assert.equal((await call('/register',null,{name:'Duplicate',username:'ALI_123'})).status,409);
   assert.equal((await call('/register',null,{name:'Bad',username:{$ne:null}})).status,400);
   assert.equal((await call('/register',null,{name:'Bad',username:'a b'})).status,400);
-  assert.equal((await call('/profile',sara.token,{name:'Sara',username:'ALI_123',paymentDetails:''},'PATCH')).status,409);
+  assert.equal((await call('/profile',sara.token,{name:'Sara',username:'ALI_123',paymentDetails:''},'PATCH')).status,403);
   const sameUsername = await Promise.all([call('/register',null,{name:'One',username:'race_name'}),call('/register',null,{name:'Two',username:'RACE_NAME'})]);
   assert.deepEqual(sameUsername.map(r=>r.status).sort(),[201,409]);
   assert.equal((await call('/state',ali.token)).data.debts.find(d=>d.id===debt.id).paymentStatus,'paid');

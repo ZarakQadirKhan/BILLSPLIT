@@ -251,6 +251,7 @@ export function Onboarding({ invite, onSubmit }) {
                 checking:'Checking availability…',unknown:'We’ll check when you create your profile.',
                 invalid:'Use 3–24 letters, numbers or underscores.'}[availability]}
             </small>
+            <small>After signup, only an admin can change your display name or username.</small>
             <label>
               Email address (optional)
               <input
@@ -338,11 +339,7 @@ export function NameModal({ title, label, button, onSubmit, onClose,initialName=
   );
 }
 export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUpdated }) {
-  const originalName = useRef(user.name);
-  const originalUsername = useRef(user.username || "");
-  const [name, setName] = useState(user.name),
-    [username, setUsername] = useState(user.username || ""),
-    [email, setEmail] = useState(user.email || ""),
+  const [email, setEmail] = useState(user.email || ""),
     [emailNotifications, setEmailNotifications] = useState(
       user.emailNotifications !== false,
     ),
@@ -370,8 +367,6 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
           setBusy(true);
           try {
             await onSave({
-              ...(name !== originalName.current ? {name} : {}),
-              ...(username !== originalUsername.current ? {username: normalizeUsername(username)} : {}),
               email: email ? normalizeEmail(email) : "",
               emailNotifications,
               paymentDetails,
@@ -384,33 +379,14 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
         }}
       >
         <label>
-          Your name
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-            maxLength={60}
-          />
+          Display name
+          <input value={user.name} readOnly />
         </label>
         <label>
           Username
-          <input
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            autoComplete="username"
-            minLength={3}
-            maxLength={24}
-            pattern="[A-Za-z0-9_]{3,24}"
-            required
-          />
+          <input value={user.username ? '@' + user.username : 'Not set'} readOnly />
         </label>
-        <small>
-          Your username identifies you; your private recovery code restores
-          account access.
-        </small>
+        <small>Only an admin can change your display name or username.</small>
         <label>
           Email address
           <input

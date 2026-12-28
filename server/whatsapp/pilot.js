@@ -24,7 +24,8 @@ function assistantFailure(error){
 export function pilotConfig(){
   if(process.env.WHATSAPP_TRANSPORT==='openclaw')return {
     transport:'openclaw', key:process.env.PD_RELAY_KEY,
-    recipients:(process.env.PD_RELAY_RECIPIENTS||'').split(',').map(n=>n.trim().replace(/^\+/, '')).filter(Boolean)
+    recipients:[...new Set([process.env.PD_RELAY_RECIPIENTS,process.env.PD_RELAY_EXTRA_RECIPIENTS]
+      .join(',').split(',').map(n=>n.trim().replace(/^\+/, '')).filter(Boolean))]
   };
   return {recipients:(process.env.WHATSAPP_TEST_RECIPIENTS||'').split(',').map(n=>n.trim().replace(/^\+/, '')).filter(Boolean),token:process.env.WHATSAPP_ACCESS_TOKEN,secret:process.env.META_APP_SECRET,verify:process.env.WHATSAPP_VERIFY_TOKEN,
     phoneId:process.env.WHATSAPP_PHONE_NUMBER_ID,wabaId:process.env.WHATSAPP_BUSINESS_ACCOUNT_ID,version:process.env.WHATSAPP_GRAPH_VERSION||'v23.0'};

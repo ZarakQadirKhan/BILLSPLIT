@@ -1,3 +1,4 @@
+import {diagnostics} from './offline/connection.js';
 import {Receipt,Users,MessageCircle,History} from 'lucide-react';
 import React,{useEffect,useState} from 'react';
 import AdminProfiles from './AdminProfiles.jsx';
@@ -38,6 +39,20 @@ function BillCard({bill}) {
     </div>
   </details>;
 }
+function SyncDiagnostics(){
+  const d=diagnostics();
+  return <details className="card admin-sync">
+    <summary>Connection diagnostics</summary>
+    <p className="muted">This device · {d.attempts} recent sync attempts since opening the app</p>
+    <dl>{[
+      ['Average response time',d.connect],['Average sync time',d.sync],
+      ['Average ledger database time',d.database],['Failed syncs',d.failed],
+      ['Last successful sync',d.last?new Date(d.last).toLocaleString():'—'],
+      ['Last failure',d.reason||'None']
+    ].map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+  </details>;
+}
+
 export default function AdminDashboard({onUpdated}){
   const [ledger,setLedger]=useState(null),[q,search]=useState(''),[status,setStatus]=useState(''),[payment,setPayment]=useState(''),[page,setPage]=useState(0);
   const [pairPage,setPairPage]=useState(0);
@@ -79,6 +94,7 @@ export default function AdminDashboard({onUpdated}){
     });
   }
   return <div className="admin-dashboard"><h1>Admin dashboard</h1>
+    <SyncDiagnostics/>
     <nav className="admin-tabs" aria-label="Dashboard sections">
       {Object.entries({Bills:Receipt,People:Users,Reminders:MessageCircle,Activity:History}).map(([name,Icon])=>
         <button key={name} aria-pressed={section===name} onClick={()=>{setSection(name);setError('');}}><Icon size={20}/>{name}</button>)}

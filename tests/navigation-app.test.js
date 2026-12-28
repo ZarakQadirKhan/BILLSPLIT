@@ -33,6 +33,7 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
       serverBills.splice(0,1);
       return {ok:true,json:async()=>({ok:true})};
     }
+    if(path==='/api/health')return Response.json({ok:!disconnected});
     assert.equal(path,'/api/state');
     if(disconnected)throw Error('Network offline');
     return {ok:true,json:async()=>({user,people:[user,friend],bills:serverBills,debts:[],outings:[],events:[],repayments:[]})};
@@ -148,7 +149,7 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     await go(-1);await screen.findByRole('button',{name:homeButton});
     assert.deepEqual(await store.list('drafts',user.id),[legacy]);
     assert.equal(serverBills.length,1);
-    assert.ok(requests.every(([path,method])=>path==='/api/state' && method==='GET'));
+    assert.ok(requests.every(([path,method])=>['/api/state','/api/health'].includes(path) && method==='GET'));
     const remoteRow=screen.getByRole('button',{name:'Continue Remote dinner'}).closest('.draft-row');
     const discard=within(remoteRow).getByRole('button',{name:'Discard'});
     win.confirm=()=>false;
@@ -164,38 +165,48 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     cleanup();user.whatsAppLinked=false;render(React.createElement(App));
     await screen.findByRole('button',{name:homeButton});
     assert.equal(screen.queryByRole('button',{name:'Approve this phone'}),null);
-    // Exercise the actual app timers without waiting 31 seconds per outage.
+    // The long retry keeps working after the five fast attempts. Manual retry resets it.
     cleanup();
-    const schedule=win.setTimeout.bind(win),timers=[];
+    const schedule=win.setTimeout.bind(win),cancel=win.clearTimeout.bind(win),timers=new Map();
+    let nextId=-1;
+    const delays=[1000,2000,4000,8000,15000,30000];
     win.setTimeout=(fn,ms,...args)=>{
-      if([1000,2000,4000,8000,16000].includes(ms)){
-        timers.push({fn,ms});
-        return -1;
-      }
-      return schedule(fn,ms,...args);
+      if(!delays.includes(ms))return schedule(fn,ms,...args);
+      timers.set(--nextId,{fn,ms});
+      return nextId;
     };
+    win.clearTimeout=id=>{if(!timers.delete(id))cancel(id);};
     const beforeFailure=requests.length;
     disconnected=true;
     render(React.createElement(App));
     await screen.findByRole('button',{name:homeButton});
-    const advance=async(step,delay)=>{
-      await screen.findByText('Retrying '+step+' of 5');
-      assert.equal(screen.queryByRole('button',{name:'Retry'}),null);
-      assert.deepEqual(timers.map(t=>t.ms),[delay]);
-      await act(async()=>timers.shift().fn());
+    const advance=async(delay)=>{
+      await waitFor(()=>assert.deepEqual([...timers.values()].map(t=>t.ms),[delay]));
+      const [[id,timer]]=[...timers];
+      timers.delete(id);
+      await act(async()=>timer.fn());
     };
-    for(let round=1;round<=2;round++){
-      for(const [i,delay] of [1000,2000,4000,8000,16000].entries())await advance(i+1,delay);
-      await screen.findByRole('button',{name:'Retry'});
-      assert.equal(timers.length,0);
-      assert.deepEqual(requests.slice(beforeFailure),Array(round*6).fill(['/api/state','GET']));
-      click('Retry');
+    for(const delay of delays.slice(0,5)){
+      await screen.findByText('Reconnecting');
+      assert.equal(screen.queryByRole('button',{name:'Retry'}),null);
+      await advance(delay);
     }
-    await screen.findByText('Retrying 1 of 5');
+    await screen.findByRole('button',{name:'Retry'});
+    await advance(30000);
+    assert.equal(requests.slice(beforeFailure).filter(([path])=>path==='/api/state').length,7);
+    assert.equal(requests.slice(beforeFailure).filter(([path])=>path==='/api/health').length,7);
+    click('Retry');
+    await screen.findByText('Reconnecting');
+    for(const delay of delays.slice(0,5))await advance(delay);
     disconnected=false;
-    await advance(1,1000);
+    await advance(30000);
     await screen.findByText('Connected');
-    assert.equal(timers.length,0);
+    assert.equal(timers.size,0);
+    // A healthy idle refresh performs just one state read.
+    const beforeResume=requests.length;
+    await act(async()=>{win.dispatchEvent(new win.Event('online'));await new Promise(r=>schedule(r,50));});
+    assert.equal(requests.length,beforeResume+1);
+    win.clearTimeout=cancel;
     win.setTimeout=schedule;
     assert.equal(requests.some(([path])=>path==='/api/whatsapp/link'),false);
     assert.deepEqual(await store.list('drafts',user.id),[legacy]);

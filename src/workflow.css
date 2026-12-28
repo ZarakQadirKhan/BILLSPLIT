@@ -51,3 +51,12 @@
   .statement-line small {font-size:.73rem;}
   .history-entry .history-name {font-size:.92rem;}
 }
+
+/* iOS gives date inputs an intrinsic width that can push grid tracks past the card. */
+label:has(> input[type=date]) { min-inline-size:0;max-inline-size:100% }
+body input[type=date] {
+  display:block;box-sizing:border-box;min-inline-size:0;inline-size:100%;max-inline-size:100%;
+  min-height:46px;text-align:start;
+}
+input[type=date]::-webkit-date-and-time-value { text-align:start;margin:0;min-height:1.25em }
+.connection-chip[data-status=reconnecting] span:before { background:#dfb52d }

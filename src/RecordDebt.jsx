@@ -1,3 +1,4 @@
+import { PayerSelect } from "./Payers.jsx";
 import SpeakBill from "./SpeakBill.jsx";
 import {
   debtQuestion,
@@ -237,24 +238,13 @@ export default function RecordDebt({
                 </label>
               </div>
             </fieldset>
-            <label>
-              Friend
-              <select
-                value={personId}
-                onChange={(event) =>
-                  change({ personId: event.target.value, person: null })
-                }
-                required
-              >
-                <option value="">Choose a friend</option>
-                {people.map((person) => (
-                  <option key={person.id} value={person.id}>
-                    {person.name}
-                    {person.username ? ` (@${person.username})` : ""}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <PayerSelect
+              label="Friend"
+              placeholder="Choose a friend"
+              people={people}
+              value={personId}
+              onChange={(id) => change({ personId: id, person: null })}
+            />
             <label>
               Amount
               <MoneyInput

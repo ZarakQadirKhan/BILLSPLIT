@@ -59,3 +59,11 @@ Slow startup or maintenance locks can delay channel readiness. Wait for the exis
 ## Admin-initiated payment reminders
 
 The updated worker polls a separate authenticated reminder queue. See [admin setup and delivery results](admin-reminders.md) for consent, deployment and recovery instructions.
+
+## Extend a running pilot
+
+Keep the primary production list intact. Set `PD_RELAY_EXTRA_RECIPIENTS` to a comma-separated list of additional approved international numbers, preserving previous additions. The backend combines the two lists and removes duplicates. Deploy the changed backend before testing.
+
+On the Windows relay laptop, extract the supplied archive and run `Add-Recipients.cmd`. It runs `add-recipients.sh` as the existing OpenClawGateway WSL user, reads the effective WhatsApp allowlist, merges the supplied numbers and restarts the user Gateway. If the original single-number pilot filter is present, the helper extends that filter to the same additions. It leaves the key and URL intact. Running the helper again with the same numbers is safe. The helper sends no messages. Keep the populated launcher private.
+
+After restarting, check the WhatsApp channel connection. Each new sender can link their own profile using the one-time code from Profile and then send a balance question. Being on the allowlist grants neither account access nor reminder consent.

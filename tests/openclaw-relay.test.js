@@ -168,6 +168,10 @@ test('a separate hook registration durably claims a single pilot message without
     const recovered=new Queue(join(root,'paisay-dou-relay'));
     try{assert.equal(recovered.db.prepare('SELECT COUNT(*) AS n FROM jobs').get().n,1);
       assert.equal(JSON.parse(recovered.next().meta).messageId,event.ctx.MessageSid);
+      process.env.PD_RELAY_TEST_SENDER=phones.join(',');
+      await hooks.get('reply_dispatch')(make(phones[1],'now approved'),ctx);
+      await hooks.get('reply_dispatch')(make('+15550100333','unapproved'),ctx);
+      assert.equal(recovered.db.prepare('SELECT COUNT(*) AS n FROM jobs').get().n,2);
     }finally{recovered.close();}
   }finally{
     if(beforeState===undefined)delete process.env.OPENCLAW_STATE_DIR;else process.env.OPENCLAW_STATE_DIR=beforeState;

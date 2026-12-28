@@ -1,3 +1,4 @@
+import {sendState} from './state-sync.js';
 import {mountGroups,settlementState} from './group-settlements.js';
 import {directory,rememberName} from './participant-identifier.js';
 import {mountChanges,changeState} from './bill-changes.js';
@@ -288,11 +289,41 @@ export async function createApi(dataDirectory, options = {}) {
   api.post('/invite/:token/claim', async (req, res) => {
     await db.transaction(() => claim(req.params.token, req.user.id)); await deliver(); res.json({ ok: true });
   });
+  async function optionalRead(task){
+    let timer;
+    try{
+      return await Promise.race([task,new Promise(resolve=>{
+        timer=setTimeout(()=>resolve(null),2000);
+      })]);
+    }catch{return null;}
+    finally{clearTimeout(timer);}
+  }
+  async function activity(userId) {
+    // Optional reads run outside the ledger transaction so one outage cannot abort it.
+    const [events,emailQueue,link]=await Promise.all([
+      db.many('events',{user_id:userId},{sort:{created_at:-1},limit:200}),
+      db.many('email_outbox', { user_id: userId, kind: { $in:emailKinds }, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } }),
+      db.one('wa_links',{userId},{projection:{binding:1}}).then(row=>!!row?.binding)
+    ].map(optionalRead));
+    return {
+      events,
+      emailDelivery:emailQueue?{ queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null }:null,
+      whatsAppLinked:link
+    };
+  }
+  api.get('/state/activity',async(req,res)=>{
+    res.set('Cache-Control','private, no-store').json(await activity(req.user.id));
+  });
   api.get('/state', async (req, res) => {
-    await deliver();
-    const userId = req.user.id;
-    const state = await db.transaction(async () => {
-      const link=await db.one('wa_links',{userId},{projection:{binding:1}});
+    const userId=req.user.id;
+    const cursor=req.get('X-Paisay-Sync');
+    const first=cursor==='start';
+    const scores=!cursor || req.get('X-Paisay-Scores')==='1';
+    const start=performance.now();
+    const extras=first?null:activity(userId);
+    // Keep pending transactional mail moving without holding up the ledger.
+    if(!cursor || (first && options.background))void deliver();
+    const {state,people,rows,debts}=await db.transaction(async()=>{
       const outings=await db.many('outings',{members:userId},{sort:{createdAt:-1}});
       const rows = await db.many('bills', visibleBillFilter(userId,outings), { sort: { created_at: -1 } });
       const contacts = await db.many('contacts', { owner_id: userId });
@@ -303,15 +334,30 @@ export async function createApi(dataDirectory, options = {}) {
       const people = await db.many('users', { id: { $in: [...visible] } });
       const guests=await db.many('guests',{owner_id:userId,...activeGuests});
       const activeGuestIds=new Set(guests.map(guest=>guest.id));
-      const billGuests=await db.many('guests',{id:{$in:[...visible].filter(id=>isGuestId(id)&&!activeGuestIds.has(id))}});
-      const debts = await db.many('debts', { bill_id: { $in: rows.map(row => row.id) } });
+      const sharedIds=[...visible].filter(id=>isGuestId(id)&&!activeGuestIds.has(id));
+      const billGuests=sharedIds.length?await db.many('guests',{id:{$in:sharedIds}}):[];
+      const debts = !rows.length ? [] : await db.many('debts', { bill_id: { $in: rows.map(row => row.id) } });
       const repayments = await db.many('repayments', { $or: [{ debtor_id: userId }, { creditor_id: userId }] }, { sort: { created_at: -1 } });
-      const events = await db.many('events', { user_id: userId }, { sort: { created_at: -1 }, limit: 200 });
-      const scoreboard = await readScoreboard(db, people, rows, debts, (options.clock?.() ?? new Date()).getTime());
-      const emailQueue = await db.many('email_outbox', { user_id: userId, kind: { $in:emailKinds }, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } });
-      return { ...await settlementState(db,userId,options.clock??(()=>new Date())),...await changeState(db,userId,rows,contacts), user: {...selfUser(await getUser(userId)),whatsAppLinked:!!link?.binding}, people: people.map(publicUser), guests:guests.map(guestProfile),billGuests:billGuests.map(guestProfile), scoreboard, friendRequests, outings, bills: rows.map(billResult), debts: debts.map(debtResult), repayments, events, emailDelivery: { queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null } };
+      const state={
+        ...await settlementState(db,userId,options.clock??(()=>new Date())),
+        ...await changeState(db,userId,rows,contacts),
+        user:selfUser(people.find(p=>p.id===userId)),
+        people:people.map(publicUser), guests:guests.map(guestProfile),
+        billGuests:billGuests.map(guestProfile),friendRequests,outings,
+        bills:rows.map(billResult), debts:debts.map(debtResult),repayments
+      };
+      return {state,people,rows,debts};
     });
-    res.json(state);
+    const dbMs=Math.round(performance.now()-start);
+    const [extra,scoreboard]=await Promise.all([
+      extras,scores?optionalRead(readScoreboard(db,people,rows,debts,(options.clock?.()??new Date()).getTime())):null
+    ]);
+    state.scoreboard=scoreboard??[];
+    state.events=extra?.events??(cursor?null:[]);
+    state.emailDelivery=extra?.emailDelivery??null;
+    state.user.whatsAppLinked=extra?.whatsAppLinked??null;
+    res.set('Cache-Control','private, no-store').set('Server-Timing','ledger;dur='+dbMs);
+    sendState(res,state,cursor,req.get('X-Paisay-Stream')==='1');
   });
   api.patch('/profile', async (req, res) => {
     const user = await db.transaction(async () => {

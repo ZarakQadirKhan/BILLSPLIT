@@ -18,7 +18,11 @@ test('record debt reviews the direction and exact amount before saving',async()=
     render(React.createElement(RecordDebt,{initialDirection:'i_owe',people:[{id:'friend',name:'Emaan',username:'emaan'}],
       onClose(){},onSubmit:async fields=>{submissions.push(fields);}}));
     assert.equal(screen.getByRole('button',{name:'Review debt'}).disabled,true);
-    fireEvent.change(screen.getByLabelText('Friend'),{target:{value:'friend'}});
+    const picker=screen.getByLabelText('Friend');
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole('button',{name:/Emaan.*@emaan/}));
+    assert.equal(picker.closest('details').open,false);
+    assert.match(picker.textContent,/Emaan/);
     fireEvent.change(screen.getByLabelText('Amount'),{target:{value:'2400'}});
     fireEvent.change(screen.getByLabelText('Note (optional)'),{target:{value:'Doomsday ticket'}});
     fireEvent.click(screen.getByRole('button',{name:'Review debt'}));

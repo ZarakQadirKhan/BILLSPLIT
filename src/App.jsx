@@ -75,7 +75,7 @@ import {useAppNavigation} from "./useAppNavigation.js";
 
 const RecordDebt=React.lazy(()=>import('./RecordDebt.jsx'));
 
-const retryDelays=[1000,2000,4000,8000,16000];
+import {retryDelayMs,reachable,recordSync} from './offline/connection.js';
 
 export default function App({voiceServices}={}) {
   const flushEditor=useRef(null);
@@ -127,6 +127,9 @@ export default function App({voiceServices}={}) {
     retry.current.busy=true;
     if(!attempt)changeStep(0);
     let failed=false;
+    const timing={},started=performance.now();
+    const scores=currentScreen.current.route.screen==='friends';
+    const onTiming=data=>Object.assign(timing,data);
     const session=token(),version=++generation.current;
     if (!session) {retry.current.busy=false;changeStep(0);setSyncing(false);setState(null);setLoading(false);return;}
     const slow=setTimeout(()=>{if(generation.current===version)setSyncing(true);},350);
@@ -141,32 +144,65 @@ export default function App({voiceServices}={}) {
         setLoading(false);
       }).catch(()=>{});
     }
-    try {
-      const loaded=await loadState({request,token:session,currentToken:token});
-      if(token()!==session||generation.current!==version)return;
+    const current=()=>token()===session && generation.current===version;
+    const onPreview=initial&&!location.hash ? preview=>{
+      if(!current()||currentScreen.current.route.screen!=='overview')return;
       resolved=true;
-      failed=loaded.offline;
-      if(initial)setLoading(false);
-      setOffline(loaded.offline);setConnection(loaded);setState(old=>loaded.offline&&old&&old.user.id===loaded.state?.user.id?old:loaded.state);setError('');
-      if(loaded.authRequired){setError('Recover your profile to continue. Unsent bills stay on this device.');return;}
-      if(loaded.state?.user&&!loaded.offline&&sync){
-        const idle=await synchronize();
-        if(initial&&idle&&!loaded.state.guests?.some(g=>g.pending))return;
-        if(token()!==session||generation.current!==version)return;
-        const fresh=await loadState({request,token:session,currentToken:token});if(token()!==session||generation.current!==version)return;setState(old=>fresh.offline&&old&&old.user.id===fresh.state?.user.id?old:fresh.state);setOffline(fresh.offline);setConnection(fresh);failed=fresh.offline;
+      setState(old=>old??preview);
+      setConnection(c=>({...c,offline:true}));
+      setSyncing(true);
+      setLoading(false);
+    }:undefined;
+    const read=()=>loadState({request,token:session,currentToken:token,scores,onTiming,onPreview});
+    async function unavailable(reason){
+      failed=true;
+      timing.failure=reason;
+      // A slow ledger is not evidence of a lost network. Keep the last good
+      // session usable until both the refresh and the independent check fail.
+      const connected=await reachable();
+      if(!current())return;
+      if(!connected || initial || navigator.onLine===false){
+        setOffline(true);
+        setConnection(c=>({...c,offline:true}));
       }
-    } catch (e) {
-      if(!e.stale&&generation.current===version&&token()===session){
-        failed=e.network||[408,500,502,503,504].includes(e.status);
-        if(failed){
-          setOffline(true);
-          setConnection(c=>({...c,offline:true}));
-        }else setError(e.message);
+    }
+    function apply(loaded){
+      setOffline(false);
+      setConnection(loaded);
+      setState(loaded.state);
+      setError('');
+      if(loaded.authRequired){timing.failure='Session expired';setError('Recover your profile to continue. Unsent bills stay on this device.');}
+    }
+    try {
+      const loaded=await read();
+      if(!current())return;
+      resolved=true;
+      if(initial)setLoading(false);
+      if(loaded.offline){
+        setState(old=>!initial && old?.user && old.user.id===loaded.state?.user.id?old:loaded.state);
+        if(initial)setConnection(loaded);
+        await unavailable(loaded.failure);
+        return;
+      }
+      apply(loaded);
+      if(loaded.state?.user && sync && !loaded.storageError){
+        const idle=await synchronize();
+        if(!current() || (idle!==false && !loaded.state.guests?.some(g=>g.pending)))return;
+        const fresh=await read();
+        if(!current())return;
+        if(fresh.offline)await unavailable(fresh.failure);
+        else apply(fresh);
+      }
+    } catch(e){
+      if(!e.stale && current()){
+        if(e.network || [408,500,502,503,504].includes(e.status))await unavailable(e.status?'Server '+e.status:'Network interruption');
+        else {timing.failure='Refresh failed';setError(e.message);}
       }
     } finally {
       resolved=true;
       clearTimeout(slow);
       if(version===generation.current){
+        recordSync({...timing,sync:Math.max(timing.connect||0,performance.now()-started)});
         retry.current.busy=false;
         changeStep(failed&&token()===session?attempt+1:0);
         setSyncing(false);
@@ -174,12 +210,30 @@ export default function App({voiceServices}={}) {
       }
     }
   }, [changeStep]);
-  const retrying=retryStep>0&&retryStep<=retryDelays.length;
+  const retrying=retryStep>0;
   useEffect(()=>{
-    if(!retrying)return;
-    const timer=window.setTimeout(()=>refresh({attempt:retryStep}),retryDelays[retryStep-1]);
+    if(!retryStep || document.visibilityState==='hidden')return;
+    const timer=window.setTimeout(()=>{
+      if(document.visibilityState!=='hidden' && !retry.current.busy)return refresh({attempt:retryStep});
+    },retryDelayMs(retryStep));
     return ()=>window.clearTimeout(timer);
-  },[retrying,retryStep,refresh]);
+  },[retryStep,refresh]);
+  useEffect(()=>{
+    if(!snapshot?.deferredActivity || connection.offline)return;
+    const session=token();
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),10000);
+    request('/state/activity',{signal:controller.signal}).then(extra=>{
+      if(!controller.signal.aborted && token()===session)setState(old=>old?.deferredActivity?{
+        ...old,deferredActivity:false,events:extra.events??old.events,emailDelivery:extra.emailDelivery,
+        user:{...old.user,whatsAppLinked:extra.whatsAppLinked}
+      }:old);
+    }).catch(()=>{}); // Next scheduled refresh also includes activity.
+    return ()=>{clearTimeout(timeout);controller.abort();};
+  },[snapshot?.deferredActivity,snapshot?.user.id,connection.offline]);
+  useEffect(()=>{
+    if(view==='friends' && snapshot?.needsScores && !connection.offline)refresh({sync:false,background:true});
+  },[view,snapshot?.needsScores,connection.offline,refresh]);
   useEffect(() => {
     refresh({initial:true});
     if (inviteToken)
@@ -190,7 +244,7 @@ export default function App({voiceServices}={}) {
       if (document.visibilityState === "visible") refresh({background:true});
     }, 30000);
     const visible = () => {
-      if (document.visibilityState === "visible") refresh({background:true});
+      if (document.visibilityState === "visible" && !retry.current.busy) refresh();
     };
     document.addEventListener("visibilitychange", visible);
     const online=()=>{if(!retry.current.busy)refresh();},lost=()=>{
@@ -200,14 +254,14 @@ export default function App({voiceServices}={}) {
     };
     const invalid=()=>{changeStep(0);setState(null);setError('Recover your profile to continue. Unsent bills have been preserved.');};
     const changed=e=>{if(e.key==='tab-together-session'){setState(null);refresh();}};
-    window.addEventListener('offline',lost);window.addEventListener('online',online);window.addEventListener('paisay-network-lost',lost);window.addEventListener('paisay-auth-invalid',invalid);window.addEventListener('storage',changed);
+    window.addEventListener('offline',lost);window.addEventListener('online',online);window.addEventListener('paisay-auth-invalid',invalid);window.addEventListener('storage',changed);
     const channel=typeof BroadcastChannel!=='undefined'?new BroadcastChannel('paisay-offline-v1'):null;
     if(channel)channel.onmessage=()=>{signal();refresh({sync:false,background:true});};
-    const workerMessage=event=>{if(event.data?.type==='offline-queue-changed')signal();refresh({sync:false,background:true});};
+    const workerMessage=event=>{if(event.data?.type==='offline-queue-changed'){signal();refresh({sync:false,background:true});}};
     navigator.serviceWorker?.addEventListener('message',workerMessage);
     return () => {
       generation.current++;
-      clearInterval(timer);channel?.close();window.removeEventListener('offline',lost);window.removeEventListener('online',online);window.removeEventListener('paisay-network-lost',lost);window.removeEventListener('paisay-auth-invalid',invalid);window.removeEventListener('storage',changed);navigator.serviceWorker?.removeEventListener('message',workerMessage);
+      clearInterval(timer);channel?.close();window.removeEventListener('offline',lost);window.removeEventListener('online',online);window.removeEventListener('paisay-auth-invalid',invalid);window.removeEventListener('storage',changed);navigator.serviceWorker?.removeEventListener('message',workerMessage);
       document.removeEventListener("visibilitychange", visible);
     };
   }, [refresh, inviteToken, changeStep]);
@@ -542,9 +596,9 @@ export default function App({voiceServices}={}) {
           </div>
         </header>}
         <main>
-          {(user||connection.offline&&token())&&<div className="connection-chip" data-status={syncing||retrying?'sync':connection.offline?'offline':'online'}>
-            <span role="status">{retrying?`Retrying ${retryStep} of ${retryDelays.length}`:syncing?'Syncing':connection.offline?'Offline':'Connected'}</span>
-            {connection.offline&&!syncing&&!retrying&&<button className="text-button" onClick={()=>{setSyncing(true);refresh();}}>Retry</button>}
+          {(user||connection.offline&&token())&&<div className="connection-chip" data-status={retrying?(retryStep>5&&connection.offline?'offline':'reconnecting'):syncing?'sync':connection.offline?'offline':'online'}>
+            <span role="status">{retrying?(retryStep>5&&connection.offline?'Offline': 'Reconnecting'):syncing?'Syncing':connection.offline?'Offline':'Connected'}</span>
+            {!syncing&&(retryStep>5||connection.offline&&!retrying)&&<button className="text-button" onClick={()=>{setSyncing(true);refresh();}}>Retry</button>}
           </div>}
           {user&&<OfflinePanel user={user} people={editorPeople} connection={connection} onSync={()=>refresh()} onOpen={openBill} onClear={all=>{if(all)setLocalDrafts([]);setConnection(c=>({...c,lastSync:null}));if(all){setState(null);setError('Offline data cleared. Connect to load this profile again.');}}} onEdit={(row,copy=false)=>{const b={...row.payload.bill,...row.payload.base?{id:row.payload.base.id,version:row.payload.base.version}:{}};if(copy){delete b.id;delete b.version;}nav.openEditor({...b,entryMode:'manual',...copy?{}:{_queueId:row.operationId},_localDraftId:id()});}}/>}
           {error && (
@@ -598,6 +652,8 @@ export default function App({voiceServices}={}) {
             <div className="loading">
               <Loader2 className="spin" /> Opening your tab…
             </div>
+          ) : !user && token() && (connection.offline||retrying) ? (
+            <p className="notice" role="status">Waiting for your saved account. We’ll reconnect automatically.</p>
           ) : !user ? (
             <>
               {connection.offline&&<p className="notice" role="status">Connect once and sign in on this device before using Paisay Dou offline.</p>}

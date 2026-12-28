@@ -127,7 +127,7 @@ test('Home hold gesture, saved corrections, expense routing and manual entry in 
     assert.equal(screen.getByLabelText('Item 1 name').value,'Movie ticket');away();
     assert.equal(screen.getByLabelText('Item 1 total').value,'1500');
     fireEvent.click(button('Back to your space'));await screen.findByRole('button',{name:micLabel});
-    act(()=>window.dispatchEvent(new win.Event('paisay-network-lost')));
+    act(()=>window.dispatchEvent(new win.Event('offline')));
     assert.ok(mic().disabled);fireEvent.click(button(/^Split a bill/));fireEvent.click(button('Enter manually'));
     await screen.findByLabelText('Bill name');away();
     assert.deepEqual(await offlineStore.list('outbox',user.id),[]);assert.ok(requests.every(p=>p==='/api/state'));

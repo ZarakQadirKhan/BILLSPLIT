@@ -6,6 +6,7 @@
   "crons": [{ "path": "/api/cron/payment-reviews", "schedule": "0 4 * * *" }],
   "functions": {
     "api/index.js": {
+      "regions": ["bom1"],
       "maxDuration": 300
     },
     "api/wa-consumer.js": {

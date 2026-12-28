@@ -62,7 +62,7 @@ export async function changeState(db, user, rows, contacts) {
   const inbox = changes.filter(
     (c) => c.status === "pending" && c.parties.includes(user),
   );
-  const profiles = await db.many(
+  const profiles = !inbox.length ? [] : await db.many(
     "users",
     { id: { $in: unique(inbox.flatMap((c) => c.parties)) } },
     { projection: { _id: 0, id: 1, name: 1, username: 1 } },

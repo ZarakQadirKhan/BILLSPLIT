@@ -11,59 +11,67 @@ export async function openDatabase(_directory, options = {}) {
   try {
     await client.connect();
     const mongo = client.db(options.databaseName ?? process.env.MONGODB_DB ?? 'tab_together');
-    for (const name of collections) await mongo.collection(name).createIndex({ id: 1 }, { unique: true });
-    await mongo.collection('group_plans').createIndex({members:1,status:1});
-    await mongo.collection('participant_aliases').createIndex({owner:1,name:1});
-    await mongo.collection('users').createIndex({ username: 1 }, { unique: true, partialFilterExpression: { username: { $type: 'string' } } });
-    await mongo.collection('users').createIndex({'admin_recovery.digest':1},{unique:true,sparse:true});
-    await mongo.collection('users').createIndex({ recovery_hash: 1 }, { unique: true, partialFilterExpression: { recovery_hash: { $type: 'string' } } });
-    await mongo.collection('guests').createIndex({owner_id:1});
-    await mongo.collection('contacts').createIndex({ owner_id: 1, person_id: 1 }, { unique: true });
-    await mongo.collection('friend_requests').createIndex({ recipient_id: 1, status: 1 });
-    await mongo.collection('friend_requests').createIndex({ sender_id: 1, status: 1 });
-    await mongo.collection('invitations').createIndex({ person_id: 1 }, { unique: true });
-    await mongo.collection('bill_changes').createIndex({bill:1,at:1});
-    await mongo.collection('bill_changes').createIndex({parties:1,status:1});
-    await mongo.collection('bills').createIndex({ creator_id: 1, created_at: -1 });
-    await mongo.collection('bills').createIndex({claim_code:1},{unique:true,sparse:true});
-    await mongo.collection('wa_bill_claims').createIndex({expiresAt:1},{expireAfterSeconds:0});
-    await mongo.collection('bills').createIndex({ participants: 1, status: 1 });
-    await mongo.collection('outings').createIndex({ members: 1, createdAt: -1 });
-    await mongo.collection('bills').createIndex({ 'data.outingId': 1, status: 1 });
-    await mongo.collection('debts').createIndex({ bill_id: 1, debtor_id: 1, creditor_id: 1 }, { unique: true });
+    // One round trip per collection, with parallelism bounded by the Mongo pool.
+    const definitions=new Map();
+    function index(name,key,options={}){
+      if(!definitions.has(name))definitions.set(name,[]);
+      definitions.get(name).push({key,...options});
+    }
+    for (const name of collections) index(name, { id: 1 }, { unique: true });
+    index('group_plans', {members:1,status:1});
+    index('participant_aliases', {owner:1,name:1});
+    index('users', { username: 1 }, { unique: true, partialFilterExpression: { username: { $type: 'string' } } });
+    index('users', {'admin_recovery.digest':1},{unique:true,sparse:true});
+    index('users', { recovery_hash: 1 }, { unique: true, partialFilterExpression: { recovery_hash: { $type: 'string' } } });
+    index('guests', {owner_id:1});
+    index('contacts', { owner_id: 1, person_id: 1 }, { unique: true });
+    index('friend_requests', { recipient_id: 1, status: 1 });
+    index('friend_requests', { sender_id: 1, status: 1 });
+    index('invitations', { person_id: 1 }, { unique: true });
+    index('bill_changes', {bill:1,at:1});
+    index('bill_changes', {parties:1,status:1});
+    index('bills', { creator_id: 1, created_at: -1 });
+    index('bills', {claim_code:1},{unique:true,sparse:true});
+    index('wa_bill_claims', {expiresAt:1},{expireAfterSeconds:0});
+    index('bills', { participants: 1, status: 1 });
+    index('outings', { members: 1, createdAt: -1 });
+    index('bills', { 'data.outingId': 1, status: 1 });
+    index('debts', { bill_id: 1, debtor_id: 1, creditor_id: 1 }, { unique: true });
+    index('debts', { creditor_id: 1, status: 1 });
+    index('debts', { debtor_id: 1, status: 1 });
+    index('repayments', {status:1,review_next:1,id:1});
+    index('repayments', { creditor_id: 1, status: 1 });
+    index('repayments', { creditor_id: 1, created_at: -1 });
+    index('repayments', { debtor_id: 1, created_at: -1 });
+    index('repayments', { 'allocations.debtId': 1, status: 1 });
+    index('repayments', { 'allocations.billId': 1, status: 1 });
+    for (const key of ['user_a_id', 'user_b_id', 'pair_key', 'a_to_b_allocations.debtId', 'b_to_a_allocations.debtId', 'a_to_b_allocations.billId', 'b_to_a_allocations.billId']) {
+      index('mutual_offsets', { [key]: 1, created_at: -1, id: -1 });
+    }
+    index('mutual_offsets', { created_at: -1, id: -1 });
+    index('offline_publications', {creator_id:1,request_id:1},{unique:true});
+    index('reminder_jobs', {status:1,createdAt:1});
+    index('reminder_jobs', {batch:1});
+    index('reminder_batches', {createdAt:-1});
+    index('reminder_batches', {deleteAfter:1},{expireAfterSeconds:0});
+    index('admin_audit', {at:-1});
+    index('wa_links', {userId:1},{unique:true});
+    index('wa_codes', {digest:1},{unique:true});
+    for(const name of ['wa_codes','wa_inbox','wa_receipts','wa_streams'])index(name, {expiresAt:1},{expireAfterSeconds:0});
+    index('wa_inbox', {senderId:1,status:1,timestamp:1,order:1});
+    index('wa_inbox', {outboundId:1},{sparse:true});
+    index('assistant_messages', {expiresAt:1},{expireAfterSeconds:0});
+    index('events', { bill_id: 1, created_at: 1 });
+    index('events', { user_id: 1, created_at: -1 });
+    index('rate_limits', { expires_at: 1 }, { expireAfterSeconds: 0 });
+    index('email_outbox', { status: 1, retry_at: 1, lease_until: 1 });
+    index('email_outbox', { user_id: 1, status: 1 });
+    index('email_outbox', { delete_after: 1 }, { expireAfterSeconds: 0 });
+    await Promise.all([...definitions].map(([name,specs])=>mongo.collection(name).createIndexes(specs)));
     // Replace only the legacy uniqueness constraint, after installing its successor.
     // No debt documents change; old bills continue to have their original creditor.
     try { await mongo.collection('debts').dropIndex('bill_id_1_debtor_id_1'); }
     catch (error) { if (error.code !== 27) throw error; }
-    await mongo.collection('debts').createIndex({ creditor_id: 1, status: 1 });
-    await mongo.collection('debts').createIndex({ debtor_id: 1, status: 1 });
-    await mongo.collection('repayments').createIndex({status:1,review_next:1,id:1});
-    await mongo.collection('repayments').createIndex({ creditor_id: 1, status: 1 });
-    await mongo.collection('repayments').createIndex({ debtor_id: 1, created_at: -1 });
-    await mongo.collection('repayments').createIndex({ 'allocations.debtId': 1, status: 1 });
-    await mongo.collection('repayments').createIndex({ 'allocations.billId': 1, status: 1 });
-    for (const key of ['user_a_id', 'user_b_id', 'pair_key', 'a_to_b_allocations.debtId', 'b_to_a_allocations.debtId', 'a_to_b_allocations.billId', 'b_to_a_allocations.billId']) {
-      await mongo.collection('mutual_offsets').createIndex({ [key]: 1, created_at: -1, id: -1 });
-    }
-    await mongo.collection('mutual_offsets').createIndex({ created_at: -1, id: -1 });
-    await mongo.collection('offline_publications').createIndex({creator_id:1,request_id:1},{unique:true});
-    await mongo.collection('reminder_jobs').createIndex({status:1,createdAt:1});
-    await mongo.collection('reminder_jobs').createIndex({batch:1});
-    await mongo.collection('reminder_batches').createIndex({createdAt:-1});
-    await mongo.collection('reminder_batches').createIndex({deleteAfter:1},{expireAfterSeconds:0});
-    await mongo.collection('admin_audit').createIndex({at:-1});
-    await mongo.collection('wa_links').createIndex({userId:1},{unique:true});
-    await mongo.collection('wa_codes').createIndex({digest:1},{unique:true});
-    for(const name of ['wa_codes','wa_inbox','wa_receipts','wa_streams'])await mongo.collection(name).createIndex({expiresAt:1},{expireAfterSeconds:0});
-    await mongo.collection('wa_inbox').createIndex({senderId:1,status:1,timestamp:1,order:1});
-    await mongo.collection('wa_inbox').createIndex({outboundId:1},{sparse:true});
-    await mongo.collection('assistant_messages').createIndex({expiresAt:1},{expireAfterSeconds:0});
-    await mongo.collection('events').createIndex({ bill_id: 1, created_at: 1 });
-    await mongo.collection('events').createIndex({ user_id: 1, created_at: -1 });
-    await mongo.collection('rate_limits').createIndex({ expires_at: 1 }, { expireAfterSeconds: 0 });
-    await mongo.collection('email_outbox').createIndex({ status: 1, retry_at: 1, lease_until: 1 });
-    await mongo.collection('email_outbox').createIndex({ user_id: 1, status: 1 });
-    await mongo.collection('email_outbox').createIndex({ delete_after: 1 }, { expireAfterSeconds: 0 });
     await mongo.collection('mail_control').updateOne({ _id: 'budget' }, { $setOnInsert: { attempts: [] } }, { upsert: true });
 
     const mutable = name => { if (name === 'mutual_offsets') throw Error('Smart Offset records are immutable. Use compensating ledger activity.'); return mongo.collection(name); };

@@ -126,3 +126,13 @@ The authenticated OpenClaw reminder poll also checks up to five due reports per 
 - Previously rejected shares, disputed reports and inconsistent records require manual review. Immediate guest and recipient-recorded payments do not enter the timer.
 - The automatic decision applies only the reported allocations, runs Smart Offset and notifies both parties. It does not verify a bank transfer. The recipient can reverse the full automatic decision, including all its bill allocations, under Payments → Settled → Not received. A note is required. Existing unrelated credits and offsets stay intact.
 - Disabling only the cron does not pause the relay checks. To pause processing operationally, disable the cron and stop the reminder poll. Existing deadlines remain stored.
+
+### Sync performance checks
+
+The main API in `vercel.json` targets Mumbai (`bom1`) to match the configured Atlas cluster in `ap-south-1`. Confirm the production cluster region before deploying to another environment. The WhatsApp consumer keeps its existing deployment configuration.
+
+In **Admin dashboard → Connection diagnostics**, inspect the last 100 attempts from this open app. Response time measures the request through response headers. Database time comes from the server's ledger transaction and excludes startup, authentication and optional services. Sync time includes local snapshot storage and queue work. Samples live in memory and reset on reload.
+
+On a signed-in launch, monitor the initial state request, followed by activity. A large account receives recent bills and open balances first. An incomplete stream never replaces a saved snapshot. Subsequent state requests send a random cursor. A warm function can return only changed rows. An expired or unknown cursor, another account or another instance gets a fresh authorized snapshot. A cursor never authorizes a read. MongoDB still reads the ledger on refresh.
+
+A failed refresh triggers a health check. After 1, 2, 4, 8 and 15 second waits, retries continue every 30 seconds while visible. Reopening the app or restoring connectivity requests a refresh. These timers do not override individual publication backoff or automatically repeat payment submissions.

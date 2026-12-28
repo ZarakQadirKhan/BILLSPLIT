@@ -1,3 +1,4 @@
+import {readState} from './state-sync.js';
 import {offlineStore} from './storage.js';
 import {withLocalGuests} from './guests.js';
 import {syncOutbox,SYNC_TAG} from './sync.js';
@@ -5,19 +6,19 @@ export const signal=()=>{if(typeof window!=='undefined')window.dispatchEvent(new
 let offline=false;
 export const isOffline=()=>offline;
 export function setOffline(value){offline=value;}
-export async function loadState({request,token,store=offlineStore,currentToken=()=>token}){
+export async function loadState({request,token,store=offlineStore,currentToken=()=>token,scores=false,onTiming,onPreview}){
  try{
-  const state=await request('/state');if(currentToken()!==token)throw Object.assign(Error('Session changed'),{stale:true});let lastSync=Date.now(),storageError=false;
+  const state=await readState(request,token,currentToken,scores,onTiming,onPreview);if(currentToken()!==token)throw Object.assign(Error('Session changed'),{stale:true});let lastSync=Date.now(),storageError=false;
   try{lastSync=await store.bind(state,token,()=>currentToken()===token);}catch{storageError=true;}
   return {state:storageError?state:await withLocalGuests(state,store),offline:false,lastSync,storageError};
  }catch(error){
   if([401,403].includes(error.status)){await store.invalidate(token).catch(()=>{});return {state:null,offline:false,authRequired:true};}
   if(currentToken()!==token)throw Object.assign(Error('Session changed'),{stale:true});
-  const unavailable=[502,503,504].includes(error.status);
+  const unavailable=[408,500,502,503,504].includes(error.status);
   if(!error.network&&!unavailable)throw error;
   const cached=await store.cached(token).catch(()=>null);
   if(unavailable&&!cached)throw error;
-  return {state:await withLocalGuests(cached?.state||null,store),offline:true,lastSync:cached?.lastSync||null,connectOnce:!cached};
+  return {state:await withLocalGuests(cached?.state||null,store),offline:true,failure:error.status ? "Server "+error.status : error.timeout ? "Timeout" : "Network interruption",lastSync:cached?.lastSync||null,connectOnce:!cached};
  }
 }
 export async function synchronize(){

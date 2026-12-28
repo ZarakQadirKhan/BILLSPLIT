@@ -1,16 +1,40 @@
 import {offlineStore} from './offline/storage.js';
-import {isOffline,setOffline} from './offline/client.js';
+import {receiveLaunch} from './offline/state-sync.js';
+import {isOffline} from './offline/client.js';
 export function token() { return localStorage.getItem('tab-together-session'); }
 export async function request(path, options = {}) {
   const session=token();
   const headers = { ...(options.body && !(options.body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}), ...(session ? { Authorization: `Bearer ${session}` } : {}), ...options.headers };
   if(isOffline()&&options.method&&options.method!=='GET'&&!['/recover','/register'].includes(path))throw Error('Connect to the internet to update payments, friends or your profile.');
   const launch=path==='/state'&&!options.method&&typeof window!=='undefined'&&window.takeLaunchState?.(session);
-  let response;try { response = launch ? await launch : await fetch(`/api${path}`, { ...options, headers, body: options.body && !(options.body instanceof Blob) ? JSON.stringify(options.body) : options.body, cache:'no-store', signal:options.signal||AbortSignal.timeout(12000) }); if(!response)throw Error('Launch request unavailable'); }catch(error){if(options.signal?.aborted)throw error;setOffline(true);if(typeof window!=='undefined')window.dispatchEvent(new window.Event('paisay-network-lost'));throw Object.assign(Error('You are offline. Your local bills are safe.'),{network:true});}
-  if(response.ok)setOffline(false);
+  const started=launch && window.paisayLaunchStart || performance.now();
+  const {onTiming,onPreview,...init}=options;
+  let response;
+  try {
+    response=launch ? await launch : await fetch('/api'+path,{
+      ...init,headers,body:options.body && !(options.body instanceof Blob)?JSON.stringify(options.body):options.body,
+      cache:'no-store',signal:options.signal||AbortSignal.timeout(12000)
+    });
+    if(!response)throw Error('Launch request unavailable');
+  } catch(error) {
+    if(options.signal?.aborted)throw error;
+    throw Object.assign(Error('Connection interrupted. Your local bills are safe.'),{network:true,timeout:error.name==='TimeoutError'});
+  }
+  if(onTiming){
+    const duration=response.headers?.get?.('server-timing')?.match(/ledger;dur=(\d+)/);
+    onTiming({connect:performance.now()-started,database:duration?Number(duration[1]):undefined});
+  }
   if(response.status===401||response.status===403&&path==='/state'){await offlineStore.invalidate(session).catch(()=>{});if(token()===session){localStorage.removeItem('tab-together-session');if(typeof window!=='undefined')window.dispatchEvent(new window.Event('paisay-auth-invalid'));}}
   if (!response.ok) { const data = await response.json().catch(() => ({})); const error = Error(data.error || 'Could not connect. Your unsaved changes are still here.'); error.status = response.status; throw error; }
-  return response.json();
+  try {
+    if(path==='/state' && response.headers?.get?.('content-type')?.includes('application/x-ndjson')){
+      return await receiveLaunch(response,onPreview);
+    }
+    return await response.json();
+  }catch(error){
+    if(path!=='/state')throw error;
+    throw Object.assign(Error('Sync interrupted.'),{network:true});
+  }
 }
 export async function saveSession(value) { await offlineStore.invalidate().catch(()=>{});localStorage.setItem('tab-together-session', value); }
 export async function prepareImage(file) {

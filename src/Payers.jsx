@@ -10,7 +10,7 @@ export const receiversReady = (result, people) => result.transfers.every(t => {
   return !!(p?.claimed||p?.guest);
 });
 
-function PayerSelect({label,people,value,onChange}) {
+export function PayerSelect({label,people,value,onChange,placeholder="Choose a payer"}) {
   const choiceId = useId();
   const details = useRef(null);
   const summary = useRef(null);
@@ -25,7 +25,7 @@ function PayerSelect({label,people,value,onChange}) {
       }
     }}>
       <summary ref={summary} aria-label={label} aria-describedby={choiceId}>
-        <span id={choiceId}>{selected ? <PersonName person={selected}><span>{selected.name}</span></PersonName> : 'Choose a payer'}</span>
+        <span id={choiceId}>{selected ? <PersonName person={selected}><span>{selected.name}</span></PersonName> : placeholder}</span>
         <ChevronDown size={18} className="payer-picker-arrow" aria-hidden="true"/>
       </summary>
       <div className="payer-person-options">{people.map(person=><button key={person.id} type="button" className="button"

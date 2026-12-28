@@ -21,8 +21,9 @@
  try {
    const session=localStorage.getItem('tab-together-session');
    if(session){
+     window.paisayLaunchStart=performance.now();
      const pending=fetch('/api/state',{
-       headers:{Authorization:'Bearer '+session},cache:'no-store',signal:AbortSignal.timeout(12000)
+       headers:{Authorization:'Bearer '+session,'X-Paisay-Sync':'start','X-Paisay-Stream':'1'},cache:'no-store',signal:AbortSignal.timeout(12000)
      }).catch(()=>null);
      document.documentElement.setAttribute('data-connecting','');
      pending.then(()=>{

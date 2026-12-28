@@ -13,7 +13,7 @@ export default {
     const state=process.env.OPENCLAW_STATE_DIR||join(homedir(),'.openclaw');
     const mediaRoot=join(state,'media','inbound');
     const queueDir=join(state,'paisay-dou-relay');
-    const selected=sender=>!process.env.PD_RELAY_TEST_SENDER||phone(sender)===process.env.PD_RELAY_TEST_SENDER;
+    const selected=sender=>!process.env.PD_RELAY_TEST_SENDER||process.env.PD_RELAY_TEST_SENDER.split(',').includes(phone(sender));
     api.on('before_agent_run',()=>({outcome:'block',reason:'dedicated-whatsapp-relay',message:'The relay is unavailable.'}));
     api.on('before_model_request',()=>{throw Error('Model requests are disabled on this relay.');});
     api.on('reply_dispatch',async(event,ctx)=>{

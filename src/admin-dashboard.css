@@ -68,3 +68,6 @@ html[data-theme] .admin-tabs button[aria-pressed=true] {color:white;background:#
 .admin-debts dd {margin-left:auto}
 html[data-theme=dark] .admin-bill-settled {background:#123c34;border-color:#2e7966;color:#b5f7d9}
 @media(min-width:600px){.admin-tabs button {flex-direction:row;gap:9px;min-height:48px}}
+.admin-sync summary {cursor:pointer;font-weight:650}
+.admin-sync dl > div {display:flex;justify-content:space-between;gap:.75rem;padding-block:.55rem;border-top:1px solid var(--border)}
+.admin-sync dd {margin:0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}

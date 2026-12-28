@@ -18,3 +18,11 @@
 .debt-voice-dock .voice-status:not(:empty) {background:transparent;overflow-wrap:anywhere}
 .debt-candidates {display:flex;flex-wrap:wrap;gap:8px;margin-block:1rem}
 .debt-candidates button {white-space:normal;overflow-wrap:anywhere}
+.record-debt .payer-person-picker { display:grid;gap:.5rem;font-weight:600;font-size:.9rem }
+.record-debt .payer-person-picker summary { min-height:50px;font-size:1rem }
+.record-debt .payer-person-options { max-height: min(36dvh,20rem);overflow:auto;padding:.25rem;overscroll-behavior:contain }
+.record-debt .payer-person-options .button { white-space:normal }
+.record-debt .payer-person-options [aria-pressed=true] { border-color:var(--green);box-shadow:inset 0 0 0 1px var(--green) }
+.record-debt .record-debt-directions label { justify-content:center;position:relative;text-align:center }
+.record-debt .record-debt-directions input { position:absolute;opacity:0;width:1px;height:1px }
+.record-debt .record-debt-directions label:focus-within { outline:2px solid var(--green);outline-offset:2px }

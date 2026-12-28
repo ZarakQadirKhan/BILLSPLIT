@@ -98,7 +98,7 @@ export default function BillDetails({
           {!isRide&&bill.status==='draft'&&bill.creatorId===user.id&&(user.whatsAppClaims||bill.claimCode)&&
             <section className="card">
               <h2>WhatsApp item claims</h2>
-              {onProfile&&!offline&&user.whatsAppPilot&&!user.whatsAppLinked&&<button className="text-button" onClick={onProfile}>Link WhatsApp in Profile to use chat (optional)</button>}
+              {onProfile&&!offline&&user.whatsAppPilot&&user.whatsAppLinked===false&&<button className="text-button" onClick={onProfile}>Link WhatsApp in Profile to use chat (optional)</button>}
               {bill.claimCode ? <>
                 <p>Share <strong>BILL {bill.claimCode}</strong> with participants. Only selected participants with a linked WhatsApp account can use it. They see the quantities still available.</p>
                 <div className="action-row">

@@ -6,6 +6,7 @@ const pairId = (a, b) => createHash('sha256').update(JSON.stringify([a, b].sort(
 
 export async function pendingFriendRequests(db, userId) {
   const rows = await db.many('friend_requests', { status: 'pending', $or: [{ sender_id: userId }, { recipient_id: userId }] }, { sort: { updated_at: -1 } });
+  if (!rows.length) return [];
   const users = await db.many('users', { id: { $in: rows.flatMap(r => [r.sender_id, r.recipient_id]) } }, { projection: { _id: 0, id: 1, name: 1, username: 1 } });
   return rows.map(row => ({ ...row, sender: users.find(u => u.id === row.sender_id), recipient: users.find(u => u.id === row.recipient_id) }));
 }

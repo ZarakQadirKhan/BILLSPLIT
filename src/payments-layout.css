@@ -238,3 +238,33 @@ html[data-theme="dark"] .app-shell.wallet {
   .wallet .friend-balance > .pay-actions.bill-picker {grid-column:1/-1;grid-row:auto;}
   .wallet .pay-actions .pay-options .text-button {font-size:.86rem;}
 }
+
+.payment-list-card .settlement-offer {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin: 12px 0;
+  padding: 16px;
+  text-align: left;
+  background: color-mix(in srgb, var(--brand, #7956ed) 13%, var(--surface, transparent));
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  color: var(--ink);
+  border-radius: 18px;
+}
+.settlement-offer span {display:grid; gap:5px; overflow-wrap:anywhere}
+.settlement-offer strong {font-size:1rem}
+.settlement-offer small {font-size:.84rem; line-height:1.4}
+.settlement-offer b {font-size:.88rem; color:var(--brand, inherit)}
+
+.insights .group-review {line-height:1.45; min-width:0}
+.insights .group-review p {margin:8px 0 14px}
+.group-review h4 {margin:16px 0 0; font-size:.92rem}
+.group-review .insight-line {flex-wrap:wrap; padding-block:12px}
+.group-review .insight-line span {flex:1 1 8rem}
+.group-review .insight-line button {display:block; padding:4px 0; text-align:left; max-width:100%}
+.group-review .insight-line b {margin-left:auto; word-break:normal; font-size:.95rem}
+.group-review small {margin-top:8px}
+.group-review .insight-actions {margin-top:16px}
+.group-review .insight-actions button {flex:1 0 auto}

@@ -50,7 +50,7 @@ export function simplify(lines) {
     }
   return result;
 }
-async function snapshot(db, members) {
+export async function snapshot(db, members) {
   const within = { $in: members };
   const profiles = await db.many("users", { id: within, claimed: true });
   const contacts = await db.many("contacts", {
@@ -105,10 +105,34 @@ async function snapshot(db, members) {
     };
   });
 }
+export const transferCount = lines =>
+  new Set(lines.map(l => JSON.stringify([l.from, l.to]))).size;
+
+export async function createPlan(db, event, clock, members, before, after, creator) {
+  const at = clock();
+  const plan = {
+    id: randomUUID(), members, before, after, creator,
+    automatic: creator === null, status: "pending", approved: [],
+    at: at.toISOString(), expires: at.getTime() + 86400000,
+  };
+  await db.insert("group_plans", plan);
+  for (const id of members) {
+    if (id !== creator) await event(id, null, plan.automatic
+      ? "Fewer payments possible! Review your suggested group settlement. No balances have changed."
+      : "A group settlement is ready for your review in Payments. No balances have changed.",
+      {group_plan_id: plan.id});
+  }
+  return plan;
+}
+
 const personal = (p, user) => ({
   id: p.id,
   members: p.members,
   creator: p.creator,
+  automatic: !!p.automatic,
+  expires: p.expires,
+  originalTransfers: transferCount(p.before),
+  replacementTransfers: p.after.length,
   status: p.status,
   approved: p.approved,
   at: p.at,
@@ -179,36 +203,18 @@ export function mountGroups(
       const after = simplify(before);
       check(
         after.length <
-          new Set(before.map((l) => JSON.stringify([l.from, l.to]))).size,
+          transferCount(before),
         "This group would not save any transfers.",
       );
       check(
         !(await db.one("group_plans", {
-          members: { $all: members, $size: members.length },
+          members: { $in: members },
           status: "pending",
           expires: { $gt: clock().getTime() },
         })),
-        "This group already has a plan awaiting approval.",
+        "A member already has a plan awaiting approval.",
       );
-      const plan = {
-        id: randomUUID(),
-        members,
-        creator: user,
-        before,
-        after,
-        status: "pending",
-        approved: [],
-        at: clock().toISOString(),
-        expires: clock().getTime() + 86400000,
-      };
-      await db.insert("group_plans", plan);
-      for (const id of members)
-        if (id !== user)
-          await event(
-            id,
-            null,
-            "A group settlement is ready for your review in Payments. No balances have changed.",
-          );
+      const plan = await createPlan(db,event,clock,members,before,after,user);
       return personal(plan, user);
     });
     res.json(result);

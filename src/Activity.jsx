@@ -8,7 +8,9 @@ import {request} from './api.js';
 import './activity.css';
 
 function Update({event, onBill, onFriends, open}) {
-  const [Icon,kind,action] = event.offset_id
+  const [Icon,kind,action] = event.group_plan_id
+    ? [Users,'friend',()=>open({type:'groupReview',planId:event.group_plan_id})]
+    : event.offset_id
     ? [ArrowLeftRight,'offset',()=>open({type:'offsets',offsetId:event.offset_id})]
     : event.friend_request_id ? [Users,'friend',onFriends]
     : event.bill_id ? [Receipt,'bill',()=>onBill(event.bill_id)]

@@ -4,6 +4,7 @@ import { money } from "../shared/calculations.js";
 import { Avatar } from "./ui.jsx";
 
 export default function GroupSettlements({
+  planId,
   state,
   person,
   refresh,
@@ -11,11 +12,13 @@ export default function GroupSettlements({
   onBill,
 }) {
   const me = state.user.id,
-    plans = state.groupPlans || [];
+    plans = (state.groupPlans || []).filter(p=>!planId || p.id===planId);
   const [selected, set] = useState([me]),
     [busy, wait] = useState(false),
     [error, show] = useState("");
   const pending = plans.filter((p) => p.status === "pending");
+  const Panel = planId ? "div" : "details";
+  const Heading = planId ? "strong" : "summary";
   const name = (id) =>
     id === me
       ? "You"
@@ -49,6 +52,7 @@ export default function GroupSettlements({
         body: id ? { action } : { members: selected },
       });
       if (!id) set([me]);
+      if (r.status === "declined") show("Plan declined. No balances changed.");
       if (r.status === "expired")
         show("Balances changed or the review expired. Start a new plan.");
       await refresh();
@@ -58,39 +62,47 @@ export default function GroupSettlements({
       wait(false);
     }
   }
+  if (planId && !plans.length) return <p role="status">{error || (offline
+    ? "Reconnect to review this settlement."
+    : "This plan is no longer available. Check Payments for your latest balances.")}</p>;
   return (
-    <section className="card insights">
-      <details open={pending.length > 0 || undefined}>
-        <summary>
+    <section className={planId ? "insights" : "card insights"}>
+      <Panel open={!planId && pending.length > 0 || undefined}>
+        {!planId && <summary>
           Group settlement{" "}
           {pending.length ? " · " + pending.length + " pending" : ""}
-        </summary>
-        <p>
+        </summary>}
+        {!planId && <p>
           Reduce transfers across bills and loans. Choose 3–10 mutual friends
           including yourself. Each person sees their own changes and must
           approve within 24 hours.
-        </p>
+        </p>}
         {error && <p role="alert">{error}</p>}
         {plans.map((p) => (
-          <details
-            className="notice"
+          <Panel
+            className="group-review"
             key={p.id}
-            open={p.status === "pending" || undefined}
+            open={!planId && p.status === "pending" || undefined}
           >
-            <summary>
+            <Heading>
               {p.status === "pending"
                 ? p.approved.length + " of " + p.members.length + " approved"
                 : "Settled"}{" "}
-              · {p.at.slice(0, 10)}
-            </summary>
+              {!planId && " · "+p.at.slice(0, 10)}
+            </Heading>
             <p>{p.members.map(name).join(", ")}</p>
+            {p.status==="pending" && <>
+              <strong>{p.originalTransfers} transfers → {p.replacementTransfers} for the group</strong>
+              <small>Everyone must approve by {new Date(p.expires).toLocaleString([], {day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}.</small>
+            </>}
             <h4>Your original balances</h4>
             {lines(p.before)}
             <h4>Replacement balances</h4>
             {lines(p.after)}
             <small>
-              Approval replaces the listed balances once everyone agrees. No
-              money moves.
+              {p.status==="pending"
+                ? "Balances only change if everyone approves. No money moves."
+                : "Everyone approved. The new balances have been applied."}
             </small>
             {p.status === "pending" && (
               <div className="insight-actions">
@@ -110,9 +122,9 @@ export default function GroupSettlements({
                 </button>
               </div>
             )}
-          </details>
+          </Panel>
         ))}
-        <details>
+        {!planId && <details>
           <summary>New group plan</summary>
           {state.people
             .filter((p) => p.claimed && state.friendIds?.includes(p.id))
@@ -147,8 +159,8 @@ export default function GroupSettlements({
             Everyone selected gets an in-app request. You’ll also review before
             approving.
           </small>
-        </details>
-      </details>
+        </details>}
+      </Panel>
     </section>
   );
 }

@@ -91,6 +91,8 @@ test("circular debts cancel", () =>
 test("group settlement protects approvals, staleness, privacy and retries", async (t) => {
   const app = await offlineServer();
   t.after(() => app.close());
+  // Isolate manual proposal creation from automatic discovery.
+  app.db.afterCommit = undefined;
   const members = ["alice", "bob", "cara"];
   for (const id of [...members, "dave"]) await app.user(id);
   for (const [i, id] of members.entries())

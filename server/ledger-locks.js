@@ -3,7 +3,9 @@ import {isGuestId} from "../shared/guests.js";
 // Updating existing user rows also prevents snapshot write-skew when a concurrent
 // publication/report inserts a NEW debt/claim that an earlier snapshot cannot see.
 export async function lockLedgerUsers(db, ids) {
-  for (const id of [...new Set(ids)].sort()) {
+  const members = [...new Set(ids)].sort();
+  db.noteLedgerUsers?.(members);
+  for (const id of members) {
     const result = await db.update(isGuestId(id)?'guests':'users', { id }, { $inc: { ledger_revision: 1 } });
     if (result.matchedCount !== 1) throw Object.assign(Error('A profile changed. Refresh and try again.'), { status: 409 });
   }

@@ -547,6 +547,9 @@ export default function App({voiceServices}={}) {
       {user&&modal?.type==='activity'&&<Activity state={state} people={visiblePeople} person={person}
         onBill={openBill} onFriends={()=>navigate('friends')} open={setModal} onClose={nav.closeOverlay}
         offline={connection.offline} refresh={refresh}/>}
+      {modal?.type==='groupReview'&&<Modal title="Review settlement" onClose={nav.closeOverlay}>
+        <GroupSettlements planId={modal.planId} state={state} offline={connection.offline} person={person} onBill={openBill} refresh={refresh}/>
+      </Modal>}
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
       {modal?.type==='celebration'&&<PaymentCelebration onUndo={undoReport} key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
       {modal?.type==='navigation' && <Modal title="Menu" className="navigation-drawer" onClose={()=>setModal(null)}>
@@ -768,7 +771,8 @@ export default function App({voiceServices}={}) {
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
               {["overview","payments"].includes(view) && <HomeOverview
                 onMore={()=>setModal({type:'paymentTools'})}
-                hasPlans={state.groupPlans?.some(p=>p.status==='pending')}
+                plan={state.groupPlans?.find(p=>p.status==='pending')}
+                onReviewPlan={planId=>setModal({type:'groupReview',planId})}
                 onQuickPaid={quickPaid} onRecordDebt={()=>setModal({type:"recordDebt"})} key={view} paymentsPage={view==="payments"} initialFilter={paymentTab} onPayments={tab=>navigate("payments",tab)} onChangeFilter={tab=>nav.open({screen:"payments",tab})} offline={connection.offline} onOffsets={connection.offline?undefined:fields=>setModal({type:"offsets",...fields})} debts={debts} repayments={state.repayments || []} user={user} person={person} bills={bills} onOpen={openBill} onAction={(debt, action) => setModal({ type: 'payment', debt, action })} onCreate={startSelectedBill}/>}
               {modal?.type==='paymentTools'&&<Modal title="More payment options" onClose={nav.closeOverlay}>
                 <button className="button primary full" disabled={connection.offline} onClick={()=>setModal({type:'recordDebt',direction:paymentTab==='owed'?'they_owe':'i_owe'})}><Plus size={17}/> Record a debt</button>

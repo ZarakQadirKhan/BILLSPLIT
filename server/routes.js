@@ -1,3 +1,4 @@
+import {groupWorker} from './group-suggestions.js';
 import {sendState} from './state-sync.js';
 import {mountGroups,settlementState} from './group-settlements.js';
 import {directory,rememberName} from './participant-identifier.js';
@@ -62,7 +63,7 @@ export async function createApi(dataDirectory, options = {}) {
     await db.update('users', { id: user.id }, { $set: { email_code_hash: codeHash, email_code_expires: new Date(Date.now() + 900000), email_code_attempts: 0, email_code_sent: new Date() } });
     await mail.queueVerification(user, code, codeHash);
   }
-  const event = (user_id, bill_id, message) => db.insert('events', { id: randomUUID(), user_id, bill_id, message, is_read: false, created_at: now() });
+  const event = (user_id, bill_id, message, metadata = {}) => db.insert('events', { ...metadata, id: randomUUID(), user_id, bill_id, message, is_read: false, created_at: now() });
   const offsets=createOffsetService(db,{clock:options.clock});
   const payments = createRepaymentService(db,mail,event,{clock:options.clock,offset:offsets.apply});
   async function issueSession(user_id) {
@@ -147,12 +148,14 @@ export async function createApi(dataDirectory, options = {}) {
     try{await payments.runReviews(5);}catch(e){console.error('Payment review poll failed',e.name);}
     return reminders.next();
   }}));
+  const suggestGroups = groupWorker(db,event,options);
   api.get('/cron/payment-reviews',async(req,res)=>{
     const key=options.cronSecret??process.env.CRON_SECRET;
     if(!key||req.method!=='GET')return res.status(401).json({error:'Unauthorized'});
     const provided=Buffer.from(req.get('authorization')||''),expected=Buffer.from('Bearer '+key);
     if(provided.length!==expected.length||!timingSafeEqual(provided,expected))return res.status(401).json({error:'Unauthorized'});
     const result=await payments.runReviews();
+    await suggestGroups();
     res.status(result.failed?500:200).json(result);
   });
   api.all('/whatsapp/webhook',express.raw({type:'application/json',limit:'1mb',inflate:false}),async(req,res)=>{

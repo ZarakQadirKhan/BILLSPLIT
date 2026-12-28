@@ -162,6 +162,14 @@ In **Who paid? → Multiple people**, add each payer and enter their actual cont
 
 Rejecting a payment restores its payable amount, keeps the original assignment time and sends the existing rejection email. The restored amount becomes eligible for the next manual reminder. Confirmed payments, Smart Offsets and amounts awaiting approval are excluded.
 
+## Automatic group settlements
+
+After a ledger change commits, the backend looks for groups of 3–10 registered mutual friends who could make fewer transfers. Activity and Payments show the proposal on the next sync. Each person sees their own original and replacement balances. Payments → More still supports manual proposals.
+
+Everyone must approve within 24 hours. A decline or a changed balance invalidates the proposal. Pending payments, disputes and pending bill changes block settlement. The final approval checks the ledger again under transaction locks. No money moves through the app.
+
+The detector runs outside state sync. Vercel keeps it running with the existing background handler. The authenticated daily payment review job also checks existing balances and catches missed runs. It uses the existing CRON_SECRET. Discovery prioritizes transfers saved, allows one pending plan per person and bounds the search to 2,048 connected sets per starting person in dense groups.
+
 ## Smart Offset
 
 Smart Offset automatically settles opposing debts **between the same two joined people**, across bills and outings. If Hamza owes Zarak Rs 500 and Zarak owes Hamza Rs 200, it settles Rs 200 on each side and leaves only Hamza owing Zarak Rs 300. **No money moves and no per-offset approval is needed.** Original bills, shares and external repayment reports stay unchanged. This is bilateral only: it does not simplify triangular or circular debts.

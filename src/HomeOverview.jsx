@@ -26,7 +26,7 @@ function GuestShare({debt,bills}){
   return share?<small>Bill share {money(share.total)}</small>:null;
 }
 
-export default function HomeOverview({ onMore,hasPlans,onQuickPaid,onRecordDebt,debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, onChangeFilter, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
+export default function HomeOverview({ onMore,plan,onReviewPlan,onQuickPaid,onRecordDebt,debts, repayments=[], user, person, bills, onOpen, onAction, onCreate, onPayments, onChangeFilter, initialFilter="owe", paymentsPage=false, onOffsets, offline=false }) {
   const captionId=React.useId();
   const [localFilter,setLocalFilter]=useState(initialFilter);
   const filter=onChangeFilter ? initialFilter : localFilter, setFilter=onChangeFilter || setLocalFilter;
@@ -71,8 +71,16 @@ export default function HomeOverview({ onMore,hasPlans,onQuickPaid,onRecordDebt,
           <button aria-pressed={filter==='paid'} onClick={()=>setFilter('paid')}><History aria-hidden="true"/>Settled</button>
         </div>
       </div>
+      {plan && <button className="settlement-offer" onClick={()=>onReviewPlan(plan.id)}>
+        <ArrowLeftRight size={22} aria-hidden="true"/>
+        <span><strong>{plan.automatic?'Fewer payments possible':'Review group settlement'}</strong>
+          <small>{plan.originalTransfers} transfers → {plan.replacementTransfers} · {plan.approved.length} of {plan.members.length} approved</small>
+          <b>{plan.approved.includes(user.id)?'View progress':'Review settlement'}</b>
+        </span>
+        <ChevronRight size={20} aria-hidden="true"/>
+      </button>}
       <div className="pay-heading"><h2>{headings[filter]}</h2>
-        <button className="text-button" disabled={offline} onClick={onMore}>More <span aria-hidden="true">•••</span>{hasPlans&&<small>Plans pending</small>}</button>
+        <button className="text-button" disabled={offline} onClick={onMore}>More <span aria-hidden="true">•••</span></button>
       </div>
       {filter==='owe'&&waiting.some(p=>p.sending)&&<p role="status">Reporting payment…</p>}
       {filter==='pending'&&reported.length>0&&

@@ -19,6 +19,8 @@ export async function openDatabase(_directory, options = {}) {
     }
     for (const name of collections) index(name, { id: 1 }, { unique: true });
     index('group_plans', {members:1,status:1});
+    index('group_plans', {status:1,expires:1});
+    index('debts', {status:1});
     index('participant_aliases', {owner:1,name:1});
     index('users', { username: 1 }, { unique: true, partialFilterExpression: { username: { $type: 'string' } } });
     index('users', {'admin_recovery.digest':1},{unique:true,sparse:true});
@@ -76,16 +78,26 @@ export async function openDatabase(_directory, options = {}) {
 
     const mutable = name => { if (name === 'mutual_offsets') throw Error('Smart Offset records are immutable. Use compensating ledger activity.'); return mongo.collection(name); };
     const context = new AsyncLocalStorage();
-    const settings = extra => ({ ...extra, ...(context.getStore() ? { session: context.getStore() } : {}) });
+    // Track writes inside each transaction attempt. Only the committed attempt
+    // can schedule background work, and read-only snapshots never trigger it.
+    const settings = (extra, collection) => {
+      const tx = context.getStore();
+      if (tx && collection) tx.written.add(collection);
+      return { ...extra, ...(tx ? { session: tx.session } : {}) };
+    };
     return {
       kind: 'mongodb',
+      noteLedgerUsers(ids) {
+        const tx = context.getStore();
+        if (tx) for (const id of ids) tx.users.add(id);
+      },
       one: (name, filter, extra = {}) => mongo.collection(name).findOne(filter, settings({ projection: { _id: 0 }, ...extra })),
       many: (name, filter = {}, extra = {}) => mongo.collection(name).find(filter, settings({ projection: { _id: 0 }, ...extra })).toArray(),
-      insert: (name, doc) => mongo.collection(name).insertOne({ ...doc }, settings()),
-      insertMany: (name, docs) => mongo.collection(name).insertMany(docs.map(doc => ({ ...doc })), settings()),
-      update: (name, filter, update, extra) => mutable(name).updateOne(filter, update, settings(extra)),
-      updateMany: (name, filter, update) => mutable(name).updateMany(filter, update, settings()),
-      remove: (name, filter) => mutable(name).deleteMany(filter, settings()),
+      insert: (name, doc) => mongo.collection(name).insertOne({ ...doc }, settings({},name)),
+      insertMany: (name, docs) => mongo.collection(name).insertMany(docs.map(doc => ({ ...doc })), settings({},name)),
+      update: (name, filter, update, extra) => mutable(name).updateOne(filter, update, settings(extra,name)),
+      updateMany: (name, filter, update) => mutable(name).updateMany(filter, update, settings({},name)),
+      remove: (name, filter) => mutable(name).deleteMany(filter, settings({},name)),
       async reserveScanBudget(id, reservedNano, limitNano) {
         if (!Number.isSafeInteger(reservedNano) || reservedNano <= 0 || !Number.isSafeInteger(limitNano) || limitNano < reservedNano) return false;
         try {
@@ -131,11 +143,17 @@ export async function openDatabase(_directory, options = {}) {
         if (context.getStore()) return fn();
         const session = client.startSession();
         try {
-          return await session.withTransaction(() => context.run(session, fn), { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary', timeoutMS });
+          let tx;
+          const result = await session.withTransaction(() => {
+            tx = {session, written:new Set(), users:new Set()};
+            return context.run(tx, fn);
+          }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, readPreference: 'primary', timeoutMS });
+          if (tx.written.size) this.afterCommit?.(tx.written, tx.users);
+          return result;
         } finally { await session.endSession(); }
       },
       health: () => mongo.command({ ping: 1 }),
-      close: () => client.close(),
+      async close() { await this.drainBackground?.(); await client.close(); },
     };
   } catch (error) { await client.close(); throw error; }
 }

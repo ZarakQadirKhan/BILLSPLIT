@@ -137,15 +137,18 @@ export function ActivitySearch({ children, ...props }) {
       <div className="activity-search">
         <Search size={19} aria-hidden="true" />
         <input type="search" aria-label="Search everything"
-          placeholder="People, bills, payments…"
+          placeholder="Search activity, bills, people…"
           value={query} onChange={e=>setQuery(e.target.value)} />
       </div>
-      {query.trim() ? <SearchResults {...props} q={query.trim()} /> : children}
+      <div className="activity-scroll" key={query.trim()?'results':'updates'}>
+        {query.trim() ? <SearchResults {...props} q={query.trim()} /> : children}
+      </div>
     </>
   );
 }
 
-function SearchResults({ state, people, person, onBill, open, q }) {
+function SearchResults({ state, people, person, onBill, open, q, events, renderUpdate }) {
+  const updates=events.filter(e=>matchesQuery(q,[e.message],new Date(e.created_at).toLocaleDateString("en-CA")));
   const me = state.user.id;
   const contacts = people.filter(
     (p) => p.id !== me && matchesQuery(q, [p.name, "@" + p.username]),
@@ -172,9 +175,11 @@ function SearchResults({ state, people, person, onBill, open, q }) {
   return (
     <div className="insights">
       <small>Try “unpaid”, “inDrive” or “last Friday”.</small>
-      {!contacts.length && !bills.length && !payments.length && (
+      {!updates.length && !contacts.length && !bills.length && !payments.length && (
         <p>No matches. Try a shorter search.</p>
       )}
+      {!!updates.length && <h3>Updates</h3>}
+      {updates.map(renderUpdate)}
       {!!contacts.length && <h3>People</h3>}
       {contacts.map((p) => (
         <button

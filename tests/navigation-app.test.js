@@ -17,6 +17,8 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
   const user={whatsAppLinked:true,id:'local-user',name:'Local user',claimed:true,emailVerified:true};
   const friend={id:'local-friend',name:'Ride friend',claimed:true};
   localStorage.setItem('tab-together-session','test-session');
+  const events=[{id:'new',message:'New payment received',created_at:new Date().toISOString(),is_read:false},
+    {id:'seen',message:'Previous bill settled',created_at:new Date().toISOString(),is_read:true}];
   const originalFetch=globalThis.fetch,requests=[],serverBills=[];let disconnected=false;
   globalThis.fetch=async(path,options)=>{
     requests.push([path,options.method || 'GET']);
@@ -36,7 +38,7 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     if(path==='/api/health')return Response.json({ok:!disconnected});
     assert.equal(path,'/api/state');
     if(disconnected)throw Error('Network offline');
-    return {ok:true,json:async()=>({user,people:[user,friend],bills:serverBills,debts:[],outings:[],events:[],repayments:[]})};
+    return {ok:true,json:async()=>({user,people:[user,friend],bills:serverBills,debts:[],outings:[],events,repayments:[]})};
   };
   const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
   const {configure,render,screen,fireEvent,act,cleanup,waitFor,within}=await import('@testing-library/react');
@@ -56,6 +58,29 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     const {default:App}=await vite.ssrLoadModule('/src/App.jsx');
     render(React.createElement(App));
     await screen.findByRole('button',{name:homeButton});
+    click('Open menu');
+    const menu=within(screen.getByRole('dialog',{name:'Menu'}));
+    assert.ok(menu.getByRole('button',{name:'Your bills'}));
+    assert.equal(menu.queryByRole('button',{name:/activity|payments|you owe|owed to you/i}),null);
+    await go(-1);
+    click('Open activity');
+    const popup=within(screen.getByRole('dialog',{name:'Activity'}));
+    assert.ok(popup.getByText('Previous bill settled'));
+    fireEvent.click(popup.getByRole('button',{name:/Unread/}));
+    assert.equal(popup.queryByText('Previous bill settled'),null);
+    assert.ok(popup.getByText('New payment received'));
+    fireEvent.change(popup.getByRole('searchbox'),{target:{value:'payment received'}});
+    assert.ok(popup.getByText('New payment received'));
+    fireEvent.click(popup.getByRole('button',{name:'My spending'}));
+    assert.ok(popup.getByLabelText('Month'));
+    await go(-1);
+    assert.equal(screen.queryByRole('dialog'),null);
+    await go(1);
+    assert.ok(screen.getByRole('dialog',{name:'Activity'}));
+    await go(-1);
+    const start=history.length;
+    click('Go home');
+    assert.equal(history.length,start);
     const noDrafts=async()=>{
       assert.deepEqual(await store.list('drafts',user.id),[]);
       assert.deepEqual(await store.list('outbox',user.id),[]);
@@ -119,7 +144,10 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
     // must not update its timestamp or create a second record.
     click(homeButton);click('Enter manually');
     fireEvent.change(screen.getByLabelText('Bill name'),{target:{value:'Temporary lunch'}});
-    click('Back to your space');await screen.findByRole('button',{name:'Continue Temporary lunch'});
+    click('Open activity');
+    await go(-1);
+    assert.equal(screen.getByLabelText('Bill name').value,'Temporary lunch');
+    click('Go home');await screen.findByRole('button',{name:'Continue Temporary lunch'});
     const [before]=await store.list('drafts',user.id);
     click('Continue Temporary lunch');
     await screen.findByLabelText('Bill name');

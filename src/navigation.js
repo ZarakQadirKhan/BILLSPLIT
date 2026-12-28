@@ -104,7 +104,7 @@ export function createNavigation(win, owner, { display, save, restore }) {
       const saved=await save();
       if (!active || version!==generation) return;
       if (!saved) {
-        if (route.overlay?.type==='navigation') back();
+        if (['navigation','activity'].includes(route.overlay?.type)) back();
         return;
       }
     }

@@ -1,14 +1,15 @@
 import FirstSteps,{SaveCode} from './FirstSteps.jsx';
 import {applyReport,previewReport} from './payment-preview.js';
 import GroupSettlements from './GroupSettlements.jsx';
-import {ActivitySearch,Ledger,Spending} from './Insights.jsx';
+import Activity from './Activity.jsx';
+import {Ledger} from './Insights.jsx';
 import BillHistory from './BillHistory.jsx';
 import {frequentFirst} from './workflow.js';
 import './workflow.css';
 import BillChanges,{TransferInbox} from './BillChanges.jsx';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ChartColumn,
+  House,
   Plus,
   Receipt,
   Users,
@@ -22,7 +23,6 @@ import {
   Copy,
   AlertCircle,
   Loader2,
-  Wallet,
   ShieldCheck,
   Utensils,
   Car,
@@ -39,7 +39,6 @@ import { request, saveSession, token } from "./api.js";
 import {
   Avatar,
   Modal,
-  Empty,
   Onboarding,
   NameModal,
   Profile,
@@ -545,13 +544,15 @@ export default function App({voiceServices}={}) {
     <div className={`app-shell ${editor && editor.kind !== 'ride' ? 'paisay-option-one paisay-food'
       : route.screen==='overview' ? 'paisay-option-one paisay-home' : view==='payments' ? 'wallet' : ''}`}>
       {modal?.type==='ledger'&&<Modal title={person(modal.id).name} onClose={()=>setModal(null)}><Ledger onQuickPaid={quickPaid} state={state} friend={person(modal.id)} person={person} open={setModal} onBill={openBill} offline={connection.offline}/></Modal>}
-      {modal?.type==='spending'&&<Modal title="My spending" onClose={()=>setModal(null)}><Spending state={state} onBill={openBill}/></Modal>}
+      {user&&modal?.type==='activity'&&<Activity state={state} people={visiblePeople} person={person}
+        onBill={openBill} onFriends={()=>navigate('friends')} open={setModal} onClose={nav.closeOverlay}
+        offline={connection.offline} refresh={refresh}/>}
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
       {modal?.type==='celebration'&&<PaymentCelebration onUndo={undoReport} key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
       {modal?.type==='navigation' && <Modal title="Menu" className="navigation-drawer" onClose={()=>setModal(null)}>
         <nav className="app-menu" aria-label="Destinations">
-          {[[ 'overview','Home',LayoutDashboard ],['bills','Your bills',Receipt],['payments','Your payments',Wallet],['friends','Friends',Users],['outings','Outings & trips',MapPin],['activity','Activity',Bell],...(user?.isAdmin&&!connection.offline?[['admin','Admin dashboard',ShieldCheck]]:[])].map(([key,label,Icon])=>(
-            <button className={key==='activity'?'mobile-activity':''} key={key} onClick={()=>navigate(key)}><Icon size={19}/>{label}</button>
+          {[[ 'overview','Home',LayoutDashboard ],['bills','Your bills',Receipt],['friends','Friends',Users],['outings','Outings & trips',MapPin],...(user?.isAdmin&&!connection.offline?[['admin','Admin dashboard',ShieldCheck]]:[])].map(([key,label,Icon])=>(
+            <button key={key} onClick={()=>navigate(key)}><Icon size={19}/>{label}</button>
           ))}
         </nav>
       </Modal>}
@@ -559,32 +560,27 @@ export default function App({voiceServices}={}) {
         {user&&<header className="topbar">
           <button className="icon-button" disabled={!user} aria-label="Open menu" aria-haspopup="dialog" aria-expanded={modal?.type==='navigation'} onClick={()=>setModal({type:'navigation'})}><Menu/></button>
           {route.screen==='overview' && <span className="paisay-wordmark" aria-label="Paisay Dou"><span>Paisay Dou</span><b aria-hidden="true">$</b></span>}
-          {view==="payments"?<h1 className="payments-title">Your payments</h1>:view==="admin"?<strong> Paisay Dou </strong>:<span className="breadcrumb">
-            Your space <ChevronRight size={14} />{" "}
-            {editor
-              ? "New bill"
-              : detail
-                ? "Bill details"
-                : outing ? "Outing details"
-                : {
-                    overview: "Home",
-                    bills: billSection==="outings"?"Outings & trips":"Your bills",
-                    payments: "Your payments",
-                    friends: "Friends",
-                    activity: "Activity", admin:"Admin dashboard",
-                  }[view]}
-          </span>}
+          {route.screen!=='overview' && (view==='payments'
+            ? <h1 className="payments-title">Your payments</h1>
+            : <strong className="screen-title">{editor?'New bill':detail?'Bill details':outing?'Outing details':
+              view==='admin'?'Admin dashboard':view==='friends'?'Friends':billSection==='outings'?'Outings & trips':'Your bills'}</strong>)}
           <div className="top-actions">
             <span className="currency-label">
               PKR <span>Pakistani rupee</span>
             </span>
+            <button className="icon-button home-shortcut" aria-label="Go home" title="Home"
+              aria-current={route.screen==='overview'?'page':undefined}
+              onClick={()=>route.screen==='overview'&&!route.correctDraftId?window.scrollTo(0,0):navigate('overview')}>
+              <House size={21} aria-hidden="true"/>
+            </button>
             <button
               className="icon-button notification-button"
               aria-label="Open activity"
-              onClick={() => navigate("activity")}
+              aria-haspopup="dialog" aria-expanded={modal?.type==='activity'}
+              onClick={() => setModal({type:'activity'})}
             >
               <Bell size={20} />
-              {unread > 0 && <i />}
+              {unread > 0 && <span className="bell-count">{unread>99?"99+":unread}</span>}
             </button>
             <button
               className="profile-button"
@@ -765,8 +761,7 @@ export default function App({voiceServices}={}) {
                 </div>
               )}
               {view==='admin'&&user.isAdmin&&!connection.offline&&<AdminDashboard key={user.id} onUpdated={()=>refresh({sync:false})}/>}
-              {!['admin','overview','payments'].includes(view) && <div className="page-heading"><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):view==='friends'?'Friends':'Activity'}</h1>
-                {view==='activity' && <button className="button" onClick={()=>setModal({type:'spending'})}><ChartColumn size={18} aria-hidden="true"/> My spending</button>}
+              {!['admin','overview','payments'].includes(view) && <div className="page-heading"><h1>{view==='bills'?(billSection==='outings'?'Outings & trips':'Your bills'):'Friends'}</h1>
                 {view==='friends' && <button className="button" onClick={()=>setModal({type:'addFriend'})}>Add a friend</button>}
                 {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
               </div>}
@@ -874,56 +869,6 @@ export default function App({voiceServices}={}) {
                   </button>
                 </div>
                 </>
-              )}
-              {view === "activity" && (
-                <section className="card">
-                  <ActivitySearch state={state} people={visiblePeople} person={person} open={setModal} onBill={openBill}>
-                  <div className="section-heading">
-                    <h2>Your inbox</h2>
-                    <button
-                      className="text-button"
-                      onClick={() =>
-                        run(async () => {
-                          await request("/events/read", { method: "POST" });
-                          await refresh();
-                        })
-                      }
-                    >
-                      <CheckCheck size={17} /> Mark all read
-                    </button>
-                  </div>
-                  <FriendRequests visiblePeople={people} offline={connection.offline} requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
-                  {state.events.length ? (
-                    state.events.map((e) => (
-                      <button
-                        key={e.id}
-                        className={`activity-row ${!e.is_read ? "unread" : ""}`}
-                        onClick={() => e.offset_id ? setModal({type:"offsets",offsetId:e.offset_id}) : e.friend_request_id ? navigate("friends") : e.bill_id && openBill(e.bill_id)}
-                      >
-                        <span className="activity-icon">
-                          <Bell size={18} />
-                        </span>
-                        <span>
-                          <strong>{e.message}</strong>
-                          <small>
-                            {new Date(e.created_at).toLocaleString("en-GB")}
-                          </small>
-                        </span>
-                        <ChevronRight size={18} />
-                      </button>
-                    ))
-                  ) : (
-                    <Empty
-                      icon={Bell}
-                      title="A quiet inbox"
-                      text="New bill assignments and payment updates will appear here."
-                    />
-                  )}
-                  <p className="footnote">
-                    Updates refresh while the app is open. Friend requests are accepted here or in Friends.
-                  </p>
-                  </ActivitySearch>
-                </section>
               )}
             </>
           )}

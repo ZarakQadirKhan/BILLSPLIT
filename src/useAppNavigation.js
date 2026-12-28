@@ -29,7 +29,7 @@ export function useAppNavigation(state,flushEditor,setError) {
     if (!value) {closeOverlay();return;}
     let overlay;
     switch(value.type) {
-      case 'navigation': case 'profile': case 'createOuting': case 'addFriend':
+      case 'activity': case 'navigation': case 'profile': case 'createOuting': case 'addFriend':
         overlay={type:value.type};break;
       case 'offsets':
         overlay={type:'offsets'};
@@ -61,6 +61,7 @@ export function useAppNavigation(state,flushEditor,setError) {
         catch {setError('Could not save this draft. Free device storage and try again.');return false;}
       },
       async restore(route) {
+        if(route.screen==='activity')return {route:{...home,overlay:{type:'activity'}}};
         if(route.screen==='assistant')return {route:home};
         if (route.overlay?.type==='transient' && route.overlay.id!==transient.current?.id) {
           const {overlay,...base}=route;route=base;

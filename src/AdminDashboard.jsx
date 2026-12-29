@@ -1,5 +1,5 @@
 import {diagnostics} from './offline/connection.js';
-import {Receipt,Users,MessageCircle,History} from 'lucide-react';
+import {Receipt,Users,MessageCircle,History,BellRing} from 'lucide-react';
 import React,{useEffect,useState} from 'react';
 import AdminProfiles from './AdminProfiles.jsx';
 import {request} from './api.js';
@@ -62,19 +62,21 @@ function TestNotifications(){
       setBusy(false);
     }
   }
-  return <details className="card admin-sync">
-    <summary>Test push notifications</summary>
-    <p className="muted">Send one test alert to each device with phone alerts enabled, including your own. No bills or balances change.</p>
+  return <section className="card admin-push-test">
+    <h2><BellRing size={21} aria-hidden="true"/>Test push notifications</h2>
+    <p className="muted">Send a test to everyone with phone alerts enabled. Each device gets one notification. No balances change.</p>
     {preview ? <>
-      <p><strong>{preview.people} {preview.people===1?'person':'people'} · {preview.devices} {preview.devices===1?'device':'devices'}</strong></p>
-      <p>Paisay Dou · Test notification</p>
+      <div className="admin-push-preview" aria-live="polite">
+        <strong>{preview.people} {preview.people===1?'person':'people'} · {preview.devices} {preview.devices===1?'device':'devices'}</strong>
+        <span>Paisay Dou · Test notification</span>
+      </div>
       <div className="admin-reminder-actions">
         <button className="button primary" disabled={busy} onClick={()=>test(true)}>{busy?'Sending…':'Send test to everyone'}</button>
         <button className="button" disabled={busy} onClick={()=>setPreview(null)}>Cancel</button>
       </div>
     </> : <button className="button full" disabled={busy} onClick={()=>test(false)}>{busy?'Checking…':'Preview test notification'}</button>}
     {message && <p role="status">{message}</p>}
-  </details>;
+  </section>;
 }
 
 function SyncDiagnostics(){
@@ -133,13 +135,14 @@ export default function AdminDashboard({onUpdated}){
   }
   return <div className="admin-dashboard"><h1>Admin dashboard</h1>
     <SyncDiagnostics/>
-    <TestNotifications/>
     <nav className="admin-tabs" aria-label="Dashboard sections">
       {Object.entries({Bills:Receipt,People:Users,Reminders:MessageCircle,Activity:History}).map(([name,Icon])=>
         <button key={name} aria-pressed={section===name} onClick={()=>{setSection(name);setError('');}}><Icon size={20}/>{name}</button>)}
     </nav>
     {error&&<p role="alert" className="notice">{error}</p>}
-    {section==='Reminders'&&<section className="card"><h2>WhatsApp payment reminders</h2>
+    {section==='Reminders'&&<div className="admin-reminders">
+      <TestNotifications/>
+      <section className="card"><h2><MessageCircle size={21} aria-hidden="true"/>WhatsApp payment reminders</h2>
       <div className="admin-reminder-actions">
         <button className="button" disabled={busy} onClick={chooseRecipients}>Select people</button>
         <button className="button primary" disabled={busy} onClick={()=>load('preview','POST',{})}>Remind everyone</button>
@@ -163,7 +166,8 @@ export default function AdminDashboard({onUpdated}){
           <button className="button" disabled={busy} onClick={()=>load('batches/'+batch.id)}>Refresh results</button></>}
       </div>}
       {!!history?.batches.length&&<details><summary>Previous batches</summary>{history.batches.map(b=><button className="button" key={b.id} disabled={busy} onClick={()=>load('batches/'+b.id)}>{new Date(b.createdAt).toLocaleString()}</button>)}</details>}
-    </section>}
+      </section>
+    </div>}
     {section==='People'&&<section className="card"><h2>Manage user profiles</h2>
       <AdminProfiles onSaved={async()=>{
         setLedgerRevision(n=>n+1);

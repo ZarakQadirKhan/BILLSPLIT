@@ -49,6 +49,7 @@ test('admin dashboard previews, confirms explicitly and distinguishes acceptance
   assert.equal(dinner.open,true);
   assert.match(dinner.querySelector('.admin-debts').textContent,/Bob → Ali.*Awaiting confirmation/);
   assert.equal(requests.filter(([,m])=>m==='POST').length,0);
+  assert.equal(screen.queryByText('Test push notifications'),null);
   fireEvent.click(screen.getByRole('button',{name:'Reminders'}));
   fireEvent.click(screen.getByRole('button',{name:'Remind everyone'}));
   await screen.findByText('Review before sending');
@@ -90,7 +91,10 @@ test('admin dashboard previews, confirms explicitly and distinguishes acceptance
   await screen.findByText('Profile names saved.');
   assert.deepEqual(requests.find(([,method])=>method==='PATCH'),['/api/admin/users/bob-second/profile','PATCH',{name:'Robert',username:'new_bob'}]);
   assert.equal(screen.getByRole('textbox',{name:'Username'}).value,'new_bob');
-  fireEvent.click(screen.getByText('Test push notifications'));
+  assert.equal(screen.queryByText('Preview test notification'),null);
+  fireEvent.click(screen.getByRole('button',{name:'Reminders'}));
+  assert.ok(screen.getByRole('heading',{name:'Test push notifications'}));
+  assert.ok(screen.getByRole('heading',{name:'WhatsApp payment reminders'}));
   fireEvent.click(screen.getByText('Preview test notification'));
   await screen.findByText('2 people · 3 devices');
   assert.ok(!requests.some(([url,m])=>url.endsWith('/push-test')&&m==='POST'));

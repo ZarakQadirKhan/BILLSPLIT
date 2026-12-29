@@ -1,5 +1,5 @@
 import { calculate, newBill, money } from "./calculations.js";
-import { scannedPart } from "./receipt-groups.js";
+import { scannedPart, receiptChoices, paymentCharges } from "./receipt-groups.js";
 
 // Only offer the exact difference to the nearest whole rupee. Other
 // discrepancies and unresolved prices still need a manual review.
@@ -97,6 +97,7 @@ export function checkTaxBasis(receipt, transcription = "") {
 
 // Printed values are evidence only. Never balance the bill by changing an item.
 export function receiptHints(bill, result, printedDiscount) {
+  if(bill.items.some(i=>i.priceMissing)) return [];
   const hints = [];
   const d = bill.discount;
   let net = result.subtotal - result.discount;
@@ -172,12 +173,13 @@ export function verifyReceipt(receipt) {
       );
   }
   const choices =
-    receipt.paymentOptions.length > 1 ? receipt.paymentOptions : [null];
+    receipt.paymentOptions.length > 1 ? receiptChoices(receipt) : [null];
   const results = choices.map((option) => {
     const c = option ?? receipt.charges;
     const bill = {
       ...newBill("review"),
       ...part,
+      ...(option ? paymentCharges(option) : {}),
       items: receipt.items,
       receiptTotalCents: option
         ? option.receiptTotalCents
@@ -191,7 +193,7 @@ export function verifyReceipt(receipt) {
       },
     };
     const r = calculate(bill);
-    if (bill.receiptTotalCents == null) report("Final charged amount unclear");
+    if (bill.receiptTotalCents == null) report("Final charged amount unclear", !receipt.cropped);
     if (receiptRounding(bill, r))
       report(
         "Possible whole-rupee rounding. Confirm the printed payable amount.",

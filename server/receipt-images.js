@@ -91,3 +91,15 @@ export async function receiptViews(bytes) {
       .toBuffer();
   return Promise.all([crop(0, 0.92), crop(0.42, 1)]);
 }
+
+// Overlap bands because headers, wrapped rows and footers vary in height.
+// Keep the item names beside the prices, including on rotated receipts.
+export async function priceViews(enhanced, indices, count) {
+  const {width,height}=await sharp(enhanced).metadata();
+  const bands=new Set(indices.map(index=>Math.floor(3*(index+0.5)/count)));
+  return Promise.all([...bands].map(band=>{
+    const top=Math.floor(height*band*0.22);
+    return sharp(enhanced).extract({left:0,top,width,height:Math.min(height-top,Math.ceil(height*0.56))})
+      .resize({width:Math.min(1900,width*2)}).sharpen().jpeg({quality:95}).toBuffer();
+  }));
+}

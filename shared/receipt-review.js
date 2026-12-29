@@ -15,7 +15,16 @@ export function validateReceiptReview(review) {
     for(const field of ['taxCents','receiptTotalCents']) if(o[field]!==null&&(!Number.isSafeInteger(o[field])||o[field]<0||o[field]>10000000000)) throw Error('Invalid receipt option amount.');
     if(o.taxRate!==null&&(!Number.isFinite(o.taxRate)||o.taxRate<0||o.taxRate>100)) throw Error('Invalid receipt option tax.');
     if(![null,'before','after'].includes(o.taxBasis)) throw Error('Invalid receipt option tax basis.');
-    return {label:o.label,taxCents:o.taxCents,taxRate:o.taxRate,taxBasis:o.taxBasis,receiptTotalCents:o.receiptTotalCents};
+    const extras={};
+    for(const key of ['discountCents','roundingCents','discountRate']){
+      const n=o[key];
+      if(n==null) continue;
+      if(key==='discountRate' ? !Number.isFinite(n)||n<0||n>100 :
+         !Number.isSafeInteger(n)||(key==='roundingCents'?Math.abs(n)>100:n<0||n>1e10))
+        throw Error('Invalid payment discount or rounding.');
+      extras[key]=n;
+    }
+    return {...extras,label:o.label,taxCents:o.taxCents,taxRate:o.taxRate,taxBasis:o.taxBasis,receiptTotalCents:o.receiptTotalCents};
   });
-  return {needsTotal:review.needsTotal,selectedOption:review.selectedOption,options};
+  return {...(review.cropped===true?{cropped:true}:{}),needsTotal:review.needsTotal,selectedOption:review.selectedOption,options};
 }

@@ -299,7 +299,7 @@ export async function createApi(dataDirectory, options = {}) {
   }, express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '2mb' }), async (req, res) => {
     const mime = req.get('content-type')?.split(';')[0];
     if (!validReceiptImage(req.body, mime)) return res.status(400).json({ error: 'Choose a valid JPG, PNG or WebP image under 2 MB after preparation.' });
-    const result = await scanReceipt(req.body, mime, req.user.id, req.get('x-receipt-consent'));
+    const result = await scanReceipt(req.body, mime, req.user.id, req.get('x-receipt-consent'), req.get('x-receipt-section')==='totals');
     res.json(result);
   });
   api.post('/invite/:token/claim', async (req, res) => {

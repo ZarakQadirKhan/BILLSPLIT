@@ -259,3 +259,58 @@ test("tax basis follows unique arithmetic evidence for Brim and alternative paym
   const ambiguous = scan([100000], 50000, 5000, 55000);
   assert.equal(checkTaxBasis(ambiguous).charges.taxBasis, null);
 });
+
+test('Dan Dan card discount, cash, signed rounding and follow-up receipts',async()=>{
+  const {receiptChoices,paymentCharges,footerChanges}=await import('../shared/receipt-groups.js');
+  const {normalizeReceipt}=await import('../shared/receipt-schema.js');
+  const {draftSnapshot}=await import('../shared/bill-snapshot.js');
+  const receipt=scan([2050000,1,1],null,null,null);
+  receipt.roundingCents=-2;
+  receipt.paymentOptions=[
+    {label:'Card',taxCents:102500,taxRate:5,taxBasis:'before',discountCents:500000,discountRate:24.4,receiptTotalCents:1652500},
+    {label:'Cash',taxCents:328000,taxRate:16,taxBasis:'before',discountCents:0,receiptTotalCents:2378000}
+  ];
+  const parsed=normalizeReceipt(receipt);
+  assert.deepEqual(verifyReceipt(parsed).results.map(r=>r.receiptDifference),[0,0]);
+  const bill=draftSnapshot({...newBill('a'),...scannedPart(parsed,0),items:parsed.items,
+    receiptReview:{options:receiptChoices(parsed),selectedOption:null,needsTotal:false}});
+  const [card,cash]=bill.receiptReview.options;
+  for(const option of [card,cash,card]){
+    Object.assign(bill,paymentCharges(option));
+    assert.equal(calculate(bill).total,option.receiptTotalCents);
+  }
+  const patch=footerChanges({...parsed,items:[]});
+  assert.equal(patch.items,undefined);
+  assert.equal(patch.adjustmentCents,-2);
+  assert.equal(patch.receiptReview.options[0].discountCents,500000);
+  assert.throws(()=>normalizeReceipt({...receipt,roundingCents:-500000}));
+  assert.equal(paymentCharges({...cash,roundingCents:2}).adjustmentCents,2);
+});
+
+test('cropped scans skip full investigation and only accept matching independent price reads',async()=>{
+  const image=await sharp({create:{width:160,height:240,channels:3,background:'white'}}).png().toBuffer();
+  const db={rateLimit:async()=>({count:1}),one:async()=>null,reserveScanBudget:async()=>true,settleScanBudget:async()=>{}};
+  for(const scenario of ['cropped','agree','disagree','footer']){
+    const receipt=scan([10000],null,0,null);
+    receipt.cropped=true;
+    if(scenario==='footer'){receipt.items=[];receipt.receiptTotalCents=10000;}
+    if(['agree','disagree'].includes(scenario))receipt.items[0].unitPriceCents=null;
+    const formats=[];
+    const scanner=createOpenAIReceiptScanner(db,{key:'mock',fetch:async(url,init)=>{
+      if(url.endsWith('input_tokens'))return Response.json({input_tokens:50});
+      const format=JSON.parse(init.body).text?.format.name;
+      if(format)formats.push(format);
+      const price=scenario==='disagree'&&formats.length===3?36000:20000;
+      const text=!format?'| Item | Qty |':JSON.stringify(format==='receipt_prices'?
+        {rows:[{index:0,name:'Item 0',quantity:1,unitPriceCents:price,lineTotalCents:price}]}:receipt);
+      return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text}]}]});
+    }});
+    const result=await scanner(image,'image/png','test',scenario==='footer');
+    assert.equal(result.source,'openai');
+    if(scenario==='footer'){assert.deepEqual(formats,['receipt_footer']);continue;}
+    if(scenario==='cropped'){assert.deepEqual(formats,['receipt']);continue;}
+    assert.deepEqual(formats,['receipt','receipt_prices','receipt_prices']);
+    assert.equal(result.receipt.items[0].priceMissing,scenario==='disagree');
+    if(scenario==='agree')assert.equal(result.receipt.items[0].unitPriceCents,20000);
+  }
+});

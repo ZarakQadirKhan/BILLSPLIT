@@ -11,6 +11,6 @@ export function draftSnapshot(bill) {
   data.discount=pick(bill.discount||{},['type','rate','amountCents','eligibleCapCents','maxDiscountCents']);
   data.tax=pick(bill.tax||{},['type','rate','amountCents','basis','confirmed']);
   if(Array.isArray(bill.payments))data.payments=bill.payments.map(p=>pick(p,['personId','amountCents']));
-  if(bill.receiptReview)data.receiptReview={...pick(bill.receiptReview,['needsTotal','selectedOption']),options:(bill.receiptReview.options||[]).map(o=>pick(o,['label','taxCents','taxRate','taxBasis','receiptTotalCents']))};
+  if(bill.receiptReview)data.receiptReview={...pick(bill.receiptReview,['needsTotal','selectedOption','cropped']),options:(bill.receiptReview.options||[]).map(o=>pick(o,['label','discountCents','discountRate','roundingCents','taxCents','taxRate','taxBasis','receiptTotalCents']))};
   return data;
 }

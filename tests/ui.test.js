@@ -218,7 +218,13 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       fireEvent.change(screen.getByLabelText('Item 1 unit price'),{target:{value:'10000'}});
       assert.equal(screen.getByLabelText('Item 1 name').value,'Corrected dinner');
       assert.ok(screen.getByText('Matches your receipt'),'editing scanned quantity and price recalculates');
+      fireEvent.change(screen.getByLabelText('Discount type'),{target:{value:'fixed'}});
+      fireEvent.change(screen.getByLabelText('Discount amount'),{target:{value:'5000'}});
+      assert.match(container.querySelector('.discount-explainer').textContent,/25,100.00/);
+      assert.equal(screen.getByLabelText('Final charged amount').value,'20100');
+      fireEvent.change(screen.getByLabelText('Discount type'),{target:{value:'percent'}});
       fireEvent.change(screen.getByLabelText('Discount percentage'),{target:{value:'40'}});
+      assert.match(container.querySelector('.discount-explainer').textContent,/22,100.00/);
       assert.ok(screen.getByText(/difference/));
       fireEvent.change(screen.getByLabelText('Final charged amount'),{target:{value:'22100'}});
       assert.ok(screen.getByText('Matches your receipt'));
@@ -235,6 +241,21 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       assert.ok(screen.getByText('Matches your receipt'));
       fireEvent.click(screen.getByLabelText('Keep photo on this device'));
       assert.equal(screen.getByLabelText('Keep photo on this device').checked,true);
+      cleanup();
+      const partial={...bill,entryMode:'scan',receiptReview:{cropped:true,options:[],selectedOption:'manual',needsTotal:false}};
+      render(React.createElement(BillEditor,{initial:partial,people:[user,sara],user,onClose(){},notify(){}}));
+      const originalItem=screen.getByLabelText('Item 1 name').value;
+      const originalTax=screen.getByLabelText('Tax amount').value;
+      globalThis.fetch=async()=>({ok:true,json:async()=>({source:'openai',receipt:{
+        title:'',items:[],charges:{discountCents:null,discountRate:null,eligibleCapCents:null,maxDiscountCents:null,taxCents:3500,taxRate:null,taxBasis:null,deliveryCents:null,serviceCents:null,tipCents:null},receiptTotalCents:2003500,warnings:[]}})});
+      await act(async()=>fireEvent.change(screen.getByLabelText('Add totals photo'),{target:{files:[new dom.window.File(['synthetic'],'totals.jpg',{type:'image/jpeg'})]}}));
+      await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Scan receipt'})));
+      assert.equal(screen.getByLabelText('Tax amount').value,originalTax);
+      fireEvent.click(screen.getByRole('button',{name:'Apply scanned charges'}));
+      assert.equal(screen.getByLabelText('Tax amount').value,'35');
+      assert.equal(screen.getByLabelText('Item 1 name').value,originalItem);
+      assert.equal(screen.getByLabelText('Discount percentage').value,'50');
+      assert.equal(screen.getByLabelText('Final charged amount').value,'20035');
     } finally {
       cleanup(); globalThis.fetch=savedFetch;
       if(savedBitmap) globalThis.createImageBitmap=savedBitmap; else delete globalThis.createImageBitmap;

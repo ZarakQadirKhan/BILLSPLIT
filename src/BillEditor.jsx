@@ -3,7 +3,7 @@ import {ParticipantName} from './Avatar.jsx';
 import './editor-layout.css';
 import {nextAssignment} from './workflow.js';
 import {receiptHints,mealGroups,receiptRounding,checkTaxBasis} from '../shared/receipt-checks.js';
-import {scannedPart} from '../shared/receipt-groups.js';
+import {scannedPart,receiptChoices,paymentCharges,footerChanges} from '../shared/receipt-groups.js';
 import BillCompletion from './BillCompletion.jsx';
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -109,10 +109,21 @@ export default function BillEditor({
   const active=Math.min(partIndex,(bill.receipts?.length||1)-1);
   const chargeBill=bill.receipts?{...bill,...bill.receipts[active]}:bill;
   const chargeResult=result.parts?.[active]||result;
-  const editCharge=patch=>bill.receipts?change({receipts:bill.receipts.map((p,i)=>i===active?{...p,...patch}:p)}):change(patch);
-  const [printed,setPrinted]=useState({});
+  const editCharge=patch=>{
+    const review=chargeBill.receiptReview;
+    if(!patch.receiptReview && Number.isInteger(review?.selectedOption)){
+      const choice=review.options[review.selectedOption];
+      if(patch.tax || Object.hasOwn(patch,'receiptTotalCents') ||
+        (patch.discount && (choice.discountCents!=null || choice.discountRate!=null)) ||
+        (Object.hasOwn(patch,'adjustmentCents') && choice.roundingCents!=null))
+        patch={...patch,receiptReview:{...review,selectedOption:'manual'}};
+    }
+    if(bill.receipts)change({receipts:bill.receipts.map((p,i)=>i===active?{...p,...patch}:p)});
+    else change(patch);
+  };
+  const [footer,setFooter]=useState(null);
   const groups=useMemo(()=>mealGroups(bill.items),[bill.items]);
-  const hints=bill.receipts?[]:receiptHints(bill,result,printed[active]===undefined?bill.discount.amountCents:printed[active]);
+  const hints=bill.receipts?[]:receiptHints(bill,result,bill.discount.amountCents);
   const rounding=receiptRounding(chargeBill,chargeResult);
   const confirmRounding=rounding&&<button className="button full" type="button" onClick={()=>editCharge(rounding)}>Confirm rounding to {money(chargeBill.receiptTotalCents)}</button>;
   const choices=chargeBill.receiptReview?.options||[];
@@ -197,8 +208,8 @@ export default function BillEditor({
     setWaitingForScan(false);
     setError('');
     const part=scannedPart(parsed,0);
-    const options=parsed.paymentOptions||[];
-    setPrinted({});
+    const options=receiptChoices(parsed);
+    setFooter(null);
     const items=parsed.items.map(item=>{
       const name=printedDiner(item,receipts?.[item.receiptIndex]?.title??parsed.title);
       if(!name)return item;
@@ -213,22 +224,22 @@ export default function BillEditor({
       paidBy: !current.items.length&&!current.payments&&current.paidBy===user.id?'':current.paidBy,
       items,
       participants:[...new Set([...current.participants,...items.flatMap(i=>i.allocations.map(a=>a.personId))])],
-      receiptReview: receipts?undefined:{options, selectedOption:options.length?null:'manual',needsTotal:false},
-      tax:{...part.tax,confirmed:!!receipts || (!options.length && (parsed.charges.taxCents!=null || parsed.charges.taxRate!=null))},
+      receiptReview: receipts?undefined:{cropped:!!parsed.cropped,options, selectedOption:options.length?null:'manual',needsTotal:false},
+      tax:{...part.tax,confirmed:!!receipts || (!parsed.cropped && !options.length && (parsed.charges.taxCents!=null || parsed.charges.taxRate!=null))},
     }));
     return true;
   };
   const applyText = (text) => {
     if (applyParsed(parseReceipt(text))) setScanSource("Ready to review");
   };
-  const upload = async (selection) => {
+  const upload = async (selection, totalsOnly=false) => {
     const files=Array.from(selection||[]),file=files[0];
     if(files.length>6){setError("Select up to six receipts at once.");return;}
     setScanCount(files.length);
     if(offline){setError('Connect to scan a receipt. Manual bills work offline.');return;}
     if (!file || progress) return;
     if (
-      bill.items.length &&
+      !totalsOnly && bill.items.length &&
       !window.confirm(
         "Scan a new receipt and replace the current items and charges?",
       )
@@ -237,7 +248,7 @@ export default function BillEditor({
     setError("");
     // Checkpoint existing edits when a photo is submitted. The image stays transient.
     void autosave.flush().catch(()=>{});
-    setScanSource("");
+    if(!totalsOnly)setScanSource("");
     setProgress({ status: "Preparing your receipt", progress: 0 });
     try {
       let blob,first=0;
@@ -256,7 +267,7 @@ export default function BillEditor({
             })
           : false;
       if (useAI === null) {
-        setEntryMode("choose");
+        if(!totalsOnly)setEntryMode("choose");
         return;
       }
       const scans=[],warnings=files.slice(0,first).map((_,i)=>'Photo '+(i+1)+' skipped. Could not open the image.');
@@ -264,7 +275,13 @@ export default function BillEditor({
         try {
           if(index<first)continue;
           const input=index===first?blob:await prepareImage(photo);
-          const extraction=await extractReceipt(input,update=>setProgress({status:'Scanning receipt '+(index+1)+' of '+files.length,progress:update.progress}),{useAI,localPhoto:photo.size<=2*1024*1024?photo:input});
+          const extraction=await extractReceipt(input,update=>setProgress({status:'Scanning receipt '+(index+1)+' of '+files.length,progress:update.progress}),{useAI,footerOnly:totalsOnly,localPhoto:photo.size<=2*1024*1024?photo:input});
+          if(totalsOnly){
+            const patch=footerChanges(extraction.parsed);
+            if(!Object.keys(patch).length) throw Error('No totals found. Try another photo or enter the charges below.');
+            setFooter({index:active,patch,cropped:!!extraction.parsed.cropped});
+            return;
+          }
           if(!extraction.parsed?.items?.length)throw Error('No items found.');
           if(extraction.source==="ocr") extraction.parsed=checkTaxBasis({...extraction.parsed,paymentOptions:extraction.parsed.paymentOptions||[]});
           scans.push(extraction);
@@ -281,7 +298,7 @@ export default function BillEditor({
       }else{
         setRaw('');
         const parts=scans.map(({parsed},i)=>({...scannedPart(parsed,i),
-          receiptReview:{options:parsed.paymentOptions||[],selectedOption:null,needsTotal:false}}));
+          receiptReview:{cropped:!!parsed.cropped,options:receiptChoices(parsed),selectedOption:null,needsTotal:false}}));
         const items=scans.flatMap(({parsed},receiptIndex)=>parsed.items.map(item=>({...item,receiptIndex,id:id()})));
         applyParsed({items,warnings,charges:{}},parts);
         if(scans.length!==files.length)setError('Only '+scans.length+' of '+files.length+' photos were read. Check skipped photos below before continuing.');
@@ -596,6 +613,25 @@ export default function BillEditor({
                   </label>
                 </div>
               </section>
+              {entryMode==='scan' && chargeBill.receiptReview?.cropped && <section className="card receipt-questions">
+                <h2>Part of the receipt is cut off</h2>
+                <p>Photograph the bottom of {bill.receipts?chargeBill.title:'this receipt'} including tax, discounts and the amount paid. You can also enter these below.</p>
+                {footer?.index===active ? <>
+                  <p>Review the charges from the second photo. Applying them keeps your items and assignments.</p>
+                  {footer.patch.discount && <p>Discount · {footer.patch.discount.type==='fixed'?money(footer.patch.discount.amountCents):footer.patch.discount.rate+'%'}</p>}
+                  {footer.patch.tax?.confirmed && <p>Tax · {footer.patch.tax.type==='fixed'?money(footer.patch.tax.amountCents):footer.patch.tax.rate+'%'}</p>}
+                  {['serviceCents','deliveryCents','tipCents','adjustmentCents','receiptTotalCents'].map((k,i)=>footer.patch[k]!=null&&<p key={k}>{['Service','Delivery','Tip','Rounding','Printed total'][i]} · {money(footer.patch[k])}</p>)}
+                  {footer.patch.receiptReview?.options.map((o,i)=><p key={i}>{o.label} · {o.receiptTotalCents==null?'Check total':money(o.receiptTotalCents)}</p>)}
+                  <button className="button primary full" type="button" onClick={()=>{
+                    editCharge({receiptReview:{...chargeBill.receiptReview,cropped:footer.cropped},...footer.patch});
+                    setFooter(null);
+                  }}>Apply scanned charges</button>
+                  <button className="text-button" type="button" onClick={()=>setFooter(null)}>Discard photo results</button>
+                </> : <label className="button full">Add totals photo
+                  <input hidden type="file" accept="image/jpeg,image/png,image/webp" disabled={offline||!!progress}
+                    onChange={e=>{void upload(e.target.files,true);e.target.value='';}}/>
+                </label>}
+              </section>}
               <ReceiptQuestions bill={bill} onChange={change} onItemChange={changeItem}/>
               <section className="card">
                 <div className="section-heading">
@@ -753,10 +789,10 @@ export default function BillEditor({
                 {confirmRounding}
                 {!!chargeResult.receiptDifference&&<p role="alert">Check the difference of {money(Math.abs(chargeResult.receiptDifference))}.</p>}
                 {chargeResult.taxMissing&&!!(chargeBill.tax.type==='fixed'?chargeBill.tax.amountCents:chargeBill.tax.rate)&&<button className="button" onClick={()=>editCharge({tax:{...chargeBill.tax,confirmed:true}})}>Use scanned tax of {chargeBill.tax.type==='fixed'?money(chargeBill.tax.amountCents):chargeBill.tax.rate+'%'}</button>}
-                {bill.receipts.length>1&&<button className="text-button" onClick={()=>{
+                {bill.receipts.length>1&&<button disabled={!!progress} className="text-button" onClick={()=>{
                   if(!window.confirm('Remove this receipt and its items?'))return;
                   change({receipts:bill.receipts.filter((_,i)=>i!==active),items:bill.items.filter(item=>item.receiptIndex!==active).map(item=>item.receiptIndex>active?{...item,receiptIndex:item.receiptIndex-1}:item)});
-                  selectPart(0);
+                  setFooter(null);selectPart(0);
                 }}>Remove this receipt</button>}
               </section>}
               <details
@@ -816,6 +852,7 @@ export default function BillEditor({
                     <label>
                       Discount amount
                       <MoneyInput
+                        aria-label="Discount amount"
                         value={chargeBill.discount.amountCents}
                         onChange={(value) =>
                           editCharge({
@@ -838,7 +875,7 @@ export default function BillEditor({
                             editCharge({
                               discount: {
                                 ...chargeBill.discount,
-                                eligibleCapCents: value,
+                                eligibleCapCents: value || null,
                               },
                             })
                           }
@@ -864,18 +901,22 @@ export default function BillEditor({
                     </>
                   )}
                 </div>
-                {chargeBill.discount.type==='percent'&&!bill.receipts&&<label>Printed discount amount (optional check)
-                  <MoneyInput optional value={printed[active]===undefined?(chargeBill.discount.amountCents||null):printed[active]}
-                    onChange={v=>setPrinted({...printed,[active]:v})}/>
-                </label>}
+                {chargeBill.discount.type==='percent' && chargeBill.discount.amountCents>0 &&
+                  <button type="button" className="text-button" onClick={()=>editCharge({discount:{...chargeBill.discount,type:'fixed'}})}>
+                    Use fixed discount of {money(chargeBill.discount.amountCents)}
+                  </button>}
                 {chargeBill.discount.type !== "none" && (
-                  <div className="discount-explainer">
+                  <div className="discount-explainer" role="status">
                     <Check size={17} />
                     <span>
                       {chargeBill.discount.type === "percent"
                         ? `${chargeBill.discount.rate}% on ${money(chargeResult.eligibleBase)}`
-                        : "Applied to eligible items"}{" "}
+                        : "Fixed discount"}{" "}
                       → <strong>{money(chargeResult.discount)} saved</strong>
+                      <br/>Items after discount · {money(chargeResult.subtotal-chargeResult.discount)}
+                      <br/>{chargeResult.taxMissing?'Before tax':'Calculated total'} · {money(chargeResult.total)}
+                      {chargeBill.discount.type==='percent' && chargeBill.discount.rate>0 && !chargeResult.eligibleBase &&
+                        <span> Check item eligibility and the discount limit.</span>}
                     </span>
                   </div>
                 )}
@@ -888,11 +929,11 @@ export default function BillEditor({
                     aria-pressed={chargeBill.receiptReview.selectedOption===i && chargeBill.receiptTotalCents===o.receiptTotalCents && (o.taxCents!=null?chargeBill.tax.amountCents===o.taxCents:chargeBill.tax.rate===o.taxRate)}
                     onClick={()=>editCharge({
                       receiptReview:{...chargeBill.receiptReview,selectedOption:i},
-                      receiptTotalCents:o.receiptTotalCents,
-                      tax:{type:o.taxCents==null&&o.taxRate!=null?'percent':'fixed',amountCents:o.taxCents??0,
-                        rate:o.taxRate??0,basis:o.taxBasis||'after',confirmed:o.taxCents!=null||o.taxRate!=null}
-                    })}>{o.label} · {o.receiptTotalCents==null?'Check total':money(o.receiptTotalCents)}</button>)}
+                      ...paymentCharges(o)
+                    })}>{o.label} · {o.receiptTotalCents==null?'Check total':money(o.receiptTotalCents)}{o.discountCents!=null ? (o.discountCents?' · '+money(o.discountCents)+' off':' · No discount') : o.discountRate!=null?' · '+o.discountRate+'% off':''}</button>)}
                 </div>}
+                {chargeBill.receiptReview?.cropped && chargeResult.taxMissing && chargeBill.tax.amountCents>0 &&
+                  <p className="notice">The photo is incomplete. Check whether {money(chargeBill.tax.amountCents)} tax is already included. Enter the additional tax below, or 0 if included.</p>}
                 <p id="tax-entry-help"  className={chargeResult.taxMissing ? 'tax-entry-notice' : 'muted'}>Enter the tax charged. Enter 0 if there was no tax. We split tax in proportion to what each person ordered, not equally.</p>
                 <div className="form-grid">
                   <label>
@@ -1162,7 +1203,7 @@ export default function BillEditor({
             </div>
             <Breakdown result={result} />
             <label className="charged-total">
-              Final charged amount (receipt)
+              Printed amount paid (comparison only)
               <MoneyInput
                 optional
                 aria-label="Final charged amount" ref={el=>{editorTargets.current.receiptTotal=el;}}
@@ -1177,7 +1218,7 @@ export default function BillEditor({
               {!!bill.serviceCents&&result.receiptDifference===-bill.serviceCents&&<button className="button full" onClick={()=>change({serviceCents:0})}>Fee already included · remove extra charge</button>}
               {confirmRounding}
             </div>}
-            {result.receiptDifference !== 0 ? (
+            {bill.items.some(i=>i.priceMissing) ? <p className="notice">Enter missing prices above to check the total.</p> : result.receiptDifference !== 0 ? (
               <div className="reconciliation mismatch">
                 <AlertCircle size={17} />
                 <div>

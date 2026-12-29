@@ -9,11 +9,14 @@ const object = (properties) => ({
 const text = (maxLength) => ({ type: "string", maxLength });
 const amount = { type: ["integer", "null"], minimum: 0, maximum: 10000000000 };
 const rate = { type: ["number", "null"], minimum: 0, maximum: 100 };
+const rounding = {type:["integer","null"],minimum:-100,maximum:100};
 const paymentOption = object({
+  discountCents:amount, discountRate:rate, roundingCents:rounding,
   label: {...text(80),minLength:1}, taxCents:amount,taxRate:rate,
   taxBasis:{type:["string","null"],enum:["before","after",null]}, receiptTotalCents:amount,
 });
 export const receiptSchema = object({
+  cropped:{type:"boolean"}, roundingCents:rounding,
   title: text(120),
   items: {
     type: "array",
@@ -89,11 +92,17 @@ function check(value, schema, path = "receipt") {
     throw Error(`Invalid receipt number at ${path}`);
 }
 
-export function normalizeReceipt(value) {
+export const footerSchema = {...receiptSchema,properties:{...receiptSchema.properties,
+  items:{...receiptSchema.properties.items,minItems:0,maxItems:0}}};
+
+export function normalizeReceipt(value,footerOnly=false) {
   // Older deployed clients/providers have no paymentOptions field.
-  value={...value,items:value.items?.map(i=>({...i,shareLabel:i.shareLabel??null})),paymentOptions:value.paymentOptions??[]};
-  check(value, receiptSchema);
-  const warnings = [...value.warnings];
+  value={cropped:false,roundingCents:null,...value,items:value.items?.map(i=>({...i,shareLabel:i.shareLabel??null})),paymentOptions:(value.paymentOptions??[]).map(o=>({discountCents:null,discountRate:null,roundingCents:null,...o}))};
+  check(value, footerOnly?footerSchema:receiptSchema);
+  for(const option of value.paymentOptions)
+    for(const key of ["discountCents","discountRate","roundingCents"])
+      if(option[key]===null) delete option[key];
+  const warnings = [...new Set(value.warnings)];
   const items = value.items.map((item) => {
     const priceMissing=item.unitPriceCents == null && item.lineTotalCents == null;
     const unitPriceCents =
@@ -108,7 +117,7 @@ export function normalizeReceipt(value) {
       );
     return { ...item, id: id(), unitPriceCents, priceMissing, allocations: [] };
   });
-  if (value.receiptTotalCents == null)
+  if (value.receiptTotalCents == null && !value.paymentOptions.length && !value.cropped)
     warnings.push(
       "No final total found. Review the items and enter tax; we’ll calculate the total.",
     );
@@ -118,7 +127,7 @@ export function normalizeReceipt(value) {
     value.charges.taxBasis == null
   )
     warnings.push("Check whether tax applies before or after the discount.");
-  return { ...value, items, warnings: warnings.slice(0, 30) };
+  return { ...value, items, warnings: [...new Set(warnings)].slice(0, 30) };
 }
 
 // A printed diner label must belong to the purchased row. Ignore receipt headers,

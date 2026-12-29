@@ -1,3 +1,4 @@
+import {receiptChoices,paymentCharges} from '../shared/receipt-groups.js';
 import {debtDescription} from '../shared/debt-agent.js';
 import {debtAnswer,debtReview} from './debt-review.js';
 import {completionQuestions,shortAnswer} from '../shared/bill-completion.js';
@@ -153,7 +154,7 @@ export function createBillAssistant({db,recordDebt,model,processVoice,scanPhoto,
           const option=options[0];
           const args=receiptPatch({title:'',items:[],charges:{taxCents:option.taxCents,taxRate:option.taxRate,taxBasis:option.taxBasis??null,
             deliveryCents:null,serviceCents:null,tipCents:null},receiptTotalCents:amount},base);
-          return validAssistantCall({name:'update_draft',args});
+          return {...validAssistantCall({name:'update_draft',args}),chosenReceipt:option};
         }
       }
       if((await db.rateLimit('assistant:'+user.id)).count>12)fail('Too many messages. Try again shortly or use the editor.',429);
@@ -173,7 +174,7 @@ export function createBillAssistant({db,recordDebt,model,processVoice,scanPhoto,
       const result=await scanPhoto(bytes,input.mime,user.id);
       if(result.source!=='openai')fail('The receipt could not be read. Your draft is safe. Add the items in the editor or try again.',503);
       const call=validAssistantCall({name:'update_draft',args:receiptPatch(result.receipt,base,result.expenseType)});
-      return {...call,receiptOptions:result.receipt.paymentOptions??[]};
+      return {...call,receiptOptions:receiptChoices(result.receipt),rounding:result.receipt.roundingCents};
     }
     fail('Unsupported attachment.');
   }
@@ -293,6 +294,11 @@ export function createBillAssistant({db,recordDebt,model,processVoice,scanPhoto,
     s.review=null;s.intent=null;s.needs=updated.needs;s.clarify=s.needs.length?job:null;
     s.notes=(updated.notes||[]).filter(note=>!note.endsWith('enter the missing price in the editor.') && note!=='Enter the missing tax in the editor.');
     if(!updated.bill)return resetReply(s.needs.map(n=>n.label).join(' '));
+    if(call.chosenReceipt) Object.assign(updated.bill,paymentCharges(call.chosenReceipt));
+    if(call.rounding!=null){
+      updated.bill.adjustmentCents=call.rounding;
+      updated.bill.adjustmentReason=call.rounding?'Printed rounding':'';
+    }
     if(call.receiptOptions)s.receiptOptions=call.receiptOptions;
     if(updated.bill.tax.confirmed)s.receiptOptions=[];
     const data=draftSnapshot({...updated.bill,guidedDraft:true}),participants=billAudience(data).filter(Boolean);

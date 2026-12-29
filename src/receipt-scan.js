@@ -31,7 +31,7 @@ const openaiReasons = {
 export async function extractReceipt(
   blob,
   progress,
-  { useAI = true, localPhoto, useGemini, send = request, ocr = scanImage } = {},
+  { footerOnly=false, useAI = true, localPhoto, useGemini, send = request, ocr = scanImage } = {},
 ) {
   let reason = null;
   let openaiReason = null;
@@ -47,6 +47,7 @@ export async function extractReceipt(
         body: blob,
         headers: {
           "Content-Type": blob.type,
+          ...(footerOnly?{"x-receipt-section":"totals"}:{}),
           "x-receipt-consent": useGemini === true ? "gemini" : "openai-gemini",
         },
         signal: AbortSignal.timeout(100000),
@@ -62,7 +63,7 @@ export async function extractReceipt(
         };
         return {
           source: result.source,
-          parsed: normalizeReceipt(receipt),
+          parsed: normalizeReceipt(receipt,footerOnly),
           text: "",
           transcription: typeof result.transcription === "string" ? result.transcription.slice(0, 30000) : "",
           usage: result.usage,

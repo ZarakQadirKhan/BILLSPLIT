@@ -1,6 +1,6 @@
 # Paisay dou $
 
-A bill-splitting app for a group of friends. Built with React, Vite, Express, MongoDB, and Tesseract.js. Optional receipt scanning uses paid GPT-6 Sol to transcribe a table and GPT-6 Luna to format JSON, with Gemini 3.8 Flash and free on-device OCR as fallbacks. Manual bills need no photo or AI. No payment gateway. Deployment uses Vercel Hobby and MongoDB Atlas Free; see [DEPLOYMENT.md](DEPLOYMENT.md).
+A bill-splitting app for a group of friends. Built with React, Vite, Express, MongoDB, and Tesseract.js. Optional receipt scanning uses GPT-6 Sol for transcription and GPT-6 Luna for parallel item and charge checks and structured formatting. Unexplained financial discrepancies can trigger one additional Sol review. Scans use the shared spending guard, with Gemini 3.8 Flash and free on-device OCR as fallbacks. Manual bills need no photo or AI. No payment gateway. Deployment uses Vercel Hobby and MongoDB Atlas Free; see [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Run it
 
@@ -45,7 +45,7 @@ Food and ride bills autosave on this device once you edit bill details. Opening 
 
 Assignment controls include **Only show unassigned items**, a sticky remaining count, collapsed completed items, **Split all items equally**, and one-step **Undo assignment**. Undo restores quantities assigned to people while preserving later price edits.
 
-After scanning, enter the tax charged as an amount or percentage, including 0 when there was no tax. The editor does not ask for card/cash selection. Missing item prices must be resolved before sending; the final receipt total is an optional cross-check. A clipped total is never invented.
+Check the extracted tax and charged amount. When a receipt lists alternate totals, choose the one paid or enter the figures manually. Small whole-rupee rounding differences need explicit confirmation. Missing item prices must be resolved before sending; the final receipt total is an optional cross-check. A clipped total is never invented.
 
 ## inDrive rides
 
@@ -146,7 +146,7 @@ This outputs the temporary transcription, validated items and token-cost estimat
 
 ## Simpler bill review and in-app friends
 
-New bills use today's local date (editable) and a name supplied by the user. Scanning does not overwrite either. Enter tax as an amount or percentage, including zero: there is no card/cash choice. New, scanned and repeated food bills start with a blank required tax field. An explicit 0 is accepted; until then, totals are labeled before tax and sending is blocked. The highlighted tax section and Enter tax button guide the user to the field. The final total updates from reviewed items, discounts, entered tax and fees. Tax is allocated in proportion to each person’s ordered food value (before or after discounts according to the selected basis), even when fees are split equally. Ride fares remain all-inclusive. The final receipt amount remains an optional cross-check, not a required scanner result. Missing item prices must still be resolved. Legacy receipt choice metadata no longer blocks sending.
+New bills use today's local date (editable). Scanning preserves an existing name and can fill a blank name from the receipt. Check the tax basis against the receipt. When a unique before- or after-discount calculation matches, the editor uses that basis and retains the printed amount. If tax is missing, enter the amount or percentage, including zero if none. The final total updates from reviewed items, discounts, entered tax and fees. Tax is allocated in proportion to each person’s ordered food value (before or after discounts according to the selected basis), even when fees are split equally. Ride fares remain all-inclusive. The final receipt amount remains an optional cross-check, not a required scanner result. Missing item prices must still be resolved. Legacy receipt choice metadata no longer blocks sending.
 
 Receiving repayments requires a joined account, but saving bank/wallet/transfer details is optional. Email verification is only needed for email notifications, not publishing bills.
 

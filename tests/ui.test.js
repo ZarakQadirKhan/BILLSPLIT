@@ -206,8 +206,8 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       assert.equal(screen.getByLabelText('Item 1 quantity').value,'2');
       assert.equal(screen.getByLabelText('Discount percentage').value,'50');
       assert.equal(screen.getByLabelText('Discount eligible amount limit').value,'20000');
-      assert.equal(screen.getByLabelText('Tax amount').value,'');
-      assert.equal(screen.getByLabelText('Final charged amount').value,'');
+      assert.equal(screen.getByLabelText('Tax amount').value,'100');
+      assert.equal(screen.getByLabelText('Final charged amount').value,'20100');
       assert.equal(screen.getByLabelText('Bill name').value,'My dinner');
       assert.equal(screen.getByLabelText('Date').value,'2026-11-04');
       fireEvent.change(screen.getByLabelText('Tax amount'),{target:{value:'100'}});
@@ -408,7 +408,10 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     // Explicit receipt questions, including a price that must not vanish mid-entry.
     const choices={...bill,entryMode:'manual',discount:newBill('ali').discount,receiptTotalCents:null,receiptReview:{needsTotal:true,selectedOption:null,options:[{label:'Card',taxCents:150000,taxRate:5,taxBasis:null,receiptTotalCents:3150000},{label:'Cash',taxCents:480000,taxRate:16,taxBasis:null,receiptTotalCents:3480000}]}};
     render(React.createElement(BillEditor,{initial:choices,people:[user,sara],user,onAddFriend(){},onProfile(){},onClose(){},onSaved(){},notify(){}}));
-    assert.equal(screen.queryByRole('button',{name:/Card.*5% tax/}),null);
+    fireEvent.click(screen.getByRole('button',{name:/Card.*31,500/}));
+    assert.equal(screen.getByLabelText('Tax amount').value,'1500');
+    assert.equal(screen.getByLabelText('Final charged amount').value,'31500');
+    fireEvent.change(screen.getByLabelText('Final charged amount'),{target:{value:''}});
     assert.equal(screen.queryByText('How was this bill paid?'),null);
     fireEvent.change(screen.getByLabelText('Tax amount'),{target:{value:'1500'}});
     assert.equal(screen.getByLabelText('Final charged amount').value,'');
@@ -421,6 +424,15 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));
     assert.equal(screen.getByRole('button',{name:'Review before sending'}).disabled,true);
     assert.ok(screen.getByText('Give your bill a name.'));
+    cleanup();
+    const rounding={...choices,receiptReview:null,receiptTotalCents:102900,serviceCents:100,
+      items:[{...choices.items[0],quantity:1,unitPriceCents:102821,lineTotalCents:null,allocations:[]}],
+      tax:{type:'fixed',confirmed:true,basis:'after',amountCents:0,rate:0}};
+    render(React.createElement(BillEditor,{initial:rounding,people:[user,sara],user,onClose(){},notify(){}}));
+    assert.equal(screen.queryByText('Matches your receipt'),null);
+    fireEvent.click(screen.getByRole('button',{name:/Confirm rounding to/}));
+    assert.ok(screen.getByText('Matches your receipt'));
+    assert.equal(screen.queryByRole('button',{name:/Confirm rounding to/}),null);
     cleanup();
     const unknown={...choices,receiptReview:null,items:[{...choices.items[0],name:'Pizza',unitPriceCents:0,lineTotalCents:null,priceMissing:true,allocations:[]}]};
     render(React.createElement(BillEditor,{initial:unknown,people:[user,sara],user,onAddFriend(){},onProfile(){},onClose(){},onSaved(){},notify(){}}));

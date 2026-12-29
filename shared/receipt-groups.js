@@ -1,3 +1,4 @@
+import {validateReceiptReview} from './receipt-review.js';
 const pick = (o, keys) =>
   Object.fromEntries(
     keys
@@ -19,6 +20,7 @@ export function receiptFields(r) {
       "adjustmentReason",
       "receiptTotalCents",
     ]),
+    ...(r?.receiptReview?{receiptReview:validateReceiptReview(r.receiptReview)}:{}),
     tax: pick(r?.tax, ["confirmed", "basis", "type", "amountCents", "rate"]),
     discount: pick(r?.discount, [
       "type",

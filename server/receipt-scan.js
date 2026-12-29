@@ -1,3 +1,4 @@
+import {checkTaxBasis} from '../shared/receipt-checks.js';
 import { receiptSchema, normalizeReceipt } from "../shared/receipt-schema.js";
 import { receiptPrompt } from "./receipt-prompt.js";
 import { setTimeout as delay } from "node:timers/promises";
@@ -160,7 +161,7 @@ export function createReceiptScanner(db, options = {}) {
           .join("");
       if (typeof output !== "string" || output.length > 150000)
         return fallback("invalid_result");
-      const receipt = normalizeReceipt(JSON.parse(output));
+      const receipt = checkTaxBasis(normalizeReceipt(JSON.parse(output)));
       console.info(
         "Receipt scanner:",
         JSON.stringify({ event: "success", model: GEMINI_MODEL }),

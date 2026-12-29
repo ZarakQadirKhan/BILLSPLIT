@@ -1,0 +1,261 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import sharp from "sharp";
+import {
+  verifyReceipt,
+  receiptRounding,
+  checkTaxBasis,
+  receiptHints,
+  mealGroups,
+} from "../shared/receipt-checks.js";
+import { calculate, newBill } from "../shared/calculations.js";
+import { scannedPart } from "../shared/receipt-groups.js";
+import { createOpenAIReceiptScanner } from "../server/openai-receipt.js";
+import { receiptSchema } from "../shared/receipt-schema.js";
+import { parseReceipt, reconcileOCR } from "../shared/parser.js";
+
+function scan(
+  prices,
+  discountCents,
+  taxCents,
+  receiptTotalCents,
+  serviceCents = 0,
+) {
+  const charges = Object.fromEntries(
+    Object.keys(receiptSchema.properties.charges.properties).map((k) => [
+      k,
+      null,
+    ]),
+  );
+  return {
+    title: "Receipt",
+    warnings: [],
+    paymentOptions: [],
+    receiptTotalCents,
+    charges: { ...charges, discountCents, taxCents, serviceCents },
+    items: prices.map((price, i) => ({
+      name: "Item " + i,
+      quantity: 1,
+      unitPriceCents: price,
+      lineTotalCents: null,
+      eligible: true,
+      uncertain: false,
+      shareLabel: null,
+    })),
+  };
+}
+const brim = scan(
+  [
+    875, 995, 360, 50, 0, 395, 360, 50, 0, 1245, 360, 50, 0, 795, 360, 50, 70,
+    99, 99,
+  ].map((n) => n * 100),
+  248520,
+  18639,
+  391419,
+);
+brim.charges.discountRate = 40;
+test("Brim repeated add-ons, two dips, tax after card promotion and manual missing dip", () => {
+  const {
+    results: [r],
+    issues,
+  } = verifyReceipt(brim);
+  assert.deepEqual(
+    [r.subtotal, r.discount, r.tax, r.total, r.receiptDifference],
+    [621300, 248520, 18639, 391419, 0],
+  );
+  assert.deepEqual(issues, []);
+  const b = {
+    ...newBill("a"),
+    ...scannedPart(brim, 0),
+    items: brim.items.slice(0, -1),
+    receiptTotalCents: 372780,
+  };
+  b.tax.confirmed = true;
+  b.discount.type = "percent";
+  const before = calculate(b);
+  assert.equal(before.receiptDifference, -12699);
+  const hints = receiptHints(b, before, 248520);
+  assert.match(hints[0], /99.00 missing/);
+  assert.match(hints[1], /3,914.19/);
+  assert.equal(b.adjustmentCents, 0);
+});
+test("private OCR preserves both dips only when printed arithmetic agrees", () => {
+  const photo = "Credit Card 3,914.19";
+  const lines =
+    "Meal 6,015.00\nDip 99.00\nDip 99.00\n40% World Card 2,485.20\nNet Total: 3,727.80\nFBR Tax: 186.39";
+  const parsed = parseReceipt(reconcileOCR(photo, lines));
+  assert.equal(parsed.items.length, 3);
+  assert.equal(parsed.receiptTotalCents, 391419);
+  assert.equal(reconcileOCR(photo, lines.replace("Dip 99.00", "")), photo);
+});
+test("both Sumo receipts preserve alternative totals and exact printed discount", () => {
+  for (const [items, d, t, totals] of [
+    [[825, 550, 3400, 1300, 7000, 3000], 4823, [1286, 2572], [12539, 13825]],
+    [[8000], 1200, [640, 1280], [7441, 8081]],
+  ]) {
+    const receipt = scan(
+      items.map((n) => n * 100),
+      d * 100,
+      null,
+      null,
+      100,
+    );
+    receipt.paymentOptions = t.map((tax, i) => ({
+      label: i ? "Cash" : "Card",
+      taxCents: tax * 100,
+      receiptTotalCents: totals[i] * 100,
+    }));
+    assert.equal(scannedPart(receipt, 0).receiptTotalCents, null);
+    const { results, issues } = verifyReceipt(receipt);
+    assert.deepEqual(issues, []);
+    assert.deepEqual(
+      results.map((r) => r.total),
+      totals.map((n) => 100 * n),
+    );
+  }
+});
+test("pharmacy rounding is flagged without silent adjustment, baked, dahlia and inclusive delivery", () => {
+  const pharmacy = scan(
+    [7323, 28000, 36798, 29700, 1000],
+    null,
+    0,
+    102900,
+    100,
+  );
+  assert.equal(verifyReceipt(pharmacy).results[0].receiptDifference, -21);
+  const baked = scan([249000, 67000], 132720, 15800, 199080, 100);
+  const dahlia = scan(
+    [229500, 459000, 229500, 129500, 39000, 19500, 19500],
+    null,
+    56275,
+    1181875,
+    100,
+  );
+  const delivery = scan([42200, 36200, 2600, 90500], null, 28500, 206000);
+  delivery.charges.deliveryCents = 6000;
+  assert.equal(verifyReceipt(baked).results[0].receiptDifference, -100);
+  for (const r of [dahlia, delivery])
+    assert.deepEqual(verifyReceipt(r).issues, []);
+});
+test("group suggestion never overwrites assignments or crosses receipt boundaries", () => {
+  const items = ["Wrap", "Make it a Meal", "Masala Fries", "Sprite", "Dip"].map(
+    (name, id) => ({
+      name,
+      id,
+      quantity: 1,
+      unitPriceCents: 100,
+      allocations: [],
+    }),
+  );
+  assert.equal(mealGroups(items).get(0).length, 4);
+  items[2].allocations.push({ personId: "a", quantity: 1 });
+  assert.equal(mealGroups(items).size, 0);
+  items[1].receiptIndex = 1;
+  assert.equal(mealGroups(items).size, 0);
+});
+test("independent photo reads and conditional investigation recover a missing repeated row", async () => {
+  const image = await sharp({
+    create: { width: 160, height: 200, channels: 3, background: "white" },
+  })
+    .png()
+    .toBuffer();
+  const db = {
+    rateLimit: async () => ({ count: 1 }),
+    one: async () => null,
+    reserveScanBudget: async () => true,
+    settleScanBudget: async () => {},
+  };
+  for (const missing of [true, false]) {
+    const calls = [];
+    const scanner = createOpenAIReceiptScanner(db, {
+      key: "mock",
+      fetch: async (url, init) => {
+        if (url.endsWith("input_tokens"))
+          return Response.json({ input_tokens: 500 });
+        const body = JSON.parse(init.body);
+        calls.push(
+          body.input[0].content.filter((p) => p.type === "input_image").length,
+        );
+        const receipt =
+          missing && body.model !== "gpt-6-sol"
+            ? { ...brim, items: brim.items.slice(0, -1) }
+            : brim;
+        const text = body.text ? JSON.stringify(receipt) : "| Item | Qty |";
+        return Response.json({
+          status: "completed",
+          output: [
+            { type: "message", content: [{ type: "output_text", text }] },
+          ],
+        });
+      },
+    });
+    const r = await scanner(image, "image/png", "test");
+    assert.equal(r.receipt.items.length, 19);
+    assert.deepEqual(calls.sort(), missing ? [0, 1, 2, 2, 3] : [0, 1, 2, 2]);
+  }
+});
+
+test("whole rupee rounding needs confirmation and never hides an unresolved price", () => {
+  const pharmacy = scan(
+    [7323, 28000, 36798, 29700, 1000],
+    null,
+    0,
+    102900,
+    100,
+  );
+  pharmacy.items[0].uncertain = true;
+  assert.deepEqual(verifyReceipt(pharmacy).investigations, []);
+  const bill = {
+    ...newBill("a"),
+    ...scannedPart(pharmacy, 0),
+    items: pharmacy.items,
+  };
+  bill.tax.confirmed = true;
+  const patch = receiptRounding(bill, calculate(bill));
+  assert.equal(patch.adjustmentCents, -21);
+  assert.equal(calculate({ ...bill, ...patch }).receiptDifference, 0);
+  assert.equal(bill.adjustmentCents, 0);
+  bill.items[0].priceMissing = true;
+  assert.equal(receiptRounding(bill, calculate(bill)), null);
+  assert.ok(verifyReceipt(pharmacy).investigations.length);
+});
+test("free items stay in review, unexplained differences still need a second look", () => {
+  const r = scan([0, 50000], null, 0, 50000);
+  Object.assign(r.items[0], {
+    name: "Welcome Drink",
+    priceMissing: true,
+    uncertain: true,
+  });
+  assert.ok(verifyReceipt(r).issues.length);
+  assert.deepEqual(verifyReceipt(r).investigations, []);
+  r.receiptTotalCents = 59900;
+  assert.ok(verifyReceipt(r).investigations.length);
+  assert.deepEqual(
+    verifyReceipt(scan([249000, 67000], 132720, 15800, 199080, 100))
+      .investigations,
+    [],
+  );
+});
+test("tax basis follows unique arithmetic evidence for Brim and alternative payments", () => {
+  const r = structuredClone(brim);
+  r.charges.taxBasis = "before";
+  assert.match(checkTaxBasis(r).warnings.join(" "), /inconclusive/);
+  const table = "| NET TOTAL | 3,727.80 | | |\n| FBR TAX | 186.39 | | |";
+  assert.equal(checkTaxBasis(r, table).charges.taxBasis, "after");
+  assert.equal(checkTaxBasis(r).charges.taxCents, 18639);
+  assert.equal(r.charges.taxBasis, "before");
+  const s = scan([800000], 120000, null, null, 100);
+  s.paymentOptions = [
+    { taxCents: 64000, taxRate: 8, receiptTotalCents: 744100 },
+    { taxCents: 128000, taxRate: 16, receiptTotalCents: 808100 },
+  ];
+  assert.deepEqual(
+    checkTaxBasis(s).paymentOptions.map((o) => o.taxBasis),
+    ["before", "before"],
+  );
+  const rateOnly = scan([100000], 20000, null, 85000);
+  rateOnly.charges.taxRate = 5;
+  assert.equal(checkTaxBasis(rateOnly).charges.taxBasis, "before");
+  const ambiguous = scan([100000], 50000, 5000, 55000);
+  assert.equal(checkTaxBasis(ambiguous).charges.taxBasis, null);
+});

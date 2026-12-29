@@ -73,3 +73,9 @@
   .paisay-food .mobile-editor-action .button {max-width:58%}
   .paisay-food .bill-dock-total strong {font-variant-numeric:tabular-nums}
 }
+
+.receipt-choices { display:grid; gap:.6rem; margin-block:1rem; }
+.receipt-choices .button, .meal-choice .button { white-space:normal; overflow-wrap:anywhere; }
+.receipt-choices [aria-pressed=true] { outline:2px solid currentColor; }
+.meal-choice { margin-block:1rem; overflow-wrap:anywhere; }
+.meal-choice .button { margin:.25rem; max-width:95%; }

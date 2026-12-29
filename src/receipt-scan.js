@@ -31,7 +31,7 @@ const openaiReasons = {
 export async function extractReceipt(
   blob,
   progress,
-  { useAI = true, useGemini, send = request, ocr = scanImage } = {},
+  { useAI = true, localPhoto, useGemini, send = request, ocr = scanImage } = {},
 ) {
   let reason = null;
   let openaiReason = null;
@@ -85,11 +85,16 @@ export async function extractReceipt(
     status: fallback || "Reading privately on this device",
     progress: 0,
   });
-  const text = await ocr(blob, (update) =>
+  const text = await ocr(localPhoto || blob, (update) =>
     progress({
       ...update,
       status: `${cloud ? "OCR fallback" : "Private OCR"}: ${update.status}`,
     }),
   );
-  return { source: "ocr", parsed: parseReceipt(text), text, fallback };
+  const parsed = parseReceipt(text);
+  const subtotal = parsed.items.reduce((sum,i)=>sum+(i.lineTotalCents ?? Math.round(i.quantity*i.unitPriceCents)),0);
+  if (parsed.receiptTotalCents > 0 && subtotal > 10 * (parsed.receiptTotalCents + (parsed.charges.discountCents || 0)) && !(parsed.charges.discountRate >= 90))
+    throw Error("The scanned prices conflict with the total. Try a straight, tightly cropped photo or enter the items manually.");
+  if(parsed.items.length)parsed.warnings.unshift("Private OCR estimate. Check names, quantities, repeated items and the final payment.");
+  return { source: "ocr", parsed, text, fallback };
 }

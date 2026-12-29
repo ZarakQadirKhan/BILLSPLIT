@@ -1,3 +1,5 @@
+import {paperBounds,enhancePaper} from '../shared/paper.js';
+import {reconcileOCR} from '../shared/parser.js';
 import {offlineStore} from './offline/storage.js';
 import {receiveLaunch} from './offline/state-sync.js';
 import {isOffline} from './offline/client.js';
@@ -52,6 +54,25 @@ export async function prepareImage(file) {
 }
 export async function scanImage(blob, progress) {
   const { createWorker } = await import('tesseract.js'); let worker;
-  try { worker = await createWorker('eng', 1, { workerPath: '/ocr/worker/worker.min.js', corePath: '/ocr/core', langPath: '/ocr/lang', workerBlobURL: false, logger: message => progress({ status: message.status, progress: message.progress || 0 }) }); const { data } = await worker.recognize(blob); return data.text; }
+  try { worker = await createWorker('eng', 1, { workerPath: '/ocr/worker/worker.min.js', corePath: '/ocr/core', langPath: '/ocr/lang', workerBlobURL: false, logger: message => progress({ status: message.status, progress: message.progress || 0 }) }); const { data } = await worker.recognize(blob);
+    try {
+      const bitmap=await createImageBitmap(blob);
+      const sideways=bitmap.width>bitmap.height;
+      const canvas=document.createElement('canvas');
+      const w=canvas.width=sideways?bitmap.height:bitmap.width;
+      const h=canvas.height=sideways?bitmap.width:bitmap.height;
+      if(w*h>6000000){bitmap.close();return data.text;}
+      const ctx=canvas.getContext('2d');
+      if(sideways){ctx.translate(w,0);ctx.rotate(Math.PI/2);}
+      ctx.drawImage(bitmap,0,0);
+      bitmap.close();
+      const pixels=ctx.getImageData(0,0,w,h);
+      const [left,right]=paperBounds(pixels.data,w,h);
+      enhancePaper(pixels.data,w,h);
+      canvas.width=right-left;
+      ctx.putImageData(pixels,-left,0);
+      const second=await worker.recognize(canvas);
+      return reconcileOCR(data.text,second.data.text);
+    } catch { return data.text; } }
   finally { if (worker) await worker.terminate(); }
 }

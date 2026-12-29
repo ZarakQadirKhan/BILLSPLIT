@@ -39,6 +39,44 @@ function BillCard({bill}) {
     </div>
   </details>;
 }
+function TestNotifications(){
+  const [preview,setPreview]=useState(null), [busy,setBusy]=useState(false), [message,setMessage]=useState('');
+  async function test(send){
+    if(busy)return;
+    setBusy(true);
+    setMessage('');
+    try{
+      if(!send){
+        const data=await request('/admin/push-test');
+        if(data.devices)setPreview(data);
+        else setMessage('No devices have phone alerts enabled.');
+        return;
+      }
+      const result=await request('/admin/push-test',{method:'POST',body:{confirm:true,audience:preview.audience},
+        signal:AbortSignal.timeout(60000)});
+      setMessage(`Push services accepted ${result.accepted} of ${result.devices} alerts. Expired subscriptions · ${result.expired}. Failed · ${result.failed}. Check your phone to confirm delivery.`);
+    }catch(error){
+      setMessage(send && error.network?'Connection interrupted. Some alerts may have been sent. Check your phone before retrying.':error.message);
+    }finally{
+      if(send)setPreview(null);
+      setBusy(false);
+    }
+  }
+  return <details className="card admin-sync">
+    <summary>Test push notifications</summary>
+    <p className="muted">Send one test alert to each device with phone alerts enabled, including your own. No bills or balances change.</p>
+    {preview ? <>
+      <p><strong>{preview.people} {preview.people===1?'person':'people'} · {preview.devices} {preview.devices===1?'device':'devices'}</strong></p>
+      <p>Paisay Dou · Test notification</p>
+      <div className="admin-reminder-actions">
+        <button className="button primary" disabled={busy} onClick={()=>test(true)}>{busy?'Sending…':'Send test to everyone'}</button>
+        <button className="button" disabled={busy} onClick={()=>setPreview(null)}>Cancel</button>
+      </div>
+    </> : <button className="button full" disabled={busy} onClick={()=>test(false)}>{busy?'Checking…':'Preview test notification'}</button>}
+    {message && <p role="status">{message}</p>}
+  </details>;
+}
+
 function SyncDiagnostics(){
   const d=diagnostics();
   return <details className="card admin-sync">
@@ -95,6 +133,7 @@ export default function AdminDashboard({onUpdated}){
   }
   return <div className="admin-dashboard"><h1>Admin dashboard</h1>
     <SyncDiagnostics/>
+    <TestNotifications/>
     <nav className="admin-tabs" aria-label="Dashboard sections">
       {Object.entries({Bills:Receipt,People:Users,Reminders:MessageCircle,Activity:History}).map(([name,Icon])=>
         <button key={name} aria-pressed={section===name} onClick={()=>{setSection(name);setError('');}}><Icon size={20}/>{name}</button>)}

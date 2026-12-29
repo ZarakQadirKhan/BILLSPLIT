@@ -253,7 +253,7 @@ export async function createApi(dataDirectory, options = {}) {
   api.get('/whatsapp/link',async(req,res)=>res.json(await pilot.profile(req.user.id)));
   api.post('/whatsapp/link',async(req,res)=>res.json(await pilot.linkAction(req.user.id,req.body?.action,req.body?.attempt)));
   api.get('/people/:id/photo/:version',photos.read);
-  mountAdmin(api,db,reminders,photos,event,options.clock);
+  mountAdmin(api,db,reminders,photos,event,options.clock,push);
   api.post('/guests', async(req,res)=>res.json(await saveGuest(db,req.user.id,req.body)));
   api.delete('/guests/:id',async(req,res)=>{
     await deleteGuest(db,req.user.id,req.params.id);

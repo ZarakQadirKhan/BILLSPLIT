@@ -127,6 +127,42 @@ export function createPush(db, options) {
     });
   }
 
+  async function adminTest(req,res) {
+    if(!enabled) return res.status(503).json({error:'Phone notifications are unavailable.'});
+    const {publicKey}=await keys();
+    const devices=await db.many('push_devices',{
+      publicKey, $or:Object.keys(pushCategories).map(key=>({['preferences.'+key]:true}))
+    },{sort:{id:1}});
+    const audience=digest(JSON.stringify(devices.map(d=>[d.id,d.binding,d.user])));
+    const counts={people:new Set(devices.map(d=>d.user)).size,devices:devices.length};
+    if(req.method!=='POST') return res.json({...counts,audience});
+    if(req.body?.confirm!==true || req.body.audience!==audience || !devices.length)
+      return res.status(409).json({error:'Review the current recipients before sending.'});
+    if((await db.rateLimit('admin-push-broadcast')).count>1)
+      return res.status(429).json({error:'A test was recently sent. Wait a minute before testing again.'});
+
+    const tag=digest(randomUUID());
+    const result={...counts,accepted:0,expired:0,failed:0};
+    const queue=devices.values();
+    async function worker(){
+      for(const device of queue){
+        try{
+          await sendDevice(device,{owner:device.user,tag,title:'Test notification',
+            body:'This is a test from Paisay Dou. No action needed.',target:{activity:true}},120);
+          result.accepted++;
+        }catch(err){
+          if([404,410].includes(err.statusCode)){
+            result.expired++;
+            await db.remove('push_devices',{id:device.id,binding:device.binding})
+              .catch(()=>console.warn('Expired push subscription cleanup failed'));
+          }else result.failed++;
+        }
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(10,devices.length)},worker));
+    res.json(result);
+  }
+
   function mount(api, limited) {
     api.post('/push/test', limited, async (req, res) => {
       const device = await db.one('push_devices', { id: deviceId(req.body?.endpoint), user: req.user.id });
@@ -305,5 +341,5 @@ export function createPush(db, options) {
     }
     return running;
   }
-  return { mount, prepare, schedule, drain: () => running, enabled };
+  return { mount, adminTest, prepare, schedule, drain: () => running, enabled };
 }

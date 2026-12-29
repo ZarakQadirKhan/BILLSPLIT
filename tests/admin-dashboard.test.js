@@ -16,6 +16,8 @@ test('admin dashboard previews, confirms explicitly and distinguishes acceptance
     {name:'Bob',total:35000,status:'eligible'},{name:'Sam · Guest',total:1000,status:'skipped',reason:'Guest'}]};
   globalThis.fetch=async(url,options)=>{
     requests.push([url,options.method||'GET',options.body && JSON.parse(options.body)]);
+    if(url.endsWith('/push-test'))return Response.json(options.method==='POST'?
+      {accepted:3,devices:3,expired:0,failed:0}:{people:2,devices:3,audience:'snapshot'});
     if(url.includes('/ledger?'))return Response.json({count:2,bills:[row,cleared],balances:[balance],balanceCount:1});
     if(url.endsWith('/history'))return Response.json({audit:[],batches:[]});
     if(url.includes('/admin/users?'))return Response.json({users:[
@@ -88,4 +90,11 @@ test('admin dashboard previews, confirms explicitly and distinguishes acceptance
   await screen.findByText('Profile names saved.');
   assert.deepEqual(requests.find(([,method])=>method==='PATCH'),['/api/admin/users/bob-second/profile','PATCH',{name:'Robert',username:'new_bob'}]);
   assert.equal(screen.getByRole('textbox',{name:'Username'}).value,'new_bob');
+  fireEvent.click(screen.getByText('Test push notifications'));
+  fireEvent.click(screen.getByText('Preview test notification'));
+  await screen.findByText('2 people · 3 devices');
+  assert.ok(!requests.some(([url,m])=>url.endsWith('/push-test')&&m==='POST'));
+  fireEvent.click(screen.getByText('Send test to everyone'));
+  await screen.findByText(/accepted 3 of 3 alerts/);
+  assert.deepEqual(requests.at(-1),['/api/admin/push-test','POST',{confirm:true,audience:'snapshot'}]);
 });

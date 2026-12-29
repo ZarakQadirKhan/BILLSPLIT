@@ -281,12 +281,13 @@ export async function consumeAdminCode(db,code,event,clock=()=>new Date()){
   return target;
 }
 
-export function mountAdmin(api,db,reminders,photos,event,clock=()=>new Date()){
+export function mountAdmin(api,db,reminders,photos,event,clock=()=>new Date(),push){
   const router=express.Router();
   router.use(async(req,res,next)=>{
     res.set('Cache-Control','private, no-store');
     const authorized=isAdmin(req.user);
-    const operation=req.path.endsWith('/recovery-code')?'manage temporary recovery':
+    const operation=req.path==='/push-test'?(req.method==='POST'?'send test notification to everyone':'preview test notification'):
+      req.path.endsWith('/recovery-code')?'manage temporary recovery':
       req.method==='PATCH'&&/^\/users\/[^/]+\/(?:username|profile)$/.test(req.path)?'edit user profile':
       req.path.startsWith('/batches/')?(req.method==='POST'?'confirm batch':'view batch'):
       ({'/ledger':'view ledger','/preview':'preview batch','/reminder-recipients':'list reminder recipients','/history':'view history','/users':'search registered users'}[req.path]||'unknown operation');
@@ -295,6 +296,7 @@ export function mountAdmin(api,db,reminders,photos,event,clock=()=>new Date()){
     if((await db.rateLimit('admin:'+req.user.id,60000)).count>60)return res.status(429).json({error:'Too many dashboard requests. Try again in a minute.'});
     next();
   });
+  router.route('/push-test').get(push.adminTest).post(push.adminTest);
   router.get('/users',async(req,res)=>{
     const query = clean(req.query.q || '');
     const escaped = query.replace(/[.*+?^\${}()|[\]\\]/g,'\\$&');

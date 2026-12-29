@@ -129,3 +129,42 @@ test('only committed events send, retries skip successful devices and expired en
   assert.equal((await app.db.many('push_devices')).length, 2);
   assert.equal((await app.db.one('events', { id: event.id })).push, undefined);
 });
+
+test('only admins can confirm a current broadcast to enabled devices',async t=>{
+  const sent=[];
+  const app=await setup(t,async(device,payload)=>{
+    sent.push(JSON.parse(payload));
+    if(device.endpoint.endsWith('/expired'))throw Object.assign(Error(),{statusCode:410});
+    if(device.endpoint.endsWith('/failed'))throw Object.assign(Error(),{statusCode:503});
+  });
+  await app.db.update('users',{id:'alice'},{$set:{is_admin:true}});
+  const path='/admin/push-test';
+  assert.equal((await app.call(path,'bob')).status,403);
+  assert.equal((await app.call(path,'bob',{confirm:true})).status,403);
+  const preview=async()=> (await app.call(path,'alice')).data;
+  assert.equal((await preview()).devices,0);
+  const add=async(user,host,id)=>{
+    const subscription=sub(host,id);
+    assert.equal((await app.push(user,'subscribe',{subscription})).status,200);
+    return subscription.endpoint;
+  };
+  await add('alice','web.push.apple.com','ios');
+  const stale=await preview();
+  await add('bob','fcm.googleapis.com','android');
+  await add('bob','fcm.googleapis.com','expired');
+  await add('bob','fcm.googleapis.com','failed');
+  const endpoint=await add('bob','fcm.googleapis.com','muted');
+  await app.push('bob','preferences',{endpoint,preferences:Object.fromEntries(Object.keys(pushDefaults).map(k=>[k,k==='details']))},'PATCH');
+  const send=p=>app.call(path,'alice',{confirm:true,audience:p.audience});
+  assert.equal((await send(stale)).status,409);
+  const current=await preview();
+  assert.equal(current.people,2);
+  assert.equal(current.devices,4);
+  assert.equal((await app.call(path,'alice',{audience:current.audience})).status,409);
+  assert.equal(sent.length,0);
+  assert.deepEqual((await send(current)).data,{people:2,devices:4,accepted:2,failed:1,expired:1});
+  assert.equal(sent.length,4);
+  assert.ok(sent.every(p=>p.title==='Test notification' && p.target.activity));
+  assert.equal((await preview()).devices,3);
+  assert.equal((await send(await preview())).status,429);
+});

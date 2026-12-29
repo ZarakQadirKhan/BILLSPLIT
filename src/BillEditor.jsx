@@ -1,3 +1,6 @@
+import {createPortal} from 'react-dom';
+import {ParticipantName} from './Avatar.jsx';
+import './editor-layout.css';
 import {nextAssignment} from './workflow.js';
 import {scannedPart} from '../shared/receipt-groups.js';
 import BillCompletion from './BillCompletion.jsx';
@@ -37,7 +40,12 @@ import ReceiptQuestions from './ReceiptQuestions.jsx';
 import {separateServings} from '../shared/servings.js';
 import './tax-entry.css';
 
+function BillDock({host,children}) {
+  return host ? createPortal(children,host) : children;
+}
+
 export default function BillEditor({
+  dockHost,
   initial,
   people, onAddGuest,
   user,
@@ -102,9 +110,13 @@ export default function BillEditor({
   const chargeResult=result.parts?.[active]||result;
   const editCharge=patch=>bill.receipts?change({receipts:bill.receipts.map((p,i)=>i===active?{...p,...patch}:p)}):change(patch);
   const enterTax = () => { if(result.parts)selectPart(Math.max(0,result.parts.findIndex(r=>r.taxMissing))); setStep("review"); setFocusTax(n=>n+1); };
+  function scrollToStart(){
+    dockHost?.parentElement.querySelector('main')?.scrollTo?.({top:0,behavior:'instant'});
+    window.scrollTo?.({top:0,behavior:'instant'});
+  }
   const nextStep = () => {
     if(result.taxMissing){enterTax();return;}
-    setStep("split");window.scrollTo?.({top:0,behavior:"instant"});
+    setStep("split");scrollToStart();
   };
   const unfinished=bill.items.filter(item=>Math.abs(item.quantity-assignedQuantity(item))>0.000001);
   const canSend=!validationError && result.complete && receiversReady(result,people);
@@ -125,7 +137,7 @@ export default function BillEditor({
   const reviewSend=()=>{
     setError('');
     setStep('sendReview');
-    window.scrollTo?.({top:0,behavior:'instant'});
+    scrollToStart();
   };
   const separate = item => {
     if (item.allocations.length && !window.confirm('Separate these servings? You’ll choose who shared each one again. The total stays the same.')) return;
@@ -1102,7 +1114,7 @@ export default function BillEditor({
                       <Avatar person={p} index={i} />
                       <div className="row-description">
                         <strong>
-                          {p.name}
+                          <ParticipantName person={p}/>
                           {p.id === user.id && " (you)"}
                         </strong>
                         <small>
@@ -1264,7 +1276,7 @@ export default function BillEditor({
           )}
         </aside>
       </div>
-      <div className="mobile-editor-action">
+      <BillDock host={dockHost}><div className="mobile-editor-action">
         <span className="bill-dock-total"><Receipt size={25} aria-hidden="true"/>
           <span>{result.taxMissing ? 'Before tax' : 'Bill total'}<strong>{money(result.total)}</strong></span>
         </span>
@@ -1282,7 +1294,7 @@ export default function BillEditor({
             {nextAction?.label || 'Review shares'} <ArrowRight size={16}/>
           </button>
         )}
-      </div>
+      </div></BillDock>
       </>}
 
     </>

@@ -158,7 +158,7 @@ export function createRepaymentService(db,mail,event,{clock=()=>new Date(),offse
     await event(p.creditor_id,p.allocations[0].billId,'Automatic confirmation reversed. The reported amount is outstanding again.');
     return {...p,...fields};
   }
-  const runReviews=paymentReview(db,event,(user,id)=>decide(user,id,'confirm','',true),clock);
+  const runReviews=paymentReview(db,(id,bill,message)=>event(id,bill,message,{category:'reminders'}),(user,id)=>decide(user,id,'confirm','',true),clock);
   // Old pending records have no repayment document. New multi-bill claims must be
   // confirmed together, never silently through a single old-client debt button.
   async function decideDebt(user,debt,action,note) {

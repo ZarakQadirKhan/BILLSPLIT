@@ -103,7 +103,7 @@ export function Avatar({person,name=person?.name,index=0,small=false,preview}) {
     };
   },[id,version,session]);
   const src = preview || (photo && photo.id===id && photo.version===version && photo.session===session && photo.url);
-  const initials = (name?.trim() || '?').split(/\s+/).slice(0,2).map(word=>[...word][0]).join('').toUpperCase();
+  const initials = ((person?.rawName || name)?.trim() || '?').split(/\s+/).slice(0,2).map(word=>[...word][0]).join('').toUpperCase();
   return <span aria-hidden="true" className={`avatar color-${index%5} ${small?'small':''}`}>
     {src && src!==failed ? <img src={src} alt="" onError={()=>setFailed(src)}/> : initials}
   </span>;
@@ -111,4 +111,23 @@ export function Avatar({person,name=person?.name,index=0,small=false,preview}) {
 
 export function PersonName({person,children}) {
   return <span className="person-name"><Avatar person={person} small/>{children ?? person?.name}</span>;
+}
+
+// Keep the raw guest identity for matching and the stable suffix only for namesakes.
+export function guestViews(guests) {
+  const key=g=>g.name.trim().normalize('NFKC').toLowerCase();
+  const counts=new Map();
+  for(const g of guests) counts.set(key(g),(counts.get(key(g))||0)+1);
+  return g=>{
+    const displayName=counts.get(key(g))>1 ? g.name+' #'+g.id.slice(-6) : g.name;
+    return {...g,rawName:g.name,displayName,
+      name:displayName+' · Guest'+(g.pending?' · pending sync':'')};
+  };
+}
+
+export function ParticipantName({person,children}) {
+  if(!person?.guest || !person.rawName) return children ?? person?.name;
+  return <span className="guest-identity">{person.displayName || person.rawName}{' '}
+    <span className="guest-tag">Guest{person.pending?' · pending sync':''}</span>
+  </span>;
 }

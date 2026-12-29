@@ -32,3 +32,44 @@ test('built worker installs public shell, reopens without network, excludes priv
  cacheMaps.get('paisay-shell-v1-test').delete('/');assert.match(await(await dispatch(request('/',{mode:'navigate'}))).text(),/Connect once/);
  await store.close();
 });
+
+test('push preview is private by default, owner scoped and taps open only the app',async()=>{
+ const handlers={},notifications=[],opened=[],posts=[];
+ const indexedDB=new IDBFactory(),store=createOfflineStore({indexedDB});
+ const self={
+   addEventListener:(name,fn)=>handlers[name]=fn,
+   registration:{showNotification:async(title,options)=>notifications.push({title,...options})},
+   clients:{matchAll:async()=>[],openWindow:async url=>opened.push(url)}
+ };
+ const built=await build({entryPoints:['src/offline/worker.js'],bundle:true,write:false,format:'iife',
+   define:{__SHELL_VERSION__:JSON.stringify('push-test'),__SHELL_ASSETS__:'[]'}});
+ vm.runInNewContext(built.outputFiles[0].text,{self,indexedDB,URL,crypto,setTimeout,clearTimeout});
+ const dispatch=async(type,fields)=>{
+   let pending;
+   handlers[type]({...fields,waitUntil:p=>pending=p});
+   await pending;
+ };
+ await store.put('auth',{id:'current',userId:'alice'});
+ const device={id:'push-device',userId:'alice',details:false};
+ await store.put('meta',device);
+ const message={owner:'alice',tag:'same-event',title:'Bill update',body:'Bob sent Rs 500',target:{bill:'private-id'}};
+ const push=()=>dispatch('push',{data:{json:()=>message}});
+ const click=()=>dispatch('notificationclick',{notification:{...notifications.at(-1),close(){}}});
+ await push();
+ assert.doesNotMatch(notifications[0].body,/Bob|500/);
+ await click();
+ assert.deepEqual(opened,['/']);
+ assert.deepEqual((await store.get('meta','push-open')).target,message.target);
+ await store.put('meta',{...device,details:true});
+ await push();
+ assert.equal(notifications.at(-1).body,message.body);
+ assert.equal(notifications.at(-1).tag,notifications[0].tag);
+ self.clients.matchAll=async()=>[{url:'https://example.test/',focus:async()=>{},postMessage:m=>posts.push(m.type)}];
+ await click();
+ assert.deepEqual(posts,['open-push']);
+ await store.put('auth',{id:'current',userId:'bob'});
+ await push();
+ assert.equal(notifications.at(-1).data,null);
+ assert.doesNotMatch(notifications.at(-1).body,/Bob|500/);
+ await store.close();
+});

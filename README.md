@@ -162,6 +162,17 @@ In **Who paid? → Multiple people**, add each payer and enter their actual cont
 
 Rejecting a payment restores its payable amount, keeps the original assignment time and sends the existing rejection email. The restored amount becomes eligible for the next manual reminder. Confirmed payments, Smart Offsets and amounts awaiting approval are excluded.
 
+## Phone notifications
+
+Deploy the backend, frontend and service worker together over HTTPS. Web Push uses the existing MongoDB database and service worker. No phone number, OpenClaw process or new cron is required. Use an isolated database for preview environments and tests, or set `PUSH_DISABLED=1` there.
+
+- Provide a contact using `VAPID_SUBJECT` (an HTTPS URL or mailto address). With that unset the server uses HTTPS `APP_BASE_URL` or Vercel’s production project URL. With none present, push stays off.
+- The first authenticated setup stores one VAPID pair in the private `push_config` collection. Back up and protect that collection and `push_devices`. Alternatively configure both `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` as server-only secrets before enabling the feature. Changing keys requires devices to subscribe again.
+- Android users can opt in from Chrome. On iOS 16.4 or later, use Safari → Share → Add to Home Screen, then launch from the icon. Close and reopen existing installed apps after an update so the new service worker can activate.
+- Choose **Your profile → Phone notifications → Enable notifications**, allow the system prompt, then select **Send test notification**. Acceptance means the provider accepted the request. Check the notification centre on the device. Test a bill from a second account with the app closed and tap the alert to open the bill. Verify a second device, private previews, category switches and turning alerts off.
+- Preferences apply to the current device. Alert types cover bills and changes, repayments, pending payment review reminders, friend requests, Smart Offset and group settlements. Admin WhatsApp campaigns stay separate. Notifications never approve or submit transactions.
+- Committed Activity events carry an indexed outbox marker. A background task claims due events, skips read or expired events, honours preferences, removes invalid subscriptions and retries temporary failures up to three times. The daily payment review and later activity also wake pending work. Browser push is best effort. Activity remains the source of record.
+
 ## Automatic group settlements
 
 After a ledger change commits, the backend looks for groups of 3–10 registered mutual friends who could make fewer transfers. Activity and Payments show the proposal on the next sync. Each person sees their own original and replacement balances. Payments → More still supports manual proposals.

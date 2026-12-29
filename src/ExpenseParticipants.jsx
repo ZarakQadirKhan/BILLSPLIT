@@ -1,6 +1,6 @@
 import React,{useRef,useState} from 'react';
 import {Check, Plus, Search} from 'lucide-react';
-import {Avatar} from './Avatar.jsx';
+import {Avatar,ParticipantName} from './Avatar.jsx';
 
 export default function ExpenseParticipants({people,userId,selected,onToggle,onCreate,onSelect,needsReview}){
   const [query,setQuery]=useState('');
@@ -33,10 +33,10 @@ export default function ExpenseParticipants({people,userId,selected,onToggle,onC
       {matches.map((p,index)=>{
         const checked=selected.includes(p.id);
         return <button key={p.id} type="button" className={`participant-chip${checked?' selected':''}`}
-          aria-pressed={checked} onClick={()=>onToggle(p.id)}>
+          aria-label={p.guest?p.name:undefined} aria-pressed={checked} onClick={()=>onToggle(p.id)}>
           <Avatar person={p} index={index} small/>
           <span className="participant-label">
-            {p.name}{p.id===userId?' (you)':''}{p.username&&<> <small>@{p.username}</small></>}
+            <ParticipantName person={p}/>{p.id===userId?' (you)':''}{p.username&&<> <small>@{p.username}</small></>}
           </span>
           {checked&&<Check size={15}/>}
         </button>;

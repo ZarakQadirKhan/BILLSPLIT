@@ -1,6 +1,6 @@
 import {isGuestId} from '../shared/guests.js';
 import React,{useId,useRef} from 'react';
-import {PersonName} from './Avatar.jsx';
+import {ParticipantName,PersonName} from './Avatar.jsx';
 import { ArrowRight, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { money, distribute } from '../shared/calculations.js';
 import { MoneyInput } from './ui.jsx';
@@ -25,16 +25,16 @@ export function PayerSelect({label,people,value,onChange,placeholder="Choose a p
       }
     }}>
       <summary ref={summary} aria-label={label} aria-describedby={choiceId}>
-        <span id={choiceId}>{selected ? <PersonName person={selected}><span>{selected.name}</span></PersonName> : placeholder}</span>
+        <span id={choiceId}>{selected ? <PersonName person={selected}><span><ParticipantName person={selected}/></span></PersonName> : placeholder}</span>
         <ChevronDown size={18} className="payer-picker-arrow" aria-hidden="true"/>
       </summary>
       <div className="payer-person-options">{people.map(person=><button key={person.id} type="button" className="button"
-        aria-pressed={person.id===value} onClick={()=>{
+        aria-label={person.guest?person.name:undefined} aria-pressed={person.id===value} onClick={()=>{
           onChange(person.id);
           details.current.open=false;
           summary.current.focus();
         }}>
-        <PersonName person={person}>{person.name}{person.username && ` (@${person.username})`}</PersonName>
+        <PersonName person={person}><ParticipantName person={person}/>{person.username && ` (@${person.username})`}</PersonName>
       </button>)}</div>
     </details>
   </div>;
@@ -76,7 +76,7 @@ export function TransferSummary({ result, people }) {
   const person = id => people.find(p => p.id === id) || {name:'Friend'};
   const transferPerson = id => {
     const profile = person(id);
-    return <PersonName person={profile}><span className="transfer-name">{profile.name}</span></PersonName>;
+    return <PersonName person={profile}><span className="transfer-name"><ParticipantName person={profile}/></span></PersonName>;
   };
   return <div className="transfer-summary"><h3>Who pays whom</h3>
     {result.paymentDifference !== 0 ? <p>Match the contributions to the bill total first.</p> : result.unassignedUnits > 0.000001 ? <p>Assign every item to see the repayments.</p> : !result.complete ? <p>Resolve the bill warnings and final total to see the repayments.</p> : result.transfers.length ? <div className="transfer-rows">{result.transfers.map(t => (

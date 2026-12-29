@@ -1,3 +1,4 @@
+import {ParticipantName} from './Avatar.jsx';
 import React, { useState } from "react";
 import { Check, CupSoda, Minus, Soup, Users, Utensils, X } from "lucide-react";
 import { money } from "../shared/calculations.js";
@@ -71,10 +72,10 @@ export default function ItemAssignments({
         {item.allocations.filter(a => a.quantity > 0).map(a => {
           const person = participants.find(p => p.id === a.personId);
           const name = person ? nameFor(person) : 'Friend';
-          return <li key={a.personId}><Avatar person={person} name={name} small /> {name}</li>;
+          return <li key={a.personId}><Avatar person={person} name={name} small /> <ParticipantName person={person}>{name}</ParticipantName></li>;
         })}
       </ul>}
-      {autoCollapse&&done&&!expandedDone?<button className="button full" onClick={()=>setExpandedDone(true)}>Edit assignments for {item.name}</button>:!sharing ? (
+      {autoCollapse&&done&&!expandedDone?<button className="button full" aria-label={`Edit assignments for ${item.name}`} onClick={()=>setExpandedDone(true)}>Edit assignments</button>:!sharing ? (
         <>
           <p className="tap-hint">
             {item.quantity === 1
@@ -100,7 +101,7 @@ export default function ItemAssignments({
                     }
                   >
                     <Avatar person={p} small index={i} />
-                    <span className="assignment-name">{p.id === user.id ? "You" : nameFor(p)}</span>
+                    <span className="assignment-name"><ParticipantName person={p}>{p.id === user.id ? "You" : nameFor(p)}</ParticipantName></span>
                     {quantity > 0 && (
                       <b aria-label={`${display(quantity)} assigned`}>
                         {display(quantity)}
@@ -152,7 +153,7 @@ export default function ItemAssignments({
                 }
               >
                 <Avatar person={p} small index={i} />
-                {p.id === user.id ? "You" : nameFor(p)}
+                <ParticipantName person={p}>{p.id === user.id ? "You" : nameFor(p)}</ParticipantName>
                 {validSelected.includes(p.id) && <Check size={16} />}
               </button>
             ))}
@@ -217,7 +218,7 @@ export default function ItemAssignments({
         <div className="allocation-grid">
           {participants.map((p) => (
             <label className="precise-person" key={p.id}>
-              <span><Avatar person={p} small/> {p.id === user.id ? "You" : nameFor(p)}</span>
+              <span><Avatar person={p} small/> <ParticipantName person={p}>{p.id === user.id ? "You" : nameFor(p)}</ParticipantName></span>
               <NumberInput
                 aria-label={`${item.name} quantity for ${nameFor(p)}`}
                 type="number"

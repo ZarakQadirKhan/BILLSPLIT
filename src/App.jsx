@@ -1,3 +1,4 @@
+import PushSettings,{usePushOpen} from './PushSettings.jsx';
 import FirstSteps,{SaveCode} from './FirstSteps.jsx';
 import {applyReport,previewReport} from './payment-preview.js';
 import GroupSettlements from './GroupSettlements.jsx';
@@ -48,9 +49,9 @@ import {draftDefaults} from './draft-work.js';
 import SpeakBill from './SpeakBill.jsx';
 import { previewVoiceBill, proposalForEditor } from '../shared/voice-bill.js';
 import { draftSnapshot } from '../shared/bill-snapshot.js';
-import {guestLabel,newGuestId} from '../shared/guests.js';
+import {newGuestId} from '../shared/guests.js';
 import {queueGuest,syncGuests,withLocalGuests} from './offline/guests.js';
-import {warmProfilePhotos} from './Avatar.jsx';
+import {guestViews,warmProfilePhotos} from './Avatar.jsx';
 import {offlineStore} from './offline/storage.js';
 import AdminDashboard from './AdminDashboard.jsx';
 import BillEditor from "./BillEditor.jsx";
@@ -78,6 +79,7 @@ import {retryDelayMs,reachable,recordSync} from './offline/connection.js';
 
 export default function App({voiceServices}={}) {
   const flushEditor=useRef(null);
+  const [dockHost,setDockHost]=useState(null);
   const [celebrationAudio]=useState(()=>createCelebrationAudio());
   useEffect(()=>()=>celebrationAudio.dispose(),[celebrationAudio]);
   const [snapshot, setState] = useState(null),
@@ -291,6 +293,7 @@ export default function App({voiceServices}={}) {
     void warmProfilePhotos([state.user,...(state.people||[])],session,()=>active);
     return()=>{active=false;};
   },[state,connection.offline]);
+  usePushOpen(user?.id,nav,refresh);
   const outings=state?.outings||[],outing=outings.find(o=>o.id===outingId);
   const [localDrafts,setLocalDrafts]=useState([]);
   useEffect(()=>{
@@ -301,13 +304,14 @@ export default function App({voiceServices}={}) {
     window.addEventListener('tab-drafts-changed',update);window.addEventListener('paisay-offline-changed',update);window.addEventListener('storage',update);
     return()=>{active=false;window.removeEventListener('paisay-offline-changed',update);window.removeEventListener('tab-drafts-changed',update);window.removeEventListener('storage',update);};
   },[user?.id]);
-  const guestView=g=>({...g,rawName:g.name,name:guestLabel(g)});
+  const guestView=React.useMemo(()=>guestViews([...(state?.guests||[]),...(state?.billGuests||[])]),
+    [state?.guests,state?.billGuests]);
   const ownGuests=(state?.guests||[]).map(guestView);
   const editorPeople=[...people,...ownGuests];
   const historicalGuests=(state?.billGuests||[]).map(guestView);
   const [deletingGuest,setDeletingGuest]=useState(null);
   async function removeGuest(guest){
-    if(deletingGuest||!window.confirm(`Delete ${guest.rawName} from your guest list? Their existing bills and balances will stay available.`))return;
+    if(deletingGuest||!window.confirm(`Delete ${guest.displayName} from your guest list? Their existing bills and balances will stay available.`))return;
     setDeletingGuest(guest.id);
     try{
       await request('/guests/'+encodeURIComponent(guest.id),{method:'DELETE'});
@@ -624,6 +628,8 @@ export default function App({voiceServices}={}) {
               </button>
             </div>
           )}
+          {user&&!loading&&!modal&&!signupRecovery&&!connection.offline&&route.screen==='overview'&&!route.correctDraftId&&
+            <PushSettings key={user.id} userId={user.id} offer/>}
           {user&&!loading&&!editor&&!outing&&<TransferInbox state={state} refresh={refresh} offline={connection.offline}/>}
           {user&&!loading&&!editor&&!detail&&!outing&&view!=="bills"&&homeDrafts.length>0&&<section className="resume-drafts">
             <strong>Saved drafts</strong>
@@ -660,6 +666,7 @@ export default function App({voiceServices}={}) {
             </>
           ) : editor ? (
             <Editor
+              dockHost={dockHost}
               key={editor._localDraftId||editor.id||'new'}
               offline={connection.offline}
               onAddGuest={addGuest}
@@ -799,8 +806,8 @@ export default function App({voiceServices}={}) {
                   <div className="friends-grid">
                     {ownGuests.map(guest=><div className="card friend-card" key={guest.id}>
                       <div className="friend-top"><Avatar person={guest}/><span className="badge">{guest.pending?'Guest · Sync pending':'Guest'}</span></div>
-                      <h3>{guest.rawName}</h3><button className="button full" onClick={()=>setModal({type:'ledger',id:guest.id})}>View statement</button>
-                      <button className="button danger full" type="button" aria-label={`Delete guest ${guest.rawName}`}
+                      <h3>{guest.displayName}</h3><button className="button full" onClick={()=>setModal({type:'ledger',id:guest.id})}>View statement</button>
+                      <button className="button danger full" type="button" aria-label={`Delete guest ${guest.displayName}`}
                         disabled={connection.offline||guest.pending||!!deletingGuest} onClick={()=>removeGuest(guest)}>
                         <Trash2 size={16}/> {deletingGuest===guest.id?'Deleting…':'Delete guest'}
                       </button>
@@ -885,6 +892,7 @@ export default function App({voiceServices}={}) {
             </span>
           </footer>
         </main>
+        {editor && editor.kind!=='ride' && <div className="bill-dock-host" ref={setDockHost}/>}
       </div>
       {toast && (
         <div className="toast" role="status">

@@ -1,3 +1,4 @@
+import PushSettings from './PushSettings.jsx';
 import {request as profileRequest} from './api.js';
 import Appearance from './Appearance.jsx';
 import React, { useEffect, useId, useRef, useState } from "react";
@@ -426,6 +427,7 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
           Save profile
         </button>
       </form>
+      <PushSettings key={user.id} userId={user.id}/>
       {user.whatsAppPilot&&<WhatsAppLink onLinkChanged={onUpdated}/>}
       <EmailSettings user={user} delivery={emailDelivery} onUpdated={onUpdated} />
       <a href="/privacy.html">Privacy policy and data deletion</a>

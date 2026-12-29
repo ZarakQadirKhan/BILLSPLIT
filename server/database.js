@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { MongoClient } from 'mongodb';
 
-export const collections = ['group_plans','participant_aliases','bill_changes','users', 'profile_photos', 'guests', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'discarded_drafts', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage', 'assistant_chats', 'assistant_messages', 'wa_links', 'wa_codes', 'wa_inbox', 'wa_streams', 'wa_receipts','wa_bill_claims','admin_audit','reminder_batches','reminder_jobs','reminder_limits'];
+export const collections = ['push_config','push_devices','group_plans','participant_aliases','bill_changes','users', 'profile_photos', 'guests', 'sessions', 'contacts', 'friend_requests', 'invitations', 'outings', 'bills', 'discarded_drafts', 'debts', 'repayments', 'mutual_offsets', 'offline_publications', 'events', 'rate_limits', 'email_outbox', 'ai_budget', 'ai_usage', 'assistant_chats', 'assistant_messages', 'wa_links', 'wa_codes', 'wa_inbox', 'wa_streams', 'wa_receipts','wa_bill_claims','admin_audit','reminder_batches','reminder_jobs','reminder_limits'];
 
 export async function openDatabase(_directory, options = {}) {
   const uri = options.uri ?? process.env.MONGODB_URI;
@@ -63,6 +63,8 @@ export async function openDatabase(_directory, options = {}) {
     index('wa_inbox', {senderId:1,status:1,timestamp:1,order:1});
     index('wa_inbox', {outboundId:1},{sparse:true});
     index('assistant_messages', {expiresAt:1},{expireAfterSeconds:0});
+    index('push_devices', {user:1});
+    index('events', {'push.due':1},{sparse:true});
     index('events', { bill_id: 1, created_at: 1 });
     index('events', { user_id: 1, created_at: -1 });
     index('rate_limits', { expires_at: 1 }, { expireAfterSeconds: 0 });
@@ -85,7 +87,7 @@ export async function openDatabase(_directory, options = {}) {
       if (tx && collection) tx.written.add(collection);
       return { ...extra, ...(tx ? { session: tx.session } : {}) };
     };
-    return {
+    const database = {
       kind: 'mongodb',
       noteLedgerUsers(ids) {
         const tx = context.getStore();
@@ -93,8 +95,14 @@ export async function openDatabase(_directory, options = {}) {
       },
       one: (name, filter, extra = {}) => mongo.collection(name).findOne(filter, settings({ projection: { _id: 0 }, ...extra })),
       many: (name, filter = {}, extra = {}) => mongo.collection(name).find(filter, settings({ projection: { _id: 0 }, ...extra })).toArray(),
-      insert: (name, doc) => mongo.collection(name).insertOne({ ...doc }, settings({},name)),
-      insertMany: (name, docs) => mongo.collection(name).insertMany(docs.map(doc => ({ ...doc })), settings({},name)),
+      insert(name, doc) {
+        const row = name==='events' && database.prepareEvent ? database.prepareEvent(doc) : doc;
+        return mongo.collection(name).insertOne({...row}, settings({},name));
+      },
+      insertMany(name, docs) {
+        const rows = name==='events' && database.prepareEvent ? docs.map(database.prepareEvent) : docs;
+        return mongo.collection(name).insertMany(rows.map(doc=>({...doc})), settings({},name));
+      },
       update: (name, filter, update, extra) => mutable(name).updateOne(filter, update, settings(extra,name)),
       updateMany: (name, filter, update) => mutable(name).updateMany(filter, update, settings({},name)),
       remove: (name, filter) => mutable(name).deleteMany(filter, settings({},name)),
@@ -155,5 +163,6 @@ export async function openDatabase(_directory, options = {}) {
       health: () => mongo.command({ ping: 1 }),
       async close() { await this.drainBackground?.(); await client.close(); },
     };
+    return database;
   } catch (error) { await client.close(); throw error; }
 }

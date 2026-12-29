@@ -252,6 +252,7 @@ export function mountGroups(
               "Group settlement " +
                 status +
                 ". See Payments for current balances.",
+              {category:"settlements"},
             );
           return { status };
         };

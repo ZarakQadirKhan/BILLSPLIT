@@ -18,6 +18,12 @@ test('both editors immediately select a new guest, and voice review requires an 
   const user={id:'owner',name:'Owner',claimed:true}, friend={id:'sara',name:'Sara',claimed:true};
   let created=0;
   try{
+    const {guestViews}=await vite.ssrLoadModule('/src/Avatar.jsx');
+    const guests=['Umar','Omar','umar'].map(name=>({name,id:newGuestId(),guest:true}));
+    const [first,unique,second]=guests.map(guestViews(guests));
+    assert.equal(unique.name,'Omar · Guest');
+    assert.ok(first.displayName.endsWith(first.id.slice(-6)));
+    assert.ok(second.displayName.endsWith(second.id.slice(-6)));
     for(const ride of [false,true]){
       const {default:Editor}=await vite.ssrLoadModule(ride?'/src/RideEditor.jsx':'/src/BillEditor.jsx');
       const initial=ride?{...newRideBill(user.id),fareCents:30000}:{...billWithTax(user.id),title:'Dinner',entryMode:'manual',
@@ -26,7 +32,7 @@ test('both editors immediately select a new guest, and voice review requires an 
         const [people,setPeople]=React.useState([user,{...friend,username:'sara_k'}]);
         return React.createElement(Editor,{user,initial,people,offline:true,onAddGuest:async name=>{
           const guest={id:newGuestId(),name,guest:true};created++;
-          setPeople(p=>[...p,{...guest,rawName:name,name:guestLabel(guest)}]);return guest;
+          setPeople(p=>[...p,guestViews([guest])(guest)]);return guest;
         }});
       }
       render(React.createElement(Host));
@@ -50,10 +56,15 @@ test('both editors immediately select a new guest, and voice review requires an 
       const chip=await screen.findByRole('button',{name:/Ali · Guest/,pressed:true});
       assert.equal(search.value,'');
       assert.equal(chip.getAttribute('aria-pressed'),'true');
+      assert.equal(chip.querySelector('.avatar').textContent,'A');
+      assert.equal(chip.querySelector('.guest-tag').textContent,'Guest');
       if(!ride)fireEvent.click(screen.getByRole('button',{name:/Assign Tea to Ali · Guest/}));
       assert.equal(screen.getByRole('button',{name:ride?'Send ride shares':'Review before sending'}).disabled,false);
       if(!ride){
-        fireEvent.click(screen.getByRole('button',{name:'Edit assignments for Tea'}));
+        const edit=screen.getByRole('button',{name:'Edit assignments for Tea'});
+        assert.equal(edit.textContent,'Edit assignments');
+        assert.equal(document.querySelector('.transfer-row .guest-tag').textContent,'Guest');
+        fireEvent.click(edit);
         fireEvent.click(screen.getByRole('button',{name:/Assign Tea to Owner/}));
       }
       const payer=document.querySelector('.payer-person-picker details');

@@ -1,0 +1,36 @@
+.push-settings h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+}
+.push-settings p {
+  font-size: 0.94rem;
+  line-height: 1.45;
+  margin: 10px 0;
+}
+.push-settings label {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+}
+.push-settings input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+  accent-color: #6439da;
+}
+.push-offer {
+  padding: 18px;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, #805cff 12%, transparent);
+  margin-bottom: 18px;
+}
+.push-offer .text-button {
+  padding: 12px;
+}

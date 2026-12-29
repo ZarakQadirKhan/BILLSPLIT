@@ -33,3 +33,33 @@ async function synchronize(){
 }
 self.addEventListener('sync',event=>{if(event.tag===SYNC_TAG)event.waitUntil(synchronize());});
 self.addEventListener('message',event=>{if(event.data?.type==='sync-publications')event.waitUntil(synchronize().catch(()=>{}));});
+
+// Always show a visible notification for a push. A stale/shared device never
+// gets another account's message preview or a link into that account.
+self.addEventListener('push',event=>event.waitUntil((async()=>{
+  let data;
+  try { data=event.data.json(); } catch {}
+  const auth=await offlineStore.get('auth','current').catch(()=>null);
+  const local=await offlineStore.get('meta','push-device').catch(()=>null);
+  const allowed=data?.owner && auth?.userId===data.owner && local?.userId===data.owner;
+  await self.registration.showNotification(allowed ? 'Paisay Dou · '+data.title : 'Paisay Dou',{
+    icon:'/icons/coin-192.png',tag:data?.tag,
+    body:allowed && local.details && data.body ? data.body : 'Open Paisay Dou to review your updates.',
+    data:allowed ? {owner:data.owner,target:data.target} : null
+  });
+})()));
+
+self.addEventListener('notificationclick',event=>event.waitUntil((async()=>{
+  const data=event.notification.data;
+  event.notification.close();
+  // Keep identifiers out of the URL. A cold launch consumes the same one-time
+  // destination as a running app, scoped to the current signed-in user.
+  if(data?.owner) await offlineStore.put('meta',{id:'push-open',userId:data.owner,
+    target:data.target,at:Date.now()}).catch(()=>{});
+  const windows=await self.clients.matchAll({type:'window',includeUncontrolled:true});
+  const app=windows.find(w=>new URL(w.url).pathname==='/');
+  if(app){
+    app.postMessage({type:'open-push'});
+    await app.focus();
+  } else await self.clients.openWindow('/');
+})()));

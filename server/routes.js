@@ -1,3 +1,4 @@
+import {createPush} from './push.js';
 import {groupWorker} from './group-suggestions.js';
 import {sendState} from './state-sync.js';
 import {mountGroups,settlementState} from './group-settlements.js';
@@ -65,7 +66,7 @@ export async function createApi(dataDirectory, options = {}) {
   }
   const event = (user_id, bill_id, message, metadata = {}) => db.insert('events', { ...metadata, id: randomUUID(), user_id, bill_id, message, is_read: false, created_at: now() });
   const offsets=createOffsetService(db,{clock:options.clock});
-  const payments = createRepaymentService(db,mail,event,{clock:options.clock,offset:offsets.apply});
+  const payments = createRepaymentService(db,mail,(id,bill,message,meta)=>event(id,bill,message,{category:'payments',...meta}),{clock:options.clock,offset:offsets.apply});
   async function issueSession(user_id) {
     const token = secret();
     await db.insert('sessions', { id: hash(token), user_id });
@@ -149,6 +150,16 @@ export async function createApi(dataDirectory, options = {}) {
     return reminders.next();
   }}));
   const suggestGroups = groupWorker(db,event,options);
+  const push=createPush(db,options);
+  if(push.enabled) {
+    const onCommit=db.afterCommit, drain=db.drainBackground;
+    db.prepareEvent=push.prepare;
+    db.afterCommit=(written,users)=>{
+      onCommit(written,users);
+      if(written.has('events')) push.schedule();
+    };
+    db.drainBackground=async()=>{await drain(); await push.drain();};
+  }
   api.get('/cron/payment-reviews',async(req,res)=>{
     const key=options.cronSecret??process.env.CRON_SECRET;
     if(!key||req.method!=='GET')return res.status(401).json({error:'Unauthorized'});
@@ -156,6 +167,7 @@ export async function createApi(dataDirectory, options = {}) {
     if(provided.length!==expected.length||!timingSafeEqual(provided,expected))return res.status(401).json({error:'Unauthorized'});
     const result=await payments.runReviews();
     await suggestGroups();
+    push.schedule();
     res.status(result.failed?500:200).json(result);
   });
   api.all('/whatsapp/webhook',express.raw({type:'application/json',limit:'1mb',inflate:false}),async(req,res)=>{
@@ -221,6 +233,7 @@ export async function createApi(dataDirectory, options = {}) {
     res.json(code.startsWith('PD-')?await db.transaction(recover):await recover());
   });
   api.use(requireUser);
+  push.mount(api,limited);
   function visibleBillFilter(userId,outings) {
     return {$or:[{creator_id:userId},{participants:userId,status:{$in:['published','cancelled']}},
       {'data.outingId':{$in:outings.map(o=>o.id)},status:'published'}]};
@@ -304,7 +317,7 @@ export async function createApi(dataDirectory, options = {}) {
   async function activity(userId) {
     // Optional reads run outside the ledger transaction so one outage cannot abort it.
     const [events,emailQueue,link]=await Promise.all([
-      db.many('events',{user_id:userId},{sort:{created_at:-1},limit:200}),
+      db.many('events',{user_id:userId},{projection:{_id:0,push:0},sort:{created_at:-1},limit:200}),
       db.many('email_outbox', { user_id: userId, kind: { $in:emailKinds }, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } }),
       db.one('wa_links',{userId},{projection:{binding:1}}).then(row=>!!row?.binding)
     ].map(optionalRead));
@@ -564,7 +577,7 @@ export async function createApi(dataDirectory, options = {}) {
         for (const key of [...candidates].sort()) await offsets.apply(...pairs.get(key),'bill_published');
       }
       const notices = billAudience(bill).filter(id=>!isGuestId(id)).map(user_id => ({
-        id:randomUUID(), user_id, bill_id:row.id, message:row.direct_debt_key?`Debt recorded: ${bill.title}. Review the balance in Payments.`:`${bill.title}: review your share and repayments.`, is_read:false, created_at:publishedAt
+        id:randomUUID(), user_id, bill_id:row.id, ...(user_id!==userId?{category:'bills'}:{}), message:row.direct_debt_key?`Debt recorded: ${bill.title}. Review the balance in Payments.`:`${bill.title}: review your share and repayments.`, is_read:false, created_at:publishedAt
       }));
       if (notices.length) await db.insertMany('events', notices);
       if(!row.direct_debt_key)await mail.queueBillShares(await db.many('debts', { bill_id: row.id }));
@@ -672,7 +685,7 @@ export async function createApi(dataDirectory, options = {}) {
       });res.status(rejected.statusCode||200).json(rejected);
     }
   });
-  mountChanges(api,{db,validatePublication,knownBillPeople,event,offsets});
+  mountChanges(api,{db,validatePublication,knownBillPeople,event:(id,bill,message)=>event(id,bill,message,{category:'bills'}),offsets});
   api.post('/repayments', async (req,res) => { const result=await payments.report(req.user,req.body); await deliver(); res.status(201).json(result); });
   api.post('/repayments/received', async (req,res) => { const result=await payments.receive(req.user,req.body); await deliver(); res.status(201).json(result); });
   api.post('/repayments/:id/action', async (req,res) => { const result=await payments.decide(req.user,req.params.id,req.body.action,req.body.note); await deliver(); res.json(result); });
@@ -708,7 +721,7 @@ export async function createApi(dataDirectory, options = {}) {
       const changed=await db.update('debts', { id: debt.id, status:debt.status }, { $set: { status: transition.to, note: note || debt.note, updated_at: now() } });
       if(changed.matchedCount!==1)fail('Payment records changed. Refresh and try again.',409);
       const otherId=isDebtor?debt.creditor_id:debt.debtor_id;
-      if(!isGuestId(otherId))await event(otherId,debt.bill_id,`${req.user.name} ${verb}.`);
+      if(!isGuestId(otherId))await event(otherId,debt.bill_id,`${req.user.name} ${verb}.`,{category:'payments'});
       await event(req.user.id, debt.bill_id, `You ${verb.replace('their', 'your')}.`);
       if(action==='accept')await offsets.apply(debt.debtor_id,debt.creditor_id,'debt_accepted');
       const updated = await db.one('debts', { id: debt.id });

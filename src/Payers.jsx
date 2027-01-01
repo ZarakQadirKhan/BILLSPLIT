@@ -52,7 +52,7 @@ export function PayerPicker({ bill, result, people, change, onProfile }) {
       <button type="button" className={multiple ? 'active' : ''} aria-pressed={multiple} onClick={() => update(result.payments.map(p => ({ ...p, personId:p.personId || participants[0]?.id })))}>Multiple people</button>
     </div>
     {!multiple ? <PayerSelect label="Who paid the original bill?" people={participants} value={bill.paidBy} onChange={paidBy=>change({paidBy})}/> : <>
-      <p className="muted">{bill.payments.length} {bill.payments.length === 1 ? 'payer' : 'payers'} selected. Add everyone who contributed, then enter what each paid.</p>
+      <p className="muted">{bill.payments.length} {bill.payments.length === 1 ? 'payer' : 'payers'} selected.</p>
       {result.payments.map((payment, i) => <div className="contribution-row" key={i}>
         <PayerSelect label={`Payer ${i+1}`} value={payment.personId} people={participants.filter(p=>p.id===payment.personId || !bill.payments.some(x=>x.personId===p.id))}
           onChange={personId=>update(bill.payments.map((p,j)=>j===i ? {...p,personId} : p))}/>
@@ -66,8 +66,7 @@ export function PayerPicker({ bill, result, people, change, onProfile }) {
       }}>These payers contributed equally</button>
       <p className={result.paymentDifference ? 'notice' : 'footnote'} role="status">{result.paymentDifference > 0 ? `${money(result.paymentDifference)} still to account for` : result.paymentDifference < 0 ? `${money(-result.paymentDifference)} more than the bill total` : 'Contributions match the bill total.'}</p>
     </>}
-    <small>Each person’s own share is deducted from what they paid. We calculate the remaining transfers.</small>
-    {!receiversReady(result, people) && <p className="notice">Friends receiving money need to join the app first. Payment details are optional.</p>}
+    {!receiversReady(result, people) && <p className="notice">Friends receiving money need to join first.</p>}
     {result.transfers.some(t=>isGuestId(t.creditorId))&&<p className="footnote">Pay guests outside Paisay Dou, then use I’ve paid to record the amount immediately.</p>}
   </div>;
 }

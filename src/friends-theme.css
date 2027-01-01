@@ -349,6 +349,7 @@ h1 {
   padding-inline-start: 35px;
 }
 .participant-actions .button {
+  color: inherit;
   justify-content: center;
   gap: 6px;
   padding-inline: 8px;

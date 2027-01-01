@@ -18,7 +18,7 @@ export default function WhatsAppLink({onLinkChanged}={}){
     }catch(e){setError(e.message);}finally{setBusy(false);}
   }
   const contents=<>
-    {!state?.linked&&<p>Link an approved phone to use Paisay Dou in WhatsApp. Linking and payment reminders are optional.</p>}
+    {!state?.linked&&<p>Link an approved phone. Reminders are optional.</p>}
     {state?.enabled===false&&<p role="status">WhatsApp linking is temporarily unavailable. Ask the organizer to check the connection, then refresh.</p>}
     {state?.linked?<><p>Linked number ending in <strong>{state.linked}</strong>.</p>
       <label className="whatsapp-reminders">

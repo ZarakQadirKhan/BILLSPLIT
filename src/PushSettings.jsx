@@ -188,7 +188,6 @@ export default function PushSettings({ userId, offer = false }) {
         <p>{help[support]}</p>
       ) : prefs ? (
         <>
-          <p>Choose alerts for this device.</p>
           {Object.entries({ ...pushCategories, details: 'Show names and amounts on the lock screen' }).map(
             ([key, label]) => (
               <label key={key}>

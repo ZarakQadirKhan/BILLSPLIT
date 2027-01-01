@@ -12,7 +12,7 @@ export function useAppNavigation(state,flushEditor,setError) {
   function freshBill(route){
     const {user,outings=[]}=latest.current;
     const group=outings.find(o=>o.id===route.outingId);
-    const base=route.kind==='ride'?{...newRideBill(user.id),title:''}:{...newBill(user.id),entryMode:route.kind==='manual'?'manual':'choose'};
+    const base=route.kind==='ride'?{...newRideBill(user.id),title:''}:{...newBill(user.id),entryMode:['manual','quick'].includes(route.kind)?route.kind:'choose'};
     return {...base,_localDraftId:route.id,outingId:group?.id||null};
   }
 

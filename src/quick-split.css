@@ -1,0 +1,22 @@
+.quick-split {max-width:36rem;margin-inline:auto}
+.quick-split .card,.quick-split fieldset {display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.quick-split fieldset {min-width:0;padding:0;margin:0;border:0}
+.quick-heading {display:flex;align-items:center;gap:4px}
+.quick-split .quick-heading button {width:44px;height:44px;justify-content:center;margin-inline-start:-10px}
+.quick-split .participant-actions {max-width:none}
+.quick-split .section-heading {min-height:36px}
+.quick-split .participant-chip.selected {background:var(--paisay-lime);color:var(--paisay-on-lime)}
+.quick-split h1 {font-size:1.65rem;letter-spacing:-.04em}
+.quick-split :is(h1,h2,.section-heading,.participant-actions,.participant-picker,.button) {margin-block:0}
+.quick-split h2 {font-size:1.1rem}
+.quick-split .participant-picker {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.quick-split .participant-picker .participant-chip {padding:7px;gap:6px;min-width:0;max-width:100%;width:100%;overflow-wrap:anywhere}
+.quick-split .participant-chip .avatar {--avatar-size:30px}
+.quick-split .participant-label small {display:block;overflow-wrap:anywhere;font-size:.75rem}
+.quick-split .participant-label {min-width:0;overflow-wrap:anywhere}
+.quick-summary {display:flex;flex-wrap:wrap;gap:6px 12px;padding:14px;border-radius:16px;background:#eee9ff;color:#342273;overflow-wrap:anywhere}
+.quick-summary>strong {width:100%;font-size:1.22rem;font-variant-numeric:tabular-nums}
+.quick-summary>div:has(strong) {display:flex;width:100%;justify-content:space-between;gap:10px}
+.quick-summary>div strong {white-space:nowrap}
+html[data-theme=dark] .quick-summary {background:#342b55;color:#eeeaff}
+@media(max-width:370px){.quick-split .participant-chip .avatar {display:none}}

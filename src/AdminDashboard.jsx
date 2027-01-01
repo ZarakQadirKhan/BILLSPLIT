@@ -64,7 +64,7 @@ function TestNotifications(){
   }
   return <section className="card admin-push-test">
     <h2><BellRing size={21} aria-hidden="true"/>Test push notifications</h2>
-    <p className="muted">Send a test to everyone with phone alerts enabled. Each device gets one notification. No balances change.</p>
+    <p className="muted">Sends one test to every enabled device. No balances change.</p>
     {preview ? <>
       <div className="admin-push-preview" aria-live="polite">
         <strong>{preview.people} {preview.people===1?'person':'people'} · {preview.devices} {preview.devices===1?'device':'devices'}</strong>

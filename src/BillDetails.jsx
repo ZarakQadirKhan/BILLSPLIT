@@ -112,7 +112,7 @@ export default function BillDetails({
                     return <li key={item.id}><strong>{bill.receipts&&bill.receipts[item.receiptIndex].title+' · '}{item.name}</strong>{assigned.map(a=><span key={a.personId}> · {Number(a.quantity.toFixed(6))} × {person(a.personId).name}</span>)}{left>0.000001&&<span> · {Number(left.toFixed(6))} unassigned</span>}</li>;
                   })}
                 </ul>
-                <p>Review or change assignments in the editor before sending. Linked participants will receive their final share on WhatsApp.</p>
+                <p>Review claims before sending. Linked participants get their share on WhatsApp.</p>
                 <button className="button" onClick={onEdit}><Pencil size={16}/> Edit assignments</button>
               </> : <>
                 <p>Choose your friends in the editor and leave the items they’ll claim unassigned.</p>
@@ -340,11 +340,14 @@ export default function BillDetails({
                 .
               </p>
             )}
-            <p className="footnote" hidden={isRide||!!bill.receipts}>
-              Tax uses item shares {bill.tax.basis} discount. {bill.calculationVersion === 2
-                ? "Delivery and tip follow item subtotals. Service and packaging are shared equally."
-                : `Extra fees are split ${bill.chargeSplit === "equal" ? "equally" : "in proportion to food shares"}.` }
-            </p>
+            {!isRide&&!bill.receipts&&<>
+              {result.tax>0&&<p className="footnote">Tax follows item values {bill.tax.basis} discount.</p>}
+              {bill.calculationVersion===2 ? <>
+                {(bill.deliveryCents>0||bill.tipCents>0)&&<p className="footnote">Delivery and tip follow item subtotals.</p>}
+                {bill.serviceCents>0&&<p className="footnote">Service and packaging are shared equally.</p>}
+              </> : (bill.deliveryCents>0||bill.tipCents>0||bill.serviceCents>0)&&
+                <p className="footnote">Extra fees are split {bill.chargeSplit==="equal"?"equally":"in proportion to food shares"}.</p>}
+            </>}
             {bill.adjustmentCents !== 0 && (
               <p className="footnote">
                 Adjustment: {money(bill.adjustmentCents)} —{" "}

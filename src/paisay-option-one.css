@@ -47,67 +47,39 @@
 
 .paisay-home .simple-home {margin-inline:auto; width:100%; grid-template-columns:minmax(0,1fr)}
 .paisay-home .quick-create {
-  grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr));
-  align-items: stretch;
-  gap: 14px;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 12px;
 }
 .paisay-home .quick-create .create-expense {
   display: grid;
   grid-template-columns: minmax(0,1fr) auto;
-  grid-template-rows: auto 1fr;
-  align-items: end;
-  gap: 13px;
-  min-height: 170px;
-  padding: 20px;
-  border-radius: 22px;
+  align-items: center;
+  gap: 10px;
+  padding: 15px;
+  border-radius: 20px;
+  min-height: 108px;
 }
+.paisay-home .quick-create .create-expense > svg {display:block}
 .paisay-home .quick-create .create-expense > svg:first-child {
-  grid-column: 1 / -1;
-  display: block;
-  width: 43px;
-  height: 43px;
-  border-radius: 13px;
+  width: 36px;
+  height: 36px;
+  padding: 6px;
+  border-radius: 12px;
+  background: #ffffff42;
 }
-.paisay-home .quick-create .create-expense > svg:last-child {
-  display: block;
-  width: 42px;
-  height: 42px;
-  padding: 9px;
-  background: var(--paisay-lime);
-  color: var(--paisay-on-lime);
-  border-radius: 14px;
-}
+.paisay-home .quick-create .create-expense > svg:last-child {grid-area:1/2}
+.paisay-home .quick-create .create-expense > span {grid-column:1/-1;overflow-wrap:anywhere}
+.paisay-home .quick-create strong {font-size:clamp(1rem,4.4vw,1.35rem);letter-spacing:-.035em;line-height:1.18}
+.paisay-home .quick-create small {margin-top:4px;font-size:.8rem;line-height:1.25;opacity:1;color:inherit}
+.paisay-home .quick-create .create-quick {background:var(--paisay-lime);color:var(--paisay-on-lime)}
+.paisay-home .quick-create .create-quick:hover {background:var(--paisay-lime);filter:brightness(.96)}
 .paisay-home .quick-create .create-food { background: var(--paisay-indigo); color: white; }
 .paisay-home .quick-create .create-food:hover { background: #321bbe; }
 .paisay-home .quick-create .create-ride { background: var(--paisay-mint); color: #123f34; }
 .paisay-home .quick-create .create-ride:hover { background: #b7ecd3; }
-.paisay-home .create-food strong { font-size: clamp(1.65rem, 5vw, 2.35rem); letter-spacing: -.055em; line-height: 1.04; }
 .paisay-home .quick-create .create-debt { background: var(--paisay-peach); color: #763814; }
 .paisay-home .quick-create .create-debt:hover { filter: brightness(.96); }
 html[data-theme="dark"] .paisay-home .quick-create .create-debt { color: #ffccac; }
-.paisay-home .quick-create .create-expense:not(.create-food) {
-  grid-template-columns: 1fr auto;
-  grid-template-rows: auto 1fr;
-  align-items: center;
-}
-.paisay-home .quick-create .create-expense:not(.create-food) > svg:first-child {
-  grid-column: 1;
-  background: #ffffff42;
-}
-.paisay-home .quick-create .create-expense:not(.create-food) > svg:last-child {
-  grid-area: 1 / 2;
-  background: none;
-  color: inherit;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-}
-.paisay-home .create-expense:not(.create-food) > span {
-  grid-column: 1 / -1;
-  align-self: end;
-}
-.paisay-home .create-expense:not(.create-food) strong { font-size: clamp(1rem, 4.4vw, 1.4rem); letter-spacing: -.035em; line-height: 1.18; }
-.paisay-home .quick-create small { margin-top: .32rem; font-size: .91rem; opacity: 1; }
 .paisay-home .simple-totals {
   grid-template-columns: repeat(2,minmax(0,1fr));
   gap: 0;
@@ -176,14 +148,10 @@ html[data-theme="dark"] .paisay-home .simple-totals { background: #211e35; }
 
 @media (max-width: 720px) {
   .paisay-home .quick-create { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
-  .paisay-home .quick-create .create-food { grid-column: 1 / -1; min-height: 160px; }
-  .paisay-home .quick-create .create-expense:not(.create-food) { min-height: 128px; padding: 15px; gap: 12px 2px; }
-  .paisay-home .quick-create .create-expense:not(.create-food) > svg:first-child { width: 36px; height: 36px; padding: 6px; }
-  .paisay-home .create-expense:not(.create-food) small { font-size: .83rem; }
   .paisay-food .mobile-editor-action .bill-dock-total strong { font-size: clamp(.9rem, 4vw, 1.15rem); }
 }
 @media (max-width: 380px) {
-  .paisay-home .quick-create .create-expense:not(.create-food) { padding-inline: 12px; }
+  .paisay-home .quick-create .create-expense { padding-inline: 12px; }
   .paisay-home .topbar { gap: 4px; padding-inline: 10px; }
   .paisay-home .topbar .top-actions { gap: 2px; }
   .paisay-food .mobile-editor-action .bill-dock-total > svg { display: none; }

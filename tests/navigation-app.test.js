@@ -6,7 +6,7 @@ import {IDBFactory} from 'fake-indexeddb';
 import {createServer} from 'vite';
 import {newBill} from '../shared/calculations.js';
 
-test('native Back saves manual, scan and ride drafts; failed writes restore the editor and allow retry',async()=>{
+test('native Back saves manual, scan, Quick Split and ride drafts; failed writes restore the editor and allow retry',async()=>{
   const dom=new JSDOM('<!DOCTYPE html><html><body></body></html>',{url:'http://localhost/',pretendToBeVisual:true});
   const win=dom.window;
   Object.assign(globalThis,{window:win,document:win.document,HTMLElement:win.HTMLElement,history:win.history,
@@ -110,9 +110,9 @@ test('native Back saves manual, scan and ride drafts; failed writes restore the 
       await screen.findByRole('button',{name:'Back to your space'});
       await go(-1);await screen.findByRole('button',{name:homeButton});await noDrafts();
     }
-    for(const mode of ['manual','ride']){
-      click(mode==='ride'?/^inDrive ride/:homeButton);
-      if(mode!=='ride')click(mode==='manual'?'Enter manually':'Scan a receipt');
+    for(const mode of ['manual','ride','quick']){
+      click(mode==='quick'?/^Quick Split/:mode==='ride'?/^inDrive ride/:homeButton);
+      if(mode==='manual')click('Enter manually');
       const entry=history.state, label=mode==='ride'?'Ride name':'Bill name';
       if(mode==='manual'){
         store.saveDraft=async()=>{throw Error('Storage full');};

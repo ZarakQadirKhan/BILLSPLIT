@@ -5,7 +5,7 @@ export default function ReceiptQuestions({bill,onChange,onItemChange}) {
   const missing=bill.items.filter(i=>i.priceMissing);
   if(!missing.length)return null;
   return <section className="card receipt-questions" aria-label="Receipt questions">
-    <h2>A quick check</h2><p className="muted">Help us finish the details the receipt couldn’t confirm.</p>
+    <h2>Check receipt details</h2>
     {missing.map(item=><MissingPrice key={item.id} item={item} onChange={patch=>onItemChange(item.id,patch)}/>)}
   </section>;
 }

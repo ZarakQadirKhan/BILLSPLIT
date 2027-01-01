@@ -105,7 +105,7 @@ export function Empty({ icon: Icon = Receipt, title, text, children }) {
         <Icon size={27} />
       </span>
       <h3>{title}</h3>
-      <p>{text}</p>
+      {text&&<p>{text}</p>}
       {children}
     </div>
   );
@@ -184,7 +184,7 @@ export function Onboarding({ invite, onSubmit }) {
       <div className="join-banner">
         <div aria-hidden="true"><Wallet size={30}/><b>$</b></div>
         <h1>{recover?'Welcome back.':invite?invite.invitedBy+' saved you a seat.':'Let’s split the bill.'}</h1>
-        <p>{recover?'Enter your private code to restore your profile.':'Share a meal, split a ride or keep track of who owes what.'}</p>
+        {recover&&<p>Enter your private code to restore your profile.</p>}
       </div>
       <form
         onSubmit={async (e) => {
@@ -352,7 +352,7 @@ export function Profile({ user, emailDelivery, onClose, onSave, onRecovery, onUp
       <Appearance/>
       <details className="optional-fields">
         <summary>Remembered names</summary>
-        <p>When you resolve an uncertain spelling, Paisay Dou can remember your choice for voice bills and WhatsApp. Clearing these choices keeps your friends, guests and bills.</p>
+        <p>Remember name matches for voice bills and WhatsApp. Clearing matches keeps friends, guests and bills.</p>
         <button type="button" className="button" disabled={busy} onClick={async()=>{
           if(!window.confirm('Forget all saved name matches?'))return;
           setBusy(true);
@@ -464,9 +464,9 @@ export function PaymentModal({ modal, person, bills=[], onClose, onSubmit, onCop
     <div className="payment-amount">{money(recording?maximum:amountCents)}</div>
     {recording&&candidates.length>1&&<fieldset className="payment-selection"><legend>Which bills does this transfer cover?</legend>{candidates.map(d=><label className="checkbox-label" key={d.id}><input type="checkbox" checked={selected.includes(d.id)} onChange={()=>{const next=selected.includes(d.id)?selected.filter(x=>x!==d.id):[...selected,d.id];setSelected(next);setAmount(candidates.filter(x=>next.includes(x.id)).reduce((sum,x)=>sum+payableAmount(x),0));}}/>{d.billTitle||'Shared bill'} · {money(payableAmount(d))}</label>)}<small>Partial amounts cover selected bills in the order listed.</small></fieldset>}
     {received && other.guest && <p>Record how much {other.name} paid {person(modal.debt.creditor_id).name} outside the app.</p>}
-    {received && !other.guest && <p className="muted">Confirm only money you have received from {other.name}. This immediately updates both balances; no further approval is needed. Amounts already awaiting approval are separate—use Confirm received for those.</p>}
-    {confirm && <><p className="muted">{other.name} says they paid you. Check your bank, wallet or cash before confirming. Both of you will then see this as paid.</p>{modal.debt.reference && <p className="muted">Their reference: {modal.debt.reference}</p>}</>}
-    {!recording && !confirm && <p className="muted">Explain what needs checking. The other person will see your note.</p>}
+    {received && !other.guest && <p className="muted">Record only money received from {other.name}. Both balances update immediately. Use Confirm received for pending payments.</p>}
+    {confirm && <><p className="muted">{other.name} says they paid you. Check your bank, wallet or cash before confirming.</p>{modal.debt.reference && <p className="muted">Their reference: {modal.debt.reference}</p>}</>}
+    {!recording && !confirm && <p className="muted">The other person will see your note.</p>}
     <form onSubmit={async e => { e.preventDefault(); if (busy) return; if(recording&&(!Number.isSafeInteger(amountCents)||amountCents<=0||amountCents>maximum)){setError('Enter an amount greater than zero, up to the selected balance.');return;} setBusy(true); setError(''); try { await onSubmit({ reference, note, amountCents, debtIds:candidates.filter(d=>selected.includes(d.id)).map(d=>d.id), requestId }); } catch(e) { setError(e.message); } finally { setBusy(false); } }}>
       {recording&&<label>{received?(other.guest?"Amount received":"How much did you receive?"):"How much did you actually pay?"}<MoneyInput aria-label={received?"Amount received":"Amount you paid"} value={amountCents} onChange={setAmount}/><small>{received?"You can record a partial payment.":"You can pay part of the balance."} {money(Math.max(0,maximum-amountCents))} will still need payment; {money(amountCents)} {received||payingGuest?"will be marked paid immediately.":"will await confirmation."}</small></label>}
       {payingGuest ? <p className="muted">Pay {other.name} outside Paisay Dou, then record the amount here.</p> : paid && <div className="payment-destination"><p className="muted">Transfer outside this app using these details.</p><pre>{other.paymentDetails || 'Ask ' + other.name + ' for their payment details.'}</pre>{other.paymentDetails && onCopy && <button type="button" className="button" onClick={() => onCopy(other.paymentDetails)}><Copy size={16}/> Copy payment details</button>}<p className="muted">Once paid, tap below. {other.name} can review your report. Eligible reports automatically confirm after seven days unless rejected.</p></div>}

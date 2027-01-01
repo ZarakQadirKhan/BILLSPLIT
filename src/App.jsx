@@ -10,7 +10,7 @@ import './workflow.css';
 import BillChanges,{TransferInbox} from './BillChanges.jsx';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  House,
+  House, Equal, ShieldCheck,
   Plus,
   Receipt,
   Users,
@@ -18,13 +18,11 @@ import {
   LayoutDashboard,
   Menu,
   Check,
-  CheckCheck,
   X,
   ChevronRight,
   Copy,
   AlertCircle,
   Loader2,
-  ShieldCheck,
   Utensils,
   Car,
   MapPin,
@@ -54,6 +52,7 @@ import {queueGuest,syncGuests,withLocalGuests} from './offline/guests.js';
 import {guestViews,warmProfilePhotos} from './Avatar.jsx';
 import {offlineStore} from './offline/storage.js';
 import AdminDashboard from './AdminDashboard.jsx';
+import QuickSplit from "./QuickSplit.jsx";
 import BillEditor from "./BillEditor.jsx";
 import BillDetails from "./BillDetails.jsx";
 import RideEditor from "./RideEditor.jsx";
@@ -397,7 +396,7 @@ export default function App({voiceServices}={}) {
       replace:!!original._localDraftId,voice:{review,notes:review?[]:patch.questions},
     });
   }
-  const Editor = editor?.kind === "ride" ? RideEditor : BillEditor;
+  const Editor = editor?.kind === "ride" ? RideEditor : editor?.entryMode==="quick" ? QuickSplit : BillEditor;
   const navigate = (target,tab) => {
     nav.open(target==='payments' ? {screen:target,tab:tab || (route.screen==='payments' ? paymentTab : 'owe')} : {screen:target});
     setFilter("all");
@@ -628,31 +627,7 @@ export default function App({voiceServices}={}) {
               </button>
             </div>
           )}
-          {user&&!loading&&!modal&&!signupRecovery&&!connection.offline&&route.screen==='overview'&&!route.correctDraftId&&
-            <PushSettings key={user.id} userId={user.id} offer/>}
           {user&&!loading&&!editor&&!outing&&<TransferInbox state={state} refresh={refresh} offline={connection.offline}/>}
-          {user&&!loading&&!editor&&!detail&&!outing&&view!=="bills"&&homeDrafts.length>0&&<section className="resume-drafts">
-            <strong>Saved drafts</strong>
-            {homeDrafts.map(d=>{
-              const title=d.bill.title||'untitled bill';
-              const remote=bills.find(b=>b.id===(d.bill.id||d.id));
-              const needsConnection=connection.offline&&!!(d.bill.id||remote);
-              return <div className="draft-row" key={d.id}>
-                <strong className="draft-title">{title}</strong>
-                <div className="draft-actions">
-                  <button className="button" aria-label={'Continue '+title} onClick={()=>{
-                    if(remote?.status==='published'){void deleteDeviceDraft(user.id,d.id);openBill(remote.id);return;}
-                    nav.openEditor(!d.bill.id&&remote?.creatorId===user.id?{...d.bill,id:remote.id,version:1}:d.bill);
-                  }}>Continue</button>
-                  {!d.bill.receipts&&route.screen==='overview'&&!connection.offline&&<button className="text-button" aria-label={'Use microphone for '+title}
-                    onClick={()=>nav.open({screen:'overview',correctDraftId:d.id})}>Add more by voice</button>}
-                  <button className="text-button draft-discard" disabled={needsConnection||discarding!==null}
-                    onClick={()=>discardDraft(d,remote)}>{discarding===d.id?'Discarding…':'Discard'}</button>
-                </div>
-                {needsConnection&&<small>Connect to discard this saved draft.</small>}
-              </div>;
-            })}
-          </section>}
           {loading ? (
             <div className="loading">
               <Loader2 className="spin" /> Opening your tab…
@@ -790,16 +765,40 @@ export default function App({voiceServices}={}) {
                   onReturn={()=>nav.openEditor(correction,{replace:true})} onResult={openVoiceResult} onDebt={debt=>setModal({type:'recordDebt',debt})} {...voiceServices}/>}
               {route.screen==='overview' && route.correctDraftId && !correction &&
                 <button className="text-button" onClick={()=>nav.open({screen:'overview'},{replace:true})}>Back to Home</button>}
+          {route.screen==="overview"&&homeDrafts.length>0&&<section className="resume-drafts">
+            <strong>Saved drafts</strong>
+            {homeDrafts.map(d=>{
+              const title=d.bill.title||'untitled bill';
+              const remote=bills.find(b=>b.id===(d.bill.id||d.id));
+              const needsConnection=connection.offline&&!!(d.bill.id||remote);
+              return <div className="draft-row" key={d.id}>
+                <strong className="draft-title">{title}</strong>
+                <div className="draft-actions">
+                  <button className="button" aria-label={'Continue '+title} onClick={()=>{
+                    if(remote?.status==='published'){void deleteDeviceDraft(user.id,d.id);openBill(remote.id);return;}
+                    nav.openEditor(!d.bill.id&&remote?.creatorId===user.id?{...d.bill,id:remote.id,version:1}:d.bill);
+                  }}>Continue</button>
+                  {!d.bill.receipts&&route.screen==='overview'&&!connection.offline&&<button className="text-button" aria-label={'Use microphone for '+title}
+                    onClick={()=>nav.open({screen:'overview',correctDraftId:d.id})}>Add more by voice</button>}
+                  <button className="text-button draft-discard" disabled={needsConnection||discarding!==null}
+                    onClick={()=>discardDraft(d,remote)}>{discarding===d.id?'Discarding…':'Discard'}</button>
+                </div>
+                {needsConnection&&<small>Connect to discard this saved draft.</small>}
+              </div>;
+            })}
+          </section>}
+          {!modal&&!signupRecovery&&!connection.offline&&route.screen==='overview'&&!route.correctDraftId&&
+            <PushSettings key={user.id} userId={user.id} offer/>}
               {view === "bills" && billSection==='bills' && (
                 <BillHistory bills={bills} debts={debts} localDrafts={localDrafts} person={person} user={user}
                   filter={filter} setFilter={setFilter} search={search} setSearch={setSearch}
                   onOpen={openBill} onResume={bill=>nav.openEditor(bill)} onCreate={startBill}/>
               )}
               {view==='payments'&&paymentTab==='owed'&&!user.paymentDetails&&!connection.offline&&owed>0&&
-                <button className="text-button profile-hint" onClick={()=>setModal({type:'profile'})}>Add transfer details so friends know where to pay you</button>}
+                <button className="text-button profile-hint" onClick={()=>setModal({type:'profile'})}>Add transfer details</button>}
               {view === "friends" && (
                 <>
-                {!user.photoVersion&&!connection.offline&&<button className="text-button profile-hint" onClick={()=>setModal({type:'profile'})}>Add a photo so friends can recognize you</button>}
+                {!user.photoVersion&&!connection.offline&&<button className="text-button profile-hint" onClick={()=>setModal({type:'profile'})}>Add a profile photo</button>}
                 <FriendRequests visiblePeople={people} offline={connection.offline} requests={state.friendRequests} userId={user.id} onChanged={refresh}/>
                 {ownGuests.length>0&&<section className="card">
                   <div className="section-heading"><h2>Guests</h2></div>
@@ -815,7 +814,6 @@ export default function App({voiceServices}={}) {
                   </div>
                   {connection.offline&&<p className="footnote">Connect to delete a guest.</p>}
                 </section>}
-                <Scoreboard rows={state.scoreboard} people={people} userId={user.id}/>
                 <div className="friends-grid">
                   {people
                     .filter((p) => p.id !== user.id)
@@ -859,38 +857,16 @@ export default function App({voiceServices}={}) {
                             >
                               <Copy size={16} /> Get invitation link
                             </button>
-                          ) : (
-                            <span className="friend-joined">
-                              <CheckCheck size={17} /> Ready for the next shared
-                              meal
-                            </span>
-                          )}
+                          ) : null}
                         </section>
                       );
                     })}
-                  <button
-                    className="add-friend-card"
-                    disabled={connection.offline} title={connection.offline?"Connect to add friends":undefined} onClick={() => setModal({ type: "addFriend" })}
-                  >
-                    <span>
-                      <Plus size={25} />
-                    </span>
-                    <h3>Bring a friend</h3>
-                    <p>Find your friends and send a request.</p>
-                  </button>
                 </div>
+                <Scoreboard rows={state.scoreboard} people={people} userId={user.id}/>
                 </>
               )}
             </>
           )}
-          <footer className="page-footer">
-            <span>
-              Paisay dou $ <span>·</span> Good friends. Clear tabs.
-            </span>
-            <span>
-              <ShieldCheck size={13} /> No payment gateway
-            </span>
-          </footer>
         </main>
         {editor && editor.kind!=='ride' && <div className="bill-dock-host" ref={setDockHost}/>}
       </div>
@@ -903,6 +879,11 @@ export default function App({voiceServices}={}) {
       {modal?.type === "billType" && (
         <Modal title="What are we splitting?" onClose={() => setModal(null)}>
           <div className="bill-type-options">
+            <button onClick={()=>startSelectedBill('quick')}>
+              <span className="scan-icon"><Equal size={25}/></span>
+              <span><strong>Quick Split</strong><small>Divide one total equally</small></span>
+              <ChevronRight size={18}/>
+            </button>
             <button onClick={() => startSelectedBill("food")}>
               <span className="scan-icon">
                 <Utensils size={25} />

@@ -1,6 +1,6 @@
 import TransferDetails from './TransferDetails.jsx';
 import React, { useState } from 'react';
-import { ArrowRight, ArrowUpRight, ArrowDownLeft, CheckCheck, Hourglass, History, ChevronDown, ChevronRight, Receipt, Car, ArrowLeftRight } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ArrowDownLeft, CheckCheck, Hourglass, History, ChevronDown, ChevronRight, Receipt, Equal, Car, ArrowLeftRight } from 'lucide-react';
 import { calculate,money } from '../shared/calculations.js';
 import { payableAmount, pendingAmount, externalConfirmedAmount, mutualOffsetAmount, repaymentCard } from '../shared/payments.js';
 import OffsetHistory, {OffsetSummary} from './SmartOffset.jsx';
@@ -46,18 +46,21 @@ export default function HomeOverview({ onMore,plan,onReviewPlan,onQuickPaid,onRe
       <button className="create-expense create-food" onClick={()=>onCreate('food')}>
         <Receipt size={26} aria-hidden="true"/><span><strong>Split a bill</strong><small>Scan or enter items</small></span><ArrowRight size={20} aria-hidden="true"/>
       </button>
+      <button className="create-expense create-quick" onClick={()=>onCreate('quick')}>
+        <Equal size={26} aria-hidden="true"/><span><strong>Quick Split</strong><small>Divide equally</small></span><ArrowRight size={20} aria-hidden="true"/>
+      </button>
       <button className="create-expense create-ride" onClick={()=>onCreate('ride')}>
-        <Car size={26} aria-hidden="true"/><span><strong>inDrive ride</strong><small>Split the fare</small></span><ArrowRight size={20} aria-hidden="true"/>
+        <Car size={26} aria-hidden="true"/><span><strong>inDrive ride</strong></span><ArrowRight size={20} aria-hidden="true"/>
       </button>
       <button className="create-expense create-debt" disabled={offline} onClick={onRecordDebt}>
-        <ArrowLeftRight size={26} aria-hidden="true"/><span><strong>Record a debt</strong><small>{offline?'Connect to record':'Log an IOU'}</small></span><ArrowRight size={20} aria-hidden="true"/>
+        <ArrowLeftRight size={26} aria-hidden="true"/><span><strong>Record a debt</strong>{offline&&<small>Connect to record</small>}</span><ArrowRight size={20} aria-hidden="true"/>
       </button>
     </div>
     <div className="simple-totals">
       <button aria-describedby={captionId} onClick={()=>onPayments('owe')}><span><ArrowUpRight size={18}/> You owe</span><strong>{money(outgoing)}</strong></button>
       <button aria-describedby={captionId} onClick={()=>onPayments('owed')}><span><ArrowDownLeft size={18}/> Owed to you</span><strong>{money(incoming)}</strong></button>
     </div>
-    <small id={captionId} className="balance-caption">Balances exclude payments awaiting confirmation.</small>
+    <small id={captionId} hidden={!pending.length} className="balance-caption">Balances exclude payments awaiting confirmation.</small>
     </>}
     {paymentsPage && <>
     <section className="payment-list-card">
@@ -164,7 +167,7 @@ export function GroupedBalances(props) {
     if(!groups.has(other))groups.set(other,[]); groups.get(other).push(d);
   }
   if(!groups.size&&sending.length&&!incoming)return null;
-  if(!groups.size)return <Empty icon={CheckCheck} title={incoming?'No outstanding payments here':'Nothing to pay'} text="Payments awaiting approval are shown separately."/>;
+  if(!groups.size)return <Empty icon={CheckCheck} title={incoming?'No outstanding payments here':'Nothing to pay'}/>;
   return <div className="balance-list">{[...groups].map(([other,rows])=>
     <FriendBalance key={other} {...props} other={other} rows={rows} incoming={incoming} busy={props.offline||sending.length>0}/>
   )}</div>;
@@ -188,7 +191,7 @@ function FriendBalance({other,rows,compact,busy,onQuickPaid,debts,user,person,bi
         </summary>
         {rows.map(d=><button className="balance-row payment-bill-row" key={d.id} onClick={()=>onOpen(d.bill_id)}><span>{bills.find(b=>b.id===d.bill_id)?.title||'Shared bill'}<GuestShare debt={d} bills={bills}/></span><strong className="payment-row-total">{money(payableAmount(d))}</strong><ChevronRight size={15} aria-hidden="true"/></button>)}</details>
       {onOffsets&&debts.some(d=>d.debtor_id===user.id&&d.creditor_id===other&&mutualOffsetAmount(d)>0)&&<p className="offset-note">{money(debts.filter(d=>d.debtor_id===user.id&&d.creditor_id===other).reduce((s,d)=>s+mutualOffsetAmount(d),0))} automatically cleared against what you owed {person(other).name}. <button className="text-button" onClick={()=>onOffsets({friend:other})}>View breakdown</button></p>}
-      {rows.some(d => d.last_rejected_at) && <p className="notice">A payment wasn’t confirmed. The unpaid amount is back here; its original clock continues.</p>}
+      {rows.some(d => d.last_rejected_at) && <p className="notice">Payment declined. The unpaid amount is due again.</p>}
       {!incoming&&!offline&&<TransferDetails person={otherPerson}/>}
       {incoming?onReceived&&<button className="button primary" disabled={offline} onClick={()=>onReceived(group)}>Mark as paid</button>:
         selecting?<BillPicker rows={rows} bills={bills} name={otherPerson.name} busy={busy}
@@ -221,7 +224,7 @@ export function ReviewDeadline({deadline}){
 }
 export function BalanceList({onReopen,debts,user,person,filter,bills,onOpen,onPaid,onConfirm,onReject,paidHistory=false,pendingHistory=false,offline=false}) {
   const relevant=debts.filter(d=>(d.debtor_id===user.id||d.creditor_id===user.id)&&(filter==='all'||filter==='owe'&&d.debtor_id===user.id||filter==='owed'&&d.creditor_id===user.id));
-  if(!relevant.length)return <Empty icon={CheckCheck} title={paidHistory?'No external payments yet':pendingHistory?'Nothing awaiting confirmation':filter==='owe'?'Nothing to pay':'No outstanding payments here'} text={paidHistory?'Confirmed bank, wallet or cash payments appear here.':'Your payment updates will appear here.'}/>;
+  if(!relevant.length)return <Empty icon={CheckCheck} title={paidHistory?'No external payments yet':pendingHistory?'Nothing awaiting confirmation':filter==='owe'?'Nothing to pay':'No outstanding payments here'} text={paidHistory?'Confirmed bank, wallet or cash payments appear here.':null}/>;
   return <div className="balance-list">{relevant.map((d,i)=>{
     const incoming=d.creditor_id===user.id,other=person(incoming?d.debtor_id:d.creditor_id);
     const amount=d.repaymentId?d.amount:paidHistory?externalConfirmedAmount(d):d.status==='marked_paid'?pendingAmount(d):payableAmount(d);

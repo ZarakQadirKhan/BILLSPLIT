@@ -29,7 +29,7 @@ export default function OffsetHistory({user,person,onBill,friend,debt,offsetId})
   const path=offsetId?`/offsets/${encodeURIComponent(offsetId)}`:`/offsets?${query}`;
   useEffect(()=>{let active=true;setLoading(true);setError('');request(path).then(data=>{if(active)setPage(offsetId?{items:[data],nextCursor:null}:data);}).catch(e=>{if(active)setError(e.message);}).finally(()=>{if(active)setLoading(false);});return()=>{active=false;};},[path,offsetId]);
   async function more(){setLoading(true);setError('');try{const data=await request(`${path}&before=${encodeURIComponent(page.nextCursor)}`);setPage(p=>({items:[...p.items,...data.items],nextCursor:data.nextCursor}));}catch(e){setError(e.message);}finally{setLoading(false);}}
-  return <div className="offset-history"><p className="muted">Mutual debts settled automatically, across bills and outings. Original bills stay unchanged. No money was transferred.</p>
+  return <div className="offset-history"><p className="muted">Mutual debts cancel automatically. Bills stay unchanged. No money was transferred.</p>
     {error&&<p role="alert" className="notice error">{error}</p>}
     {!loading&&!error&&!page.items.length&&<p>No Smart Offset settlements yet.</p>}
     {page.items.map(row=>{const friendId=row.user_a_id===user.id?row.user_b_id:row.user_a_id,friendName=person(friendId).name;return <article className="offset-record" key={row.id}>

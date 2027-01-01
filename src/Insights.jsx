@@ -174,7 +174,6 @@ function SearchResults({ state, people, person, onBill, open, q, events, renderU
   );
   return (
     <div className="insights">
-      <small>Try “unpaid”, “inDrive” or “last Friday”.</small>
       {!updates.length && !contacts.length && !bills.length && !payments.length && (
         <p>No matches. Try a shorter search.</p>
       )}

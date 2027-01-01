@@ -51,7 +51,6 @@ export default function FindFriends({ requests, userId, onChanged, onClose, visi
   const search = query.trim().toLocaleLowerCase().replace(/^@/, '');
   const filtered = people.filter(p => `${p.name} ${p.username || ''}`.toLocaleLowerCase().includes(search));
   return <Modal title="Find friends" onClose={onClose}>
-    <p className="muted">Everyone who has joined appears below. Send a request here; they accept it in the app.</p>
     <label>Search names or usernames<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Start typing a friend’s name" autoComplete="off"/></label>
     {notice && <p className="notice" role="status">{notice}</p>}
     {error && <p className="notice error" role="alert">{error}<button className="text-button" onClick={() => setReload(n => n + 1)}>Try again</button></p>}
@@ -63,7 +62,7 @@ export default function FindFriends({ requests, userId, onChanged, onClose, visi
         <div className="friend-request-person"><strong>{person.name}</strong><small>@{person.username}</small></div>
         {person.relationship === 'none' ? <button className="button primary" disabled={!!busy} onClick={() => send(person)} aria-label={`Send request to ${person.name}`}>{busy === person.id ? 'Sending…' : 'Add friend'}</button> : <span className="badge">{{ friends: 'Friends', sent: 'Request sent', received: 'Accept above' }[person.relationship]}</span>}
       </div>)}</div>
-      {!filtered.length && <p className="notice">No matching people. Your friend needs to join the app before you can send a request.</p>}
+      {!filtered.length && <p className="notice">No matching people. Friends must join first.</p>}
     </>}
   </Modal>;
 }

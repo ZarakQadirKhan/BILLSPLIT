@@ -73,9 +73,7 @@ export default function GroupSettlements({
           {pending.length ? " · " + pending.length + " pending" : ""}
         </summary>}
         {!planId && <p>
-          Reduce transfers across bills and loans. Choose 3–10 mutual friends
-          including yourself. Each person sees their own changes and must
-          approve within 24 hours.
+          Reduce transfers for 3–10 mutual friends including you. Everyone must approve within 24 hours.
         </p>}
         {error && <p role="alert">{error}</p>}
         {plans.map((p) => (

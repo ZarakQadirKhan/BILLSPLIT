@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import {JSDOM} from 'jsdom';
+import {createServer} from 'vite';
+import {calculate,newBill,validateBill} from '../shared/calculations.js';
+import {IDBFactory} from 'fake-indexeddb';
+
+test('Quick Split previews, changes payer, preserves paisas and queues one ordinary bill',async()=>{
+  const dom=new JSDOM('<body></body>',{url:'http://localhost',pretendToBeVisual:true});
+  const win=dom.window;
+  Object.assign(globalThis,{indexedDB:new IDBFactory(),window:win,document:win.document,HTMLElement:win.HTMLElement,localStorage:win.localStorage,IS_REACT_ACT_ENVIRONMENT:true});
+  Object.defineProperty(globalThis,'navigator',{value:win.navigator,configurable:true});
+  const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
+  const {render,screen,fireEvent,cleanup,waitFor,within}=await import('@testing-library/react');
+  try{
+    const {default:QuickSplit}=await vite.ssrLoadModule('/src/QuickSplit.jsx');
+    const {enqueue}=await vite.ssrLoadModule('/src/offline/outbox.js');
+    const {offlineStore}=await vite.ssrLoadModule('/src/offline/storage.js');
+    const people=['Zarak','Emaan','Fatima','Sara','Ayesha','Ali'].map(name=>({id:name,name,claimed:true}));
+    const user=people[0],sent=[];
+    let saved=false;
+    render(React.createElement(QuickSplit,{user,people,initial:{...newBill(user.id),entryMode:'quick'},offline:true,
+      onPersist:async(bill,publish)=>{sent.push({bill,publish});await enqueue(user.id,bill);return {_queued:true};},onSaved:r=>{saved=r._queued;}}));
+    const input=(name,value)=>fireEvent.change(screen.getByLabelText(name),{target:{value}});
+    const pick=name=>fireEvent.click(within(document.querySelector('.participant-picker')).getByRole('button',{name}));
+    const send=screen.getByRole('button',{name:'Confirm & send when online'});
+    input('Bill name','Dinner at Arcadian');
+    input('Total paid','6000');
+    assert.equal(send.disabled,true);
+    input('Search friends','Ali');
+    pick('Ali');pick('Ali');
+    pick('Emaan');pick('Fatima');
+    assert.ok(screen.getByText('Rs 2,000.00 each'));
+    assert.ok(screen.getByText('You · paid'));
+    fireEvent.click(screen.getByLabelText('Paid by'));
+    fireEvent.click(within(document.querySelector('.payer-person-options')).getByRole('button',{name:/Fatima/}));
+    assert.ok(screen.getByText('Fatima · paid'));
+    pick('Fatima');pick('Fatima');
+    assert.ok(screen.getByText('You · paid'));
+    input('Total paid','6000.01');
+    assert.ok(screen.getByText('Rs 2,000.01'));
+    fireEvent.click(send);fireEvent.click(send);
+    await waitFor(()=>assert.equal(saved,true));
+    assert.equal(sent.length,1);
+    assert.ok(sent[0].publish);
+    const queued=await offlineStore.list('outbox',user.id);
+    assert.equal(queued.length,1);
+    const bill=queued[0].payload.bill;
+    assert.equal(bill.title,'Dinner at Arcadian');
+    assert.equal(bill.kind,'food');
+    validateBill(bill);
+    const result=calculate(bill);
+    assert.ok(result.complete);
+    assert.equal(result.total,600001);
+    assert.equal(result.transfers.length,2);
+    assert.ok(result.transfers.every(t=>t.creditorId===user.id));
+    assert.equal(Object.values(result.shares).reduce((n,s)=>n+s.total,0),600001);
+  }finally{cleanup();await vite.close();win.close();}
+});

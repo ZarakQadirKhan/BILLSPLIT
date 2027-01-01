@@ -48,7 +48,7 @@ function Practice({back,start}){
   return <Modal title="Try a practice bill" className="first-steps" onClose={back}>
     <small>Step {stage+1} of 3 · Practice only. Nothing is saved or sent.</small>
     {stage===0&&<>
-      <p>Start with a receipt photo or enter your items manually. After a scan, check each price and enter the tax, even if it’s zero.</p>
+      <p>Scan or type items. Check prices and enter tax, even if it’s zero.</p>
       <button className="button primary full" onClick={()=>setStage(1)}><ScanLine size={20}/>Scan sample receipt</button>
     </>}
     {stage>0&&<div className="practice-receipt">
@@ -78,13 +78,12 @@ export default function FirstSteps({state,offline,refresh,close,start}){
   const back=()=>setStep('menu');
   if(step==='friend')return <FindFriends visiblePeople={people} userId={user.id} requests={friendRequests} onChanged={refresh} onClose={back}/>;
   if(step==='photo')return <Modal title="Add a profile picture" className="first-steps" onClose={back}>
-    <p>Choose a photo and adjust the crop so friends can recognize you.</p>
     <ProfilePhotoEditor person={user} path="/profile/photo" onSaved={async()=>{await refresh();back();}}/>
     <button className="text-button" onClick={back}>Back to setup</button>
   </Modal>;
   if(step==='practice')return <Practice back={back} start={start}/>;
   if(step==='voice')return <Modal title="Speak a bill" className="first-steps" onClose={back}>
-    <p>On Home, tap the mic to review voice processing. If you agree, hold it while speaking Urdu, English or both. Release to prepare your draft.</p>
+    <p>Hold the Home mic to speak in Urdu or English. Release for a draft.</p>
     <blockquote>“Dinner with Sam. We shared a pizza for 900 rupees. Tax was 100. I paid.”</blockquote>
     <p>Recordings go to OpenAI for processing. Check names and shares before sending. You can always type instead.</p>
     <button className="button primary full" onClick={close}>Go to Home</button>
@@ -98,7 +97,7 @@ export default function FirstSteps({state,offline,refresh,close,start}){
     ['voice',Mic,'Speak a bill','See a voice example',tried]
   ];
   return <Modal title="Make it yours" className="first-steps" onClose={close}>
-    <p>Welcome, {user.name}! Pick anything to try, or head straight to Home.</p>
+    <p>Welcome, {user.name}!</p>
     {options.map(([key,Icon,title,detail,done])=>
       <button className="setup-option" key={key} disabled={offline&&['friend','photo'].includes(key)}
         onClick={()=>{if(key==='voice')setTried(true);setStep(key);}}>

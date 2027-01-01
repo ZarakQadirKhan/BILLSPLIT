@@ -8,7 +8,7 @@ export default function Scoreboard({ rows = [], people = [], userId }) {
   const ranked = rows.filter(r => r.averageMs != null);
   return <section className="card scoreboard" aria-label="Repayment scoreboard">
     <div className="section-heading"><h2><Trophy size={21}/> The payback scoreboard</h2><span className="badge">Fastest first</span></div>
-    <p className="muted">Average time to clear your share. Based on shared bills you can see.</p>
+    <p className="muted">Average payment time on shared bills.</p>
     {!ranked.length && <p className="notice">The first confirmed, fully repaid bill starts the rankings.</p>}
     <ol className="scoreboard-list">{rows.map(row => {
       const person = people.find(p => p.id === row.personId);

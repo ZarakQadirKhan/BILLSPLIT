@@ -432,8 +432,7 @@ export default function BillEditor({
                 <details className="ocr-text">
                   <summary>Paste or review receipt text</summary>
                   <p className="muted">
-                    Useful for a digital receipt, or to fix text the scanner
-                    missed. Applying replaces the current items and charges.
+                    Applying replaces the current items and charges.
                   </p>
                   <textarea
                     aria-label="Receipt text"
@@ -580,9 +579,7 @@ export default function BillEditor({
                   </span>
                 </div>
                 {methodButtons}
-                {entryMode === "manual" ? <p className="muted">Give the bill a name, add each item and price below, then choose who had what. No photo needed.</p> : <>
-                {scanControls}
-                </>}
+                {entryMode !== "manual" && scanControls}
                 {warnings.length > 0 && (
                   <div className="scan-warnings">
                     {warnings.map((warning, i) => (
@@ -640,7 +637,6 @@ export default function BillEditor({
                     <span className="count-pill">{bill.items.length}</span>
                   </h2>
                 </div>
-                <p className="muted">Everything is editable: correct names, quantities and prices, or add and remove items. Discount, tax and the final total are editable too.</p>
                 {!bill.items.length ? (
                   <Empty
                     icon={ScanLine}
@@ -934,7 +930,7 @@ export default function BillEditor({
                 </div>}
                 {chargeBill.receiptReview?.cropped && chargeResult.taxMissing && chargeBill.tax.amountCents>0 &&
                   <p className="notice">The photo is incomplete. Check whether {money(chargeBill.tax.amountCents)} tax is already included. Enter the additional tax below, or 0 if included.</p>}
-                <p id="tax-entry-help"  className={chargeResult.taxMissing ? 'tax-entry-notice' : 'muted'}>Enter the tax charged. Enter 0 if there was no tax. We split tax in proportion to what each person ordered, not equally.</p>
+                <p id="tax-entry-help"  className={chargeResult.taxMissing ? 'tax-entry-notice' : 'muted'}>Enter 0 if there was no tax. Tax is split by item value.</p>
                 <div className="form-grid">
                   <label>
                     Tax type
@@ -1083,10 +1079,6 @@ export default function BillEditor({
                 <div className="section-heading">
                   <h2>Who had what?</h2>
                 </div>
-                <p className="muted">
-                  Tap your friends below each item. Sharing everything? Split
-                  the whole bill in one go.
-                </p>
                 {bill.items.length > 0 && (
                   <button
                     className="button equal-all"
@@ -1321,9 +1313,6 @@ export default function BillEditor({
                   )}{" "}
                   Review before sending
                 </button>
-                <p className="footnote">
-                  Review before sending. You can correct this bill later from Your bills.
-                </p>
               </>
             )}
             <button

@@ -30,6 +30,7 @@ import {consumeAdminCode,mountAdmin,createAdminReminders,isAdmin} from './admin.
 import {createProfilePhotos,photoBody,photoFields} from './profile-photos.js';
 import { mountFriends, pendingFriendRequests } from './friends.js';
 import { readScoreboard } from './scoreboard.js';
+import {assignmentEvents} from './claim-session.js';
 import {createBillClaims} from './whatsapp/bill-claims.js';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -41,7 +42,7 @@ const publicUser = row => ({ id: row.id, name: row.name, username: row.username 
 const billResult = row => ({ ...row.data, id: row.id, creatorId: row.creator_id, status: row.status, version: row.version, createdAt: row.created_at, publishedAt: row.published_at || null,
   ...row.group_plan_id?{groupSettlement:true}:{},
   ...row.direct_debt_key?{directDebt:true}:{},
-  ...row.status==='draft'&&row.claim_code?{claimCode:row.claim_code}:{} });
+  ...row.status==='draft'&&row.claim_code?{claimCode:row.claim_code,claimedBy:row.claimed_by||[]}:{} });
 const debtResult = row => ({ ...row, paymentStatus: row.status === 'confirmed' ? 'paid' : row.status === 'marked_paid' ? 'pending_confirmation' : 'unpaid' });
 
 export async function createApi(dataDirectory, options = {}) {
@@ -140,7 +141,8 @@ export async function createApi(dataDirectory, options = {}) {
   const assistant=createBillAssistant({db,recordDebt,validatePublication,publishSavedBill,payments,deliver,processVoice,clock:options.clock,
     model:options.assistant?.model??createAssistantModel(db),scanPhoto:options.assistant?.scanPhoto??createOpenAIReceiptScanner(db,{...options.openaiScanner,purpose:'assistant'})});
   const config=options.whatsapp?.config??pilotConfig();
-  const billClaims=createBillClaims(db,options.clock);
+  const billClaims=createBillClaims(db,options.clock,options.mail?.baseUrl||process.env.APP_BASE_URL||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL&&'https://'+process.env.VERCEL_PROJECT_PRODUCTION_URL));
   const pilot=createPilot({db,assistant,clock:options.clock,...options.whatsapp,config,billClaims:config.transport==='openclaw'?billClaims:null});
   const claimEnabled=pilot.enabled&&config.transport==='openclaw';
   const reminders=createAdminReminders(db,config,pilot.enabled,options.clock);
@@ -232,7 +234,27 @@ export async function createApi(dataDirectory, options = {}) {
     };
     res.json(code.startsWith('PD-')?await db.transaction(recover):await recover());
   });
+  api.post('/claim-items',async(req,res)=>{
+    if(!claimEnabled)fail('WhatsApp claims are unavailable.',503);
+    const limit=await db.rateLimit(hash('claim-items:'+req.ip));
+    if(limit.count>180)fail('Please wait a minute before trying again.',429);
+    res.json(await billClaims.picker(req.body,config.recipients));
+  });
   api.use(requireUser);
+  api.post('/bills/:id/items',async(req,res)=>{
+    res.json(await billClaims.picker(req.body||{},[],{userId:req.user.id,billId:req.params.id}));
+  });
+  api.get('/bills/:id/assignments',async(req,res)=>{
+    const filter={id:req.params.id,creator_id:req.user.id,status:'draft',claim_code:{$exists:true}};
+    res.set('Cache-Control','private, no-store');
+    if(req.query.version&&await db.one('bills',{...filter,version:Number(req.query.version)},{projection:{id:1}}))
+      return res.json({unchanged:true});
+    const row=await db.one('bills',filter);
+    if(!row)fail('Collection closed. Return to Bills.',404);
+    const history=await db.many('events',{bill_id:row.id,user_id:req.user.id,assignmentChanges:{$exists:true}},
+      {projection:{_id:0,assignmentChanges:1,created_at:1},sort:{created_at:-1},limit:20});
+    res.json({bill:billResult(row),history});
+  });
   push.mount(api,limited);
   function visibleBillFilter(userId,outings) {
     return {$or:[{creator_id:userId},{participants:userId,status:{$in:['published','cancelled']}},
@@ -316,15 +338,18 @@ export async function createApi(dataDirectory, options = {}) {
   }
   async function activity(userId) {
     // Optional reads run outside the ledger transaction so one outage cannot abort it.
-    const [events,emailQueue,link]=await Promise.all([
-      db.many('events',{user_id:userId},{projection:{_id:0,push:0},sort:{created_at:-1},limit:200}),
+    const [events,emailQueue,link,sessions]=await Promise.all([
+      db.many('events',{user_id:userId,assignmentChanges:{$exists:false}},{projection:{_id:0,push:0},sort:{created_at:-1},limit:200}),
       db.many('email_outbox', { user_id: userId, kind: { $in:emailKinds }, status: { $in: ['pending', 'sending', 'failed'] } }, { projection: { _id: 0, status: 1, last_error: 1 }, sort: { created_at: -1 } }),
-      db.one('wa_links',{userId},{projection:{binding:1}}).then(row=>!!row?.binding)
+      db.one('wa_links',{userId},{projection:{binding:1}}).then(row=>!!row?.binding),
+      db.many('bills',{participants:userId,status:'draft',creator_id:{$ne:userId},claim_code:{$exists:true},'data.participants':userId},
+        {projection:{id:1,'data.title':1,claimed_by:1},sort:{created_at:-1}})
     ].map(optionalRead));
     return {
       events,
       emailDelivery:emailQueue?{ queued: emailQueue.filter(m => m.status !== 'failed').length, failed: emailQueue.filter(m => m.status === 'failed').length, issue: emailQueue.find(m => m.last_error)?.last_error?.category || null }:null,
-      whatsAppLinked:link
+      whatsAppLinked:link,
+      claimSessions:sessions?.map(row=>({id:row.id,title:row.data.title,confirmed:!!row.claimed_by?.includes(userId)}))??[]
     };
   }
   api.get('/state/activity',async(req,res)=>{
@@ -369,6 +394,7 @@ export async function createApi(dataDirectory, options = {}) {
       extras,scores?optionalRead(readScoreboard(db,people,rows,debts,(options.clock?.()??new Date()).getTime())):null
     ]);
     state.scoreboard=scoreboard??[];
+    state.claimSessions=extra?.claimSessions??[];
     state.events=extra?.events??(cursor?null:[]);
     state.emailDelivery=extra?.emailDelivery??null;
     state.user.whatsAppLinked=extra?.whatsAppLinked??null;
@@ -514,13 +540,16 @@ export async function createApi(dataDirectory, options = {}) {
       const billId = existing?.id || draftKey || randomUUID();
       if (existing) await db.update('bills', { id: billId }, { $set: { data: bill, participants: billAudience(bill) }, $inc: { version: 1 } });
       else await db.insert('bills', { id: billId, ...(draftKey?{draft_fingerprint:hash(canonical(bill))}:{}), creator_id: req.user.id, status: 'draft', data: bill, participants: billAudience(bill), version: 1, created_at: now() });
+      if(existing?.claim_code)
+        await assignmentEvents(db,existing,bill,req.user.id,options.clock,{publishing:req.publishing});
+      else if(req.body.collect===true)
+        await billClaims.activate(req.user.id,billId,(existing?.version||0)+1);
       return billResult(await db.one('bills', { id: billId }));
     });
   }
   api.post('/bills', async (req, res) => res.status(201).json(await saveBill(req)));
   api.put('/bills/:id', async (req, res) => res.json(await saveBill(req, req.params.id)));
   api.post('/bills/:id/claim-code',async(req,res)=>{
-    if(!claimEnabled)fail('WhatsApp claims are unavailable.',503);
     await billClaims.activate(req.user.id,req.params.id,req.body?.version);
     res.json(billResult(await db.one('bills',{id:req.params.id,creator_id:req.user.id})));
   });
@@ -665,7 +694,7 @@ export async function createApi(dataDirectory, options = {}) {
         const receivers=calculate(payload.bill).transfers.map(t=>t.creditorId).filter(id=>!isGuestId(id));
         const joined=await db.many('users',{id:{$in:[...new Set(receivers)]},claimed:true});
         if(joined.length!==new Set(receivers).size)throw Object.assign(Error('Recipient not joined'),{status:422,category:'recipient_unjoined'});
-        const saved=await saveBill({user:req.user,body:{bill:payload.bill,version:payload.base?.version}},payload.base?.id);
+        const saved=await saveBill({user:req.user,publishing:true,body:{bill:payload.bill,version:payload.base?.version}},payload.base?.id);
         await publishSavedBill(req.user.id,saved.id,saved.version);
         const row={id:key,creator_id:req.user.id,request_id:req.body.requestId,schema_version:PUBLICATION_VERSION,fingerprint:digest,bill_id:saved.id,created_at:now()};
         await db.insert('offline_publications',row);return publicationResult(row);

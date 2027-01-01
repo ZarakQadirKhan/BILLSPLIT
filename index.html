@@ -20,7 +20,7 @@
  // Fetch in parallel with the bundle. Only this session may consume the response.
  try {
    const session=localStorage.getItem('tab-together-session');
-   if(session){
+   if(session&&!window.location?.hash?.startsWith('#pick=')){
      window.paisayLaunchStart=performance.now();
      const pending=fetch('/api/state',{
        headers:{Authorization:'Bearer '+session,'X-Paisay-Sync':'start','X-Paisay-Stream':'1'},cache:'no-store',signal:AbortSignal.timeout(12000)
@@ -104,7 +104,7 @@ html[data-theme=dark] #launch {
   const quotes=['Dosti apni jagah, paisay apni jagah.','Bhai, paisay dou.','Kal pakka de dunga.','Transfer kar diya? Screenshot bhejo.','Udhaar mohabbat ki kainchi hai.','Bill split karo, dosti nahi.'];
   document.querySelector('#launch .launch-quote').textContent=quotes[Math.floor(Math.random()*quotes.length)];
   const splash=document.getElementById('launch');
-  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reduced=window.location?.hash?.startsWith('#pick=')||matchMedia('(prefers-reduced-motion: reduce)').matches;
   let ready=false,finished=false,skipRequested=reduced,closed=false;
   let minimum,limit;
   function reveal(){

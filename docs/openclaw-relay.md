@@ -67,3 +67,11 @@ Keep the primary production list intact. Set `PD_RELAY_EXTRA_RECIPIENTS` to a co
 On the Windows relay laptop, extract the supplied archive and run `Add-Recipients.cmd`. It runs `add-recipients.sh` as the existing OpenClawGateway WSL user, reads the effective WhatsApp allowlist, merges the supplied numbers and restarts the user Gateway. If the original single-number pilot filter is present, the helper extends that filter to the same additions. It leaves the key and URL intact. Running the helper again with the same numbers is safe. The helper sends no messages. Keep the populated launcher private.
 
 After restarting, check the WhatsApp channel connection. Each new sender can link their own profile using the one-time code from Profile and then send a balance question. Being on the allowlist grants neither account access nor reminder consent.
+
+### Interactive bill claims
+
+Set `APP_BASE_URL` to the app’s public HTTPS origin. On Vercel, the production project URL is the fallback. Without a suitable origin, the relay still offers typed claims.
+
+Scan a receipt or enter items, open Split & send, select Let friends choose and invite registered participants. The app saves the draft and opens collection. Participants can also choose directly from Home or Bills without WhatsApp. Each invited participant sends the code from their own approved, linked number. The reply includes a personal link alongside the text commands. Share the bill code only. Anyone holding a personal link can claim for that participant until it expires or is used.
+
+The link opens a browser picker without requiring a second sign-in. Its token travels in the URL fragment and is sent to the API in a POST body. It expires after ten minutes. A confirmation updates the draft once. Select everything before confirming. Typed replies support half, third, quarter, fractions and decimals. Reply NOTHING to skip. Once confirmed, even a new link or another channel only shows the selection. Only the creator can correct assignments. If someone edits the bill, refresh and check the updated selection before confirming. The creator reviews assignments and sends the final bill as usual.

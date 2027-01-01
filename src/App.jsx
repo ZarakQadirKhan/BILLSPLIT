@@ -4,13 +4,15 @@ import {applyReport,previewReport} from './payment-preview.js';
 import GroupSettlements from './GroupSettlements.jsx';
 import Activity from './Activity.jsx';
 import {Ledger} from './Insights.jsx';
+import ClaimItems,{ClaimDashboard,Invitations} from './ClaimItems.jsx';
 import BillHistory from './BillHistory.jsx';
 import {frequentFirst} from './workflow.js';
 import './workflow.css';
+import './mobile-navigation.css';
 import BillChanges,{TransferInbox} from './BillChanges.jsx';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  House, Equal, ShieldCheck,
+  House, Equal, ShieldCheck, Settings,
   Plus,
   Receipt,
   Users,
@@ -91,6 +93,13 @@ export default function App({voiceServices}={}) {
   const [signupRecovery,setSignupRecovery]=useState(null);
   const nav=useAppNavigation(state,flushEditor,setError);
   const {route,editor,modal}=nav;
+  const [mobileQuery]=useState(()=>window.matchMedia?.('(max-width: 720px)'));
+  const [mobile,setMobile]=useState(()=>!!mobileQuery?.matches);
+  useEffect(()=>{
+    const update=()=>setMobile(mobileQuery.matches);
+    mobileQuery?.addEventListener('change',update);
+    return ()=>mobileQuery?.removeEventListener('change',update);
+  },[mobileQuery]);
   const lastTap=useRef(0);
   const currentScreen=useRef();
   currentScreen.current={route,modal};
@@ -103,7 +112,7 @@ export default function App({voiceServices}={}) {
   const [connection,setConnection]=useState({offline:false,lastSync:null});
   const setModal=value=>{if(connection.offline&&['profile','addFriend','payment','createOuting','renameOuting','moveOuting','existingOuting','invite'].includes(value?.type)){setToast('Connect to update payments, friends or your profile.');return;}nav.openModal(value);};
   useEffect(()=>{registerWorker();},[]);
-  useEffect(()=>{window.scrollTo(0,0);},[view,detailId,outingId,!!editor]);
+  useEffect(()=>{window.scrollTo(0,0);},[route.screen,detailId,outingId,editor?._localDraftId]);
   const [inviteToken] = useState(() =>
     new URLSearchParams(location.hash.slice(1)).get("join"),
   );
@@ -225,7 +234,7 @@ export default function App({voiceServices}={}) {
     const timeout=setTimeout(()=>controller.abort(),10000);
     request('/state/activity',{signal:controller.signal}).then(extra=>{
       if(!controller.signal.aborted && token()===session)setState(old=>old?.deferredActivity?{
-        ...old,deferredActivity:false,events:extra.events??old.events,emailDelivery:extra.emailDelivery,
+        ...old,claimSessions:extra.claimSessions??[],deferredActivity:false,events:extra.events??old.events,emailDelivery:extra.emailDelivery,
         user:{...old.user,whatsAppLinked:extra.whatsAppLinked}
       }:old);
     }).catch(()=>{}); // Next scheduled refresh also includes activity.
@@ -362,7 +371,7 @@ export default function App({voiceServices}={}) {
         setState(s=>s&&({...s,bills:s.bills.filter(b=>b.id!==serverId)}));
         await refresh({sync:false});
       }
-      if(route.correctDraftId===d.id)nav.open({screen:'overview'},{replace:true});
+      if(route.correctDraftId===d.id||detailId===serverId&&serverId)nav.open({screen:'overview'},{replace:true});
       notify('Draft discarded.');
     }catch(e){setError(e.message);}
     finally{setDiscarding(null);}
@@ -536,6 +545,10 @@ export default function App({voiceServices}={}) {
         : "Payment request updated",
     );
   };
+  function openTab(target){
+    if(target===route.screen&&!route.correctDraftId)return window.scrollTo(0,0);
+    navigate(target);
+  }
   const detail = bills.find((b) => b.id === detailId);
   const recoveryCode=signupRecovery || (modal?.type==='recovery' && modal.code);
   const recoveryDialog=recoveryCode&&<SaveCode code={recoveryCode} signup={!!signupRecovery} onDone={()=>{
@@ -557,7 +570,11 @@ export default function App({voiceServices}={}) {
       {modal?.type==='celebration'&&<PaymentCelebration onUndo={undoReport} key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
       {modal?.type==='navigation' && <Modal title="Menu" className="navigation-drawer" onClose={()=>setModal(null)}>
         <nav className="app-menu" aria-label="Destinations">
-          {[[ 'overview','Home',LayoutDashboard ],['bills','Your bills',Receipt],['friends','Friends',Users],['outings','Outings & trips',MapPin],...(user?.isAdmin&&!connection.offline?[['admin','Admin dashboard',ShieldCheck]]:[])].map(([key,label,Icon])=>(
+          {mobile?<button disabled={connection.offline} onClick={()=>setModal({type:'profile'})}><Settings size={19}/>Profile & settings</button>:[
+              ['overview','Home',LayoutDashboard],['bills','Your bills',Receipt],['friends','Friends',Users],
+              ['outings','Outings & trips',MapPin],
+              ...user?.isAdmin&&!connection.offline?[['admin','Admin dashboard',ShieldCheck]]:[]
+          ].map(([key,label,Icon])=>(
             <button key={key} onClick={()=>navigate(key)}><Icon size={19}/>{label}</button>
           ))}
         </nav>
@@ -568,17 +585,17 @@ export default function App({voiceServices}={}) {
           {route.screen==='overview' && <span className="paisay-wordmark" aria-label="Paisay Dou"><span>Paisay Dou</span><b aria-hidden="true">$</b></span>}
           {route.screen!=='overview' && (view==='payments'
             ? <h1 className="payments-title">Your payments</h1>
-            : <strong className="screen-title">{editor?'New bill':detail?'Bill details':outing?'Outing details':
+            : <strong className="screen-title">{editor?'New bill':detailId&&!detail?'Your items':detail?'Bill details':outing?'Outing details':
               view==='admin'?'Admin dashboard':view==='friends'?'Friends':billSection==='outings'?'Outings & trips':'Your bills'}</strong>)}
           <div className="top-actions">
             <span className="currency-label">
               PKR <span>Pakistani rupee</span>
             </span>
-            <button className="icon-button home-shortcut" aria-label="Go home" title="Home"
+            {!mobile&&<button className="icon-button home-shortcut" aria-label="Go home" title="Home"
               aria-current={route.screen==='overview'?'page':undefined}
               onClick={()=>route.screen==='overview'&&!route.correctDraftId?window.scrollTo(0,0):navigate('overview')}>
               <House size={21} aria-hidden="true"/>
-            </button>
+            </button>}
             <button
               className="icon-button notification-button"
               aria-label="Open activity"
@@ -645,15 +662,19 @@ export default function App({voiceServices}={}) {
               key={editor._localDraftId||editor.id||'new'}
               offline={connection.offline}
               onAddGuest={addGuest}
-              onPersist={async(bill,publish)=>{
+              onPersist={async(bill,publish,collect=false)=>{
                 if(publish){const row=bill._queueId?await editQueued(user.id,bill._queueId,bill):await enqueue(user.id,bill,{queuedOffline:connection.offline});signal();await scheduleSync();return {_queued:true,id:row.operationId};}
+                if(collect&&connection.offline)throw Error('Connect to invite friends.');
                 if(connection.offline)return {_local:true};
                 if(billAudience(bill).some(id=>ownGuests.some(g=>g.id===id&&g.pending))){
                   const pending=await syncGuests({userId:user.id,token:token()},offlineStore);
-                  if(billAudience(bill).some(id=>pending.has(id)))return {_local:true};
+                  if(billAudience(bill).some(id=>pending.has(id))){
+                    if(collect)throw Error('Wait for guests to sync and try again.');
+                    return {_local:true};
+                  }
                 }
                 const {_savedOnDevice,_draftDefaults,...serverBill}=bill;
-                return request(bill.id?`/bills/${bill.id}`:'/bills',{method:bill.id?'PUT':'POST',body:{bill:serverBill,version:bill.version,...!bill.id?{draftKey:bill._localDraftId}:{}}});
+                return request(bill.id?`/bills/${bill.id}`:'/bills',{method:bill.id?'PUT':'POST',body:{bill:serverBill,collect,version:bill.version,...!bill.id?{draftKey:bill._localDraftId}:{}}});
               }}
               scanConsentOpen={modal?.type==='scanConsent'}
               onScanConsent={open=>open ? nav.openModal({type:'scanConsent'}) : nav.closeOverlay()}
@@ -680,12 +701,20 @@ export default function App({voiceServices}={}) {
                 nav.open({screen:'bill',id:bill.id},{replace:true,skipSave:true});
                 notify(
                   bill.status === "draft"
-                    ? "Draft saved"
+                    ? bill.claimCode?"Assignments saved":"Draft saved"
                     : "Shares sent to everyone’s activity inbox",
                 );
               }}
               notify={notify}
             />
+          ) : detailId&&!detail ? (
+            <ClaimItems key={detailId} billId={detailId} onBack={()=>nav.back({screen:'bills'})}
+              onConfirmed={()=>setState(s=>s&&({...s,claimSessions:s.claimSessions?.map(c=>c.id===detailId?{...c,confirmed:true}:c)}))}/>
+          ) : detail?.claimCode ? (
+            <ClaimDashboard key={detail.id} initial={detail} person={person} user={user}
+              onCopy={copy} onBack={()=>nav.back({screen:'bills'})}
+              onDiscard={bill=>discardDraft({id:bill.id,bill,serverOnly:true},bill)}
+              onEdit={bill=>nav.openEditor({...bill,entryMode:'manual'})}/>
           ) : detail ? (
             <BillDetails onProfile={()=>setModal({type:'profile'})} allDebts={debts} onQuickPaid={quickPaid} controls={detail.groupSettlement?<p>Approved group settlement</p>:<BillChanges key={detail.id+':'+detail.version} state={state} bill={detail} user={user} person={person} people={visiblePeople} debts={debts.filter(d=>d.bill_id===detail.id)} offline={connection.offline} refresh={refresh} discard={()=>discardDraft(homeDrafts.find(d=>d.bill.id===detail.id)||{id:detail.id,bill:detail,serverOnly:true},detail)}/>} offline={connection.offline}
               bills={bills}
@@ -709,7 +738,6 @@ export default function App({voiceServices}={}) {
                 await request(`/bills/${detail.id}/claim-code`,{method:'POST',body:{version:detail.version}});
                 await refresh({sync:false});
               })}
-              onRefreshClaims={()=>refresh({sync:false})}
               onAction={(debt, type) =>
                 type === "accept"
                   ? run(() => action(debt, type))
@@ -751,6 +779,7 @@ export default function App({voiceServices}={}) {
                 {view==='bills' && billSection==='bills' && <button className="button" onClick={startBill}>New split</button>}
               </div>}
               {view==='bills'&&billSection==='outings'&&<OutingList offline={connection.offline} outings={outings} bills={bills} debts={debts} onOpen={openOuting} onCreate={()=>setModal({type:'createOuting'})}/>}
+              {route.screen==='overview'&&<Invitations sessions={state.claimSessions?.filter(c=>!c.confirmed)} onOpen={openBill}/>}
               {["overview","payments"].includes(view) && <HomeOverview
                 onMore={()=>setModal({type:'paymentTools'})}
                 plan={state.groupPlans?.find(p=>p.status==='pending')}
@@ -775,10 +804,11 @@ export default function App({voiceServices}={}) {
                 <strong className="draft-title">{title}</strong>
                 <div className="draft-actions">
                   <button className="button" aria-label={'Continue '+title} onClick={()=>{
+                    if(remote?.claimCode&&d.serverOnly){openBill(remote.id);return;}
                     if(remote?.status==='published'){void deleteDeviceDraft(user.id,d.id);openBill(remote.id);return;}
                     nav.openEditor(!d.bill.id&&remote?.creatorId===user.id?{...d.bill,id:remote.id,version:1}:d.bill);
-                  }}>Continue</button>
-                  {!d.bill.receipts&&route.screen==='overview'&&!connection.offline&&<button className="text-button" aria-label={'Use microphone for '+title}
+                  }}>{remote?.claimCode&&d.serverOnly?'View assignments':'Continue'}</button>
+                  {!remote?.claimCode&&!d.bill.receipts&&route.screen==='overview'&&!connection.offline&&<button className="text-button" aria-label={'Use microphone for '+title}
                     onClick={()=>nav.open({screen:'overview',correctDraftId:d.id})}>Add more by voice</button>}
                   <button className="text-button draft-discard" disabled={needsConnection||discarding!==null}
                     onClick={()=>discardDraft(d,remote)}>{discarding===d.id?'Discarding…':'Discard'}</button>
@@ -790,7 +820,7 @@ export default function App({voiceServices}={}) {
           {!modal&&!signupRecovery&&!connection.offline&&route.screen==='overview'&&!route.correctDraftId&&
             <PushSettings key={user.id} userId={user.id} offer/>}
               {view === "bills" && billSection==='bills' && (
-                <BillHistory bills={bills} debts={debts} localDrafts={localDrafts} person={person} user={user}
+                <BillHistory sessions={state.claimSessions} bills={bills} debts={debts} localDrafts={localDrafts} person={person} user={user}
                   filter={filter} setFilter={setFilter} search={search} setSearch={setSearch}
                   onOpen={openBill} onResume={bill=>nav.openEditor(bill)} onCreate={startBill}/>
               )}
@@ -870,6 +900,22 @@ export default function App({voiceServices}={}) {
         </main>
         {editor && editor.kind!=='ride' && <div className="bill-dock-host" ref={setDockHost}/>}
       </div>
+      {user&&mobile&&<nav className="mobile-tabs" aria-label="Main navigation">
+        {[
+          ['overview','Home',House],['bills','Bills',Receipt],
+          ['outings','Outings',MapPin],['friends','Friends',Users],
+          ...user.isAdmin?[['admin','Admin',ShieldCheck]]:[]
+        ].map(([target,label,Icon])=>{
+          const active=target==='outings'?billSection==='outings':
+            target==='bills'?!!editor||['bills','bill'].includes(route.screen):route.screen===target;
+          return <button key={target} type="button" aria-current={active?'page':undefined}
+            disabled={target==='admin'&&connection.offline}
+            title={target==='admin'&&connection.offline?'Connect to open the admin dashboard':undefined}
+            onClick={()=>openTab(target)}>
+            <span><Icon size={21} aria-hidden="true"/></span>{label}
+          </button>;
+        })}
+      </nav>}
       {toast && (
         <div className="toast" role="status">
           <Check size={17} />

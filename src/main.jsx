@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
+import ClaimItems from './ClaimItems.jsx';
 import './styles.css';
 import './details.css';
 import './rides.css';
@@ -11,5 +12,10 @@ import './outings.css';
 import './profile-photos.css';
 import '@fontsource-variable/dm-sans';
 import './paisay-option-one.css';
-createRoot(document.getElementById('root')).render(<App />);
+const root=createRoot(document.getElementById('root'));
+const picker=new URLSearchParams(location.hash.slice(1)).get('pick');
+if(picker!==null){
+  root.render(<ClaimItems token={picker}/>);
+  window.dispatchEvent(new Event('paisay-ready'));
+}else root.render(<App />);
 import './changes.css';

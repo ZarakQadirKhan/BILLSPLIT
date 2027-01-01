@@ -23,6 +23,7 @@ import {
   ImageIcon,
   Receipt,
 } from "lucide-react";
+import { collectionIssue } from "../shared/allocations.js";
 import { calculate, id, money, validateBill } from "../shared/calculations.js";
 import { parseReceipt } from "../shared/parser.js";
 import { request, prepareImage } from "./api.js";
@@ -58,7 +59,8 @@ export default function BillEditor({
   initialVoice, onAddMoreVoice, onPersist, flushRef, offline=false, onScanConsent, scanConsentOpen,
 }) {
   const [bill, setBill] = useState(() => structuredClone(initial)),
-    [step, setStep] = useState("review"),
+    [step, setStep] = useState(initial.claimCode?"split":"review"),
+    [invite,setInvite]=useState(false),
     [entryMode, setEntryMode] = useState(initial.entryMode || "scan"),
     [waitingForScan,setWaitingForScan] = useState(initial.entryMode === "scan" && initial.waitingForScan === true),
     [image, setImage] = useState(""),
@@ -142,7 +144,15 @@ export default function BillEditor({
     setStep(screen);
     setJump(target);
   }
-  const nextAction=result.taxMissing ? {label:'Enter tax',run:enterTax}
+  const collecting=invite&&step==='split';
+  const inviteIssue=offline?'Connect to invite friends.':
+    !participants.some(p=>p.id!==user.id&&p.claimed)?'Choose at least one registered friend.':
+    !unfinished.length?'Leave some items unassigned for friends.':
+    collectionIssue(bill,result);
+  const startCollection=collecting&&<button className="button primary"
+    disabled={busy||!!progress||!!inviteIssue||!!validationError||!autosave.canSave}
+    onClick={()=>save(false,true)}>{busy?'Starting…':'Invite friends'} <Send size={16}/></button>;
+  const nextAction=collecting?null:result.taxMissing ? {label:'Enter tax',run:enterTax}
     : step==='split' && unfinished.length && participants.length
       ? {label:`Assign ${unfinished.length} remaining ${unfinished.length===1?'item':'items'}`,run:()=>jumpTo(unfinished[0].id)}
       : step==='split' && (unfinished.length || !participants.length)
@@ -345,21 +355,21 @@ export default function BillEditor({
       });
     } else change({ participants: [...bill.participants, personId] });
   };
-  const save = async (publish) => {
+  const save = async (publish,collect=false) => {
     if (busy || (publish ? !canSend : !autosave.canSave)) return;
     setBusy(true);
     setError("");
     try {
       if(onPersist){
         if(publish)validateBill(bill);else await autosave.flush();
-        const saved=await onPersist({...bill,_localDraftId:autosave.draftId},publish);
+        const saved=await onPersist({...bill,_localDraftId:autosave.draftId},publish,collect);
         if(publish||!saved._local)await autosave.clear();
         await onSaved(saved);return;
       }
       validateBill(bill);
       let saved = await request(bill.id ? `/bills/${bill.id}` : "/bills", {
         method: bill.id ? "PUT" : "POST",
-        body: { bill, version: bill.version },
+        body: { bill, version: bill.version,collect },
       });
       setBill(saved);
       if (publish)
@@ -512,7 +522,7 @@ export default function BillEditor({
       {initialVoice?.notes?.map((note,i)=><p key={i} className="notice">{note}</p>)}
       {review&&<VoiceReview onAddGuest={onAddGuest} review={review} bill={bill} user={user} people={people} onDismiss={()=>setReview(null)}
         onApply={next=>{setBill(next);setStep('review');setEntryMode('manual');setReview(null);}}/>}
-      {!bill.receipts&&!review&&autosave.canSave&&!choosing&&(initialVoice||bill.guidedDraft||bill.receiptReview)&&<BillCompletion bill={bill} user={user} change={change} onVoice={onAddMoreVoice?()=>onAddMoreVoice(autosave.draftId):null}/>}
+      {!collecting&&!bill.receipts&&!review&&autosave.canSave&&!choosing&&(initialVoice||bill.guidedDraft||bill.receiptReview)&&<BillCompletion bill={bill} user={user} change={change} onVoice={onAddMoreVoice?()=>onAddMoreVoice(autosave.draftId):null}/>}
       {choosing ? <section className="card entry-start">
         <h1>Split a bill</h1>
         {entryMode==='choose' ? methodButtons : <>
@@ -533,7 +543,7 @@ export default function BillEditor({
           onClick={() => save(false)}
           disabled={busy || !!progress || !autosave.canSave}
         >
-          <Save size={17} /> Save draft
+          <Save size={17} /> {initial.claimCode?"Save assignments":"Save draft"}
         </button>
       </div>
       {autosave.message&&<p className="draft-save-status" role="status">{autosave.message}</p>}
@@ -1071,11 +1081,16 @@ export default function BillEditor({
                 <div className="section-heading">
                   <h2>Who shared the bill?</h2>
                 </div>
+                {!initial.claimCode&&!initial._queueId&&<div className="claim-mode" role="group" aria-label="Assign items">
+                  <button type="button" aria-pressed={!invite} onClick={()=>setInvite(false)}>Assign myself</button>
+                  <button type="button" aria-pressed={invite} onClick={()=>setInvite(true)}>Let friends choose</button>
+                </div>}
+                {collecting&&<p className="muted">Friends choose in the app{user.whatsAppClaims?' or via WhatsApp':''}. You review before sending.</p>}
                 <ExpenseParticipants people={people} userId={user.id} selected={bill.participants}
                   onToggle={toggleParticipant} onCreate={onAddGuest}
                   onSelect={id=>setBill(b=>({...b,participants:[...new Set([...b.participants,id])]}))}/>
               </section>
-              <section className="card bill-assignments">
+              {!collecting&&<section className="card bill-assignments">
                 <div className="section-heading">
                   <h2>Who had what?</h2>
                 </div>
@@ -1152,11 +1167,11 @@ export default function BillEditor({
                   />
                   </React.Fragment>
                 ))}
-              </section>
+              </section>}
               <section className="card bill-payers" tabIndex={-1} ref={el=>{editorTargets.current.payers=el;}}>
                 <PayerPicker bill={bill} result={result} people={people} change={change} onProfile={onProfile}/>
               </section>
-              <section className="card">
+              {!collecting&&<section className="card">
                 <h2>Everyone’s final share</h2>
                 {participants.map((p, i) => {
                   const share = result.shares[p.id];
@@ -1181,7 +1196,7 @@ export default function BillEditor({
                     </div>
                   );
                 })}
-              </section>
+              </section>}
             </>
           )}
         </div>
@@ -1253,7 +1268,7 @@ export default function BillEditor({
                 </div>
               )
             )}
-            {step === "split" && (
+            {step === "split" && !collecting && (
               <>
                 <div
                   className={`assignment-summary ${result.unassignedUnits > 0.000001 || result.errors.length ? "unfinished" : "done"}`}
@@ -1276,12 +1291,13 @@ export default function BillEditor({
                 <TransferSummary result={result} people={people}/>
               </>
             )}
+            {collecting&&inviteIssue&&<p role="status">{inviteIssue}</p>}
             {nextAction && <button className="button full tax-jump" onClick={nextAction.run}
               aria-label={result.taxMissing?'Enter tax to continue':nextAction.label}>
               {nextAction.label} <ArrowRight size={16}/>
             </button>}
-            {validationError && <p className="inline-error">{validationError}</p>}
-            {result.errors.map((e, i) => (
+            {validationError && <p className="inline-error">{collecting&&!bill.paidBy?'Choose who paid before inviting friends.':validationError}</p>}
+            {!collecting&&result.errors.map((e, i) => (
               <p key={i} className="inline-error">
                 {e}
               </p>
@@ -1294,7 +1310,7 @@ export default function BillEditor({
               >
                 Choose who had what <ArrowRight size={17} />
               </button>
-            ) : (
+            ) : collecting?startCollection:(
               <>
                 <button
                   className="button primary full"
@@ -1320,7 +1336,7 @@ export default function BillEditor({
               onClick={() => save(false)}
               disabled={busy || !!progress || !autosave.canSave}
             >
-              <Save size={16} /> Save as draft
+              <Save size={16} /> {initial.claimCode?"Save assignments":"Save as draft"}
             </button>
           </section>
           {image && (
@@ -1345,7 +1361,7 @@ export default function BillEditor({
           >
             {result.taxMissing ? 'Enter tax' : 'Next: choose people'} <ArrowRight size={16} />
           </button>
-        ) : (
+        ) : collecting?startCollection:(
           <button className="button primary" disabled={busy||!!progress||(!nextAction&&!canSend)}
             onClick={nextAction?.run||reviewSend}>
             {nextAction?.label || 'Review shares'} <ArrowRight size={16}/>

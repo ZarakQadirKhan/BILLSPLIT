@@ -33,6 +33,11 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     assert.ok(screen.getByText(/2,000.00 difference/));
     fireEvent.change(screen.getByLabelText('Discount percentage'),{target:{value:'50'}});
     fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));
+    assert.ok(screen.getByRole('button',{name:'Assign myself',pressed:true}));
+    fireEvent.click(screen.getByRole('button',{name:'Let friends choose'}));
+    assert.ok(screen.getAllByRole('button',{name:'Invite friends'}).every(b=>!b.disabled));
+    assert.equal(document.querySelector('.bill-assignments'),null);
+    fireEvent.click(screen.getByRole('button',{name:'Assign myself'}));
     assert.equal(screen.getByRole('button',{name:'Review before sending'}).disabled,true);
     fireEvent.click(within(document.querySelector('.mobile-editor-action')).getByRole('button',{name:'Assign 1 remaining item'}));
     assert.equal(document.activeElement.classList.contains('tap-item'),true);
@@ -185,8 +190,9 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     dom.window.HTMLCanvasElement.prototype.toBlob=callback=>callback(new Blob(['synthetic'],{type:'image/jpeg'}));
     globalThis.fetch=async()=>({ok:true,json:async()=>({source:'gemini',receipt:{title:'Scanned dinner',items:[{id:'scan',name:'Dinner',quantity:2,unitPriceCents:1500000,lineTotalCents:3000000,eligible:true,uncertain:false,allocations:[]}],charges:{discountCents:null,discountRate:50,eligibleCapCents:2000000,maxDiscountCents:null,taxCents:10000,taxRate:15,taxBasis:null,deliveryCents:null,serviceCents:null,tipCents:null},receiptTotalCents:2010000,warnings:[]}})});
     try {
+      let invitation;
       const scanning=newBill('ali'); scanning.entryMode='choose'; scanning.title='My dinner'; scanning.date='2026-11-04'; scanning.adjustmentCents=5000; scanning.adjustmentReason='Old receipt adjustment';
-      const {container}=render(React.createElement(BillEditor,{initial:scanning,people:[user,sara],user,onAddFriend(){},onProfile(){},onClose(){},onSaved(){},notify(){}}));
+      const {container}=render(React.createElement(BillEditor,{initial:scanning,onPersist:async(...args)=>{invitation=args;return {id:"saved"};},people:[user,sara],user,onAddFriend(){},onProfile(){},onClose(){},onSaved(){},notify(){}}));
       const scanChoice=()=>fireEvent.click(screen.getByRole('button',{name:'Scan a receipt'}));
       scanChoice();
       assert.equal(screen.queryByLabelText('Bill name'),null);
@@ -229,6 +235,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       fireEvent.change(screen.getByLabelText('Final charged amount'),{target:{value:'22100'}});
       assert.ok(screen.getByText('Matches your receipt'));
       fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));
+      assert.ok(screen.getByRole('button',{name:'Assign myself',pressed:true}));
       const scannedPeople=within(document.querySelector('.participant-picker'));
       assert.ok(scannedPeople.getByRole('button',{name:/Ali.*you/,pressed:true}));
       assert.ok(scannedPeople.getByRole('button',{name:'Sara',pressed:false}));
@@ -241,6 +248,16 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       assert.ok(screen.getByText('Matches your receipt'));
       fireEvent.click(screen.getByLabelText('Keep photo on this device'));
       assert.equal(screen.getByLabelText('Keep photo on this device').checked,true);
+      fireEvent.click(screen.getByRole('button',{name:'Choose who had what'}));
+      fireEvent.click(screen.getByRole('button',{name:'Let friends choose'}));
+      const payer=screen.getByLabelText('Who paid the original bill?');
+      fireEvent.click(payer);
+      fireEvent.click(within(payer.parentElement).getByRole('button',{name:'Ali'}));
+      await act(async()=>fireEvent.click(screen.getAllByRole('button',{name:'Invite friends'})[0]));
+      assert.ok(invitation,container.textContent.slice(-1050));
+      assert.deepEqual(invitation.slice(1),[false,true]);
+      assert.equal(invitation[0].items[0].name,'Corrected dinner');
+      assert.equal(invitation[0].receiptTotalCents,2220000);
       cleanup();
       const partial={...bill,entryMode:'scan',receiptReview:{cropped:true,options:[],selectedOption:'manual',needsTotal:false}};
       render(React.createElement(BillEditor,{initial:partial,people:[user,sara],user,onClose(){},notify(){}}));

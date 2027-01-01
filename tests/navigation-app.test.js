@@ -14,6 +14,10 @@ test('native Back saves manual, scan, Quick Split and ride drafts; failed writes
   Object.defineProperty(globalThis,'navigator',{value:win.navigator,configurable:true});
   win.HTMLDialogElement.prototype.showModal=function(){this.open=true;};
   win.scrollTo=()=>{};
+  const mobile=new win.EventTarget();
+  mobile.matches=false;
+  win.matchMedia=()=>mobile;
+  const resize=matches=>act(()=>{mobile.matches=matches;mobile.dispatchEvent(new win.Event('change'));});
   const user={whatsAppLinked:true,id:'local-user',name:'Local user',claimed:true,emailVerified:true};
   const friend={id:'local-friend',name:'Ride friend',claimed:true};
   localStorage.setItem('tab-together-session','test-session');
@@ -87,6 +91,30 @@ test('native Back saves manual, scan, Quick Split and ride drafts; failed writes
       assert.equal(localStorage.getItem('tab-together-drafts:'+user.id),null);
       assert.equal(screen.queryByText('Saved drafts'),null);
     };
+    resize(true);
+    const tabs=within(screen.getByRole('navigation',{name:'Main navigation'}));
+    assert.deepEqual(tabs.getAllByRole('button').map(b=>b.textContent),['Home','Bills','Outings','Friends']);
+    click('Open menu');
+    const drawer=within(screen.getByRole('dialog',{name:'Menu'}));
+    assert.ok(drawer.getByRole('button',{name:'Profile & settings'}));
+    assert.equal(drawer.queryByRole('button',{name:/Home|Friends|Your bills|Payments/}),null);
+    await go(-1);
+    const tab=name=>fireEvent.click(tabs.getByRole('button',{name}));
+    tab('Outings');
+    assert.ok(tabs.getByRole('button',{name:'Outings',current:'page'}));
+    tab('Bills');
+    assert.ok(tabs.getByRole('button',{name:'Bills',current:'page'}));
+    click('New split');
+    click(/^Quick Split/);
+    fireEvent.change(screen.getByLabelText('Bill name'),{target:{value:'Mobile dinner'}});
+    tab('Friends');
+    await tabs.findByRole('button',{name:'Friends',current:'page'});
+    tab('Home');
+    await screen.findByRole('button',{name:'Continue Mobile dinner'});
+    click('Discard');
+    await waitFor(()=>assert.equal(screen.queryAllByText('Saved drafts').length,0));
+    resize(false);
+    assert.equal(screen.queryByRole('navigation',{name:'Main navigation'}),null);
     for(const mode of ['manual','scan','ride']){
       click(mode==='ride'?/^inDrive ride/:homeButton);
       if(mode==='ride'){

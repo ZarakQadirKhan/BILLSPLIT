@@ -23,6 +23,7 @@ export default function ItemAssignments({
   const [expandedDone,setExpandedDone]=useState(false);
   const [selected, setSelected] = useState([]);
   const remaining = item.quantity - assignedQuantity(item);
+  const partial=item.quantity===1&&item.allocations.some(a=>a.quantity>0&&a.quantity<1);
   const done = Math.abs(remaining) < 0.000001;
   React.useEffect(()=>{if(done)setExpandedDone(false);},[done]);
   const validSelected = selected.filter((id) =>
@@ -78,7 +79,7 @@ export default function ItemAssignments({
       {autoCollapse&&done&&!expandedDone?<button className="button full" aria-label={`Edit assignments for ${item.name}`} onClick={()=>setExpandedDone(true)}>Edit assignments</button>:!sharing ? (
         <>
           <p className="tap-hint">
-            {item.quantity === 1
+            {partial?"Tap to assign the remaining portion.":item.quantity === 1
               ? "Tap who had it. Tap another friend to move it."
               : "One tap = one item. Tap again to add another."}
           </p>
@@ -95,7 +96,7 @@ export default function ItemAssignments({
                   <button
                     className="friend-tap"
                     aria-label={`${item.quantity === 1 ? "Assign" : "Add one"} ${item.name} to ${nameFor(p)}`}
-                    disabled={item.quantity !== 1 && remaining <= 0.000001}
+                    disabled={(partial||item.quantity !== 1) && remaining <= 0.000001}
                     onClick={() =>
                       onChange((current) => tapAssignment(current, p.id))
                     }

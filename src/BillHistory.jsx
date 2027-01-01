@@ -1,3 +1,4 @@
+import {Invitations} from './ClaimItems.jsx';
 import React from 'react';
 import {Car, Utensils, Wallet, Search} from 'lucide-react';
 import {calculate,money} from '../shared/calculations.js';
@@ -6,7 +7,8 @@ import {historyStatus,groupByDay} from './workflow.js';
 import {shortDate} from './ui.jsx';
 
 const filters={all:'All bills',open:'Outstanding',settled:'Settled',draft:'Drafts',claims:'Awaiting claims'};
-export default function BillHistory({bills,localDrafts,debts,user,person,filter,setFilter,search,setSearch,onOpen,onResume,onCreate}){
+export default function BillHistory({sessions=[],bills,localDrafts,debts,user,person,filter,setFilter,search,setSearch,onOpen,onResume,onCreate}){
+  const invites=['claims','all'].includes(filter)?sessions.filter(c=>c.title.toLowerCase().includes(search.trim().toLowerCase())):[];
   const known=new Set(bills.map(b=>b.id));
   const local=localDrafts.filter(d=>!known.has(d.bill.id||d.id)).map(d=>({
     ...d.bill,id:d.id,status:'draft',localDraft:d.bill
@@ -32,6 +34,7 @@ export default function BillHistory({bills,localDrafts,debts,user,person,filter,
         {Object.entries(filters).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select>
     </div>
+    <Invitations sessions={invites} onOpen={onOpen}/>
     {groups.map(([label,items])=><section key={label}>
       <h2>{label}</h2>
       {items.map(({b,status,share,total})=>{
@@ -45,6 +48,6 @@ export default function BillHistory({bills,localDrafts,debts,user,person,filter,
         </button>;
       })}
     </section>)}
-    {!groups.length&&<p>{search||filter!=='all'?<>No matching bills. <button className="text-button" onClick={()=>{setSearch('');setFilter('all');}}>Clear filters</button></>:<button className="button" onClick={onCreate}>Create a bill</button>}</p>}
+    {!groups.length&&!invites.length&&<p>{search||filter!=='all'?<>No matching bills. <button className="text-button" onClick={()=>{setSearch('');setFilter('all');}}>Clear filters</button></>:<button className="button" onClick={onCreate}>Create a bill</button>}</p>}
   </section>;
 }

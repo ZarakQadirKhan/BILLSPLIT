@@ -31,7 +31,6 @@ export default function BillDetails({
   onAction,
   onCopy,
   onEnableClaims,
-  onRefreshClaims,
   onRepeat,
   outing,
   onOpenOuting,
@@ -95,30 +94,11 @@ export default function BillDetails({
       )}
       <div className="editor-layout">
         <div className="editor-main">
-          {!isRide&&bill.status==='draft'&&bill.creatorId===user.id&&(user.whatsAppClaims||bill.claimCode)&&
+          {!isRide&&bill.status==='draft'&&bill.creatorId===user.id&&
             <section className="card">
-              <h2>WhatsApp item claims</h2>
-              {onProfile&&!offline&&user.whatsAppPilot&&user.whatsAppLinked===false&&<button className="text-button" onClick={onProfile}>Link WhatsApp in Profile to use chat (optional)</button>}
-              {bill.claimCode ? <>
-                <p>Share <strong>BILL {bill.claimCode}</strong> with participants. Only selected participants with a linked WhatsApp account can use it. They see the quantities still available.</p>
-                <div className="action-row">
-                  <button className="button" onClick={()=>onCopy('BILL '+bill.claimCode)}><Copy size={16}/> Copy bill code</button>
-                  <button className="button" disabled={offline} onClick={onRefreshClaims}>Refresh assignments</button>
-                </div>
-                <ul>
-                  {bill.items.map(item=>{
-                    const assigned=item.allocations.filter(a=>a.quantity>0);
-                    const left=Math.max(0,item.quantity-assigned.reduce((sum,a)=>sum+a.quantity,0));
-                    return <li key={item.id}><strong>{bill.receipts&&bill.receipts[item.receiptIndex].title+' · '}{item.name}</strong>{assigned.map(a=><span key={a.personId}> · {Number(a.quantity.toFixed(6))} × {person(a.personId).name}</span>)}{left>0.000001&&<span> · {Number(left.toFixed(6))} unassigned</span>}</li>;
-                  })}
-                </ul>
-                <p>Review claims before sending. Linked participants get their share on WhatsApp.</p>
-                <button className="button" onClick={onEdit}><Pencil size={16}/> Edit assignments</button>
-              </> : <>
-                <p>Choose your friends in the editor and leave the items they’ll claim unassigned.</p>
+              <h2>Let friends choose</h2>
                 <button className="button" disabled={offline||openingClaims||!onEnableClaims||result.unassignedUnits<=0.000001||!bill.participants.some(id=>id!==user.id&&person(id).claimed)}
-                  onClick={async()=>{setOpeningClaims(true);try{await onEnableClaims();}finally{setOpeningClaims(false);}}}>Create WhatsApp bill code</button>
-              </>}
+                  onClick={async()=>{setOpeningClaims(true);try{await onEnableClaims();}finally{setOpeningClaims(false);}}}>Invite friends</button>
             </section>}
           {isPayer && !direct && bill.status === "published" && (
             <section className="payer-banner">

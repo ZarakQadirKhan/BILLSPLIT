@@ -14,6 +14,9 @@ import { createOpenAIReceiptScanner } from "../server/openai-receipt.js";
 import { receiptSchema } from "../shared/receipt-schema.js";
 import { parseReceipt, reconcileOCR } from "../shared/parser.js";
 
+import { layoutGuide, locateRows, parseLayout } from "../server/receipt-layout.js";
+import { layoutViews, rowViews } from "../server/receipt-images.js";
+
 function scan(
   prices,
   discountCents,
@@ -191,7 +194,7 @@ test("independent photo reads and conditional investigation recover a missing re
     });
     const r = await scanner(image, "image/png", "test");
     assert.equal(r.receipt.items.length, 19);
-    assert.deepEqual(calls.sort(), missing ? [0, 1, 2, 2, 3] : [0, 1, 2, 2]);
+    assert.deepEqual(calls.sort(), missing ? [0, 1, 1, 2, 2, 3] : [0, 1, 1, 2, 2]);
   }
 });
 
@@ -300,7 +303,7 @@ test('cropped scans skip full investigation and only accept matching independent
       if(url.endsWith('input_tokens'))return Response.json({input_tokens:50});
       const format=JSON.parse(init.body).text?.format.name;
       if(format)formats.push(format);
-      const price=scenario==='disagree'&&formats.length===3?36000:20000;
+      const price=scenario==='disagree'&&formats.filter(f=>f==='receipt_prices').length===2?36000:20000;
       const text=!format?'| Item | Qty |':JSON.stringify(format==='receipt_prices'?
         {rows:[{index:0,name:'Item 0',quantity:1,unitPriceCents:price,lineTotalCents:price}]}:receipt);
       return Response.json({status:'completed',output:[{type:'message',content:[{type:'output_text',text}]}]});
@@ -308,9 +311,85 @@ test('cropped scans skip full investigation and only accept matching independent
     const result=await scanner(image,'image/png','test',scenario==='footer');
     assert.equal(result.source,'openai');
     if(scenario==='footer'){assert.deepEqual(formats,['receipt_footer']);continue;}
-    if(scenario==='cropped'){assert.deepEqual(formats,['receipt']);continue;}
-    assert.deepEqual(formats,['receipt','receipt_prices','receipt_prices']);
+    if(scenario==='cropped'){assert.deepEqual(formats,['receipt_layout','receipt']);continue;}
+    assert.deepEqual(formats,['receipt_layout','receipt','receipt_prices','receipt_prices']);
     assert.equal(result.receipt.items[0].priceMissing,scenario==='disagree');
     if(scenario==='agree')assert.equal(result.receipt.items[0].unitPriceCents,20000);
   }
+});
+
+const beef = "T Beef Teppanyaki";
+const sumoMap = {
+  rotation: 0,
+  columns: ["description", "quantity", "unit_price", "line_total"].map(
+    (role, i) => ({ role, left: [0,470,540,700][i], right: [470,540,700,990][i] }),
+  ),
+  rows: [{ name: beef, kind: "item", top: 615, bottom: 655 }],
+  summary: [
+    { role: "discount", left: 500, right: 990, top: 730, bottom: 750 },
+    { role: "card", left: 10, right: 490, top: 760, bottom: 860 },
+    { role: "cash", left: 500, right: 990, top: 760, bottom: 860 },
+  ],
+};
+
+test("layout rejects bad geometry and avoids guessing repeated row positions", async () => {
+  const parse = overrides => parseLayout(JSON.stringify({...sumoMap, ...overrides}));
+  assert.equal(parse({rotation: 45}), null);
+  assert.equal(parse({rows: [{...sumoMap.rows[0], bottom: 1001}], summary: []}), null);
+  const rows = [...sumoMap.rows, {...sumoMap.rows[0], top: 700, bottom: 720}];
+  const map = parse({rotation: 90, rows});
+  assert.ok(!layoutGuide(map).includes(beef));
+  assert.equal(locateRows(map, rows.slice(0,1), [{index:0,name:beef}]), null);
+  assert.deepEqual(locateRows(map, rows, [{index:1,name:beef}]), [rows[1]]);
+  const photo = await sharp({create:{width:1000,height:500,channels:3,background:"white"}}).png().toBuffer();
+  const {upright} = await layoutViews(photo,map);
+  const [zoom] = await rowViews(upright, [rows[0]]);
+  assert.equal((await sharp(zoom).metadata()).height,260);
+});
+
+test("Sumo layout guides the section readers and zoom, with an independent full read", async () => {
+  const photo = await sharp({create:{width:500,height:1000,channels:3,background:"white"}}).png().toBuffer();
+  const db = {rateLimit:async()=>({count:1}),one:async()=>null,reserveScanBudget:async()=>true,settleScanBudget:async()=>{}};
+  const receipt = scan([400000],120000,null,null,100);
+  Object.assign(receipt.items[0], {name:beef,quantity:2,lineTotalCents:800000,uncertain:true});
+  receipt.paymentOptions = [64000,128000].map((taxCents,i)=>({
+    label:i?"Cash":"Card",taxCents,taxRate:i?16:8,taxBasis:"before",receiptTotalCents:i?808100:744100
+  }));
+  const calls = [];
+  const scanner = createOpenAIReceiptScanner(db,{key:"mock",fetch:async(url,init)=>{
+    if(url.endsWith("input_tokens")) return Response.json({input_tokens:500});
+    const body = JSON.parse(init.body);
+    calls.push(body);
+    const format = body.text?.format.name;
+    const text = !format ? "| Item | Qty |" : JSON.stringify(
+      format==="receipt_layout" ? sumoMap : format==="receipt_prices" ?
+      {rows:[{index:0,name:beef,quantity:2,unitPriceCents:400000,lineTotalCents:800000}]} : receipt
+    );
+    return Response.json({status:"completed",output:[{type:"message",content:[{type:"output_text",text}]}]});
+  }});
+  const result = await scanner(photo,"image/png","test");
+  assert.deepEqual(verifyReceipt(result.receipt).results.map(r=>r.total),[744100,808100]);
+  const sections = calls.filter(c=>c.instructions.includes("Only output the"));
+  assert.equal(sections.length,2);
+  for(const c of sections) assert.match(c.instructions,/unit_price.*line_total.*card.*cash/);
+  const height = async c => (await sharp(Buffer.from(c.input[0].content.at(-1).image_url.split(",")[1],"base64")).metadata()).height;
+  const page = await height(calls.find(c=>c.text?.format.name==="receipt_layout"));
+  const zoom = await height(calls.find(c=>c.text?.format.name==="receipt_prices"));
+  assert.ok(zoom < page*0.3);
+  receipt.paymentOptions = [];
+  receipt.items[0].uncertain = false;
+  const incomplete = await scanner(photo,"image/png","test");
+  assert.match(incomplete.receipt.warnings.join(" "),/both cash and card/);
+});
+
+test("Sumo conflicts surface both a misread rate and a misread card amount", () => {
+  const receipt = scan([82500,55000,340000,130000,700000,300000],482300,null,null,100);
+  Object.assign(receipt.items[4], {name:"Sumo Sunset Roll",quantity:2,unitPriceCents:380000,lineTotalCents:700000});
+  receipt.paymentOptions = [
+    {label:"Card",taxCents:128600,receiptTotalCents:1263900},
+    {label:"Cash",taxCents:257200,receiptTotalCents:1382500},
+  ];
+  const {issues,results} = verifyReceipt(receipt);
+  assert.match(issues.join(" "),/Sunset Roll/);
+  assert.equal(results[0].receiptDifference,10000);
 });

@@ -89,7 +89,7 @@ export async function receiptViews(bytes) {
       })
       .jpeg({ quality: 92 })
       .toBuffer();
-  return Promise.all([crop(0, 0.92), crop(0.42, 1)]);
+  return Promise.all([crop(0, 0.92), crop(0.42, 1), crop(0, 1)]);
 }
 
 // Overlap bands because headers, wrapped rows and footers vary in height.
@@ -102,4 +102,39 @@ export async function priceViews(enhanced, indices, count) {
     return sharp(enhanced).extract({left:0,top,width,height:Math.min(height-top,Math.ceil(height*0.56))})
       .resize({width:Math.min(1900,width*2)}).sharpen().jpeg({quality:95}).toBuffer();
   }));
+}
+
+// Work in the same upright, enhanced image the layout reader measured.
+// Keep the full width so a narrow estimate never separates a price from its name.
+export async function layoutViews(page,layout){
+  const upright=layout.rotation?await sharp(page).rotate(layout.rotation).jpeg({quality:95}).toBuffer():page;
+  const {height}=await sharp(upright).metadata();
+  const section=(regions,start,end)=>regions.length?
+    verticalCrop(upright,height,Math.min(...regions.map(r=>r.top))-65,Math.max(...regions.map(r=>r.bottom))+55):
+    verticalCrop(upright,height,start,end);
+  const charges=layout.rows.filter(r=>['tax','discount','fee'].includes(r.kind));
+  const [items,summary]=await Promise.all([section(layout.rows,0,920),section([...layout.summary,...charges],420,1000)]);
+  return {upright,items,summary};
+}
+
+async function verticalCrop(page,height,start,end,zoom=false){
+  const {width}=await sharp(page).metadata();
+  const top=Math.max(0,Math.floor(start*height/1000));
+  const bottom=Math.min(height,Math.ceil(end*height/1000));
+  const crop=sharp(page).extract({left:0,top,width,height:bottom-top});
+  if(zoom)crop.resize({width:Math.min(1900,width*2)}).sharpen();
+  return crop.jpeg({quality:95}).toBuffer();
+}
+
+export async function rowViews(page,rows){
+  const {height}=await sharp(page).metadata();
+  const bands=[];
+  for(const {top,bottom} of [...rows].sort((a,b)=>a.top-b.top)){
+    const last=bands.at(-1);
+    if(last&&top-45<=last.end)last.end=Math.max(last.end,bottom+45);
+    else bands.push({start:top-45,end:bottom+45});
+  }
+  // Bound both image count and token cost even on long, damaged receipts.
+  if(bands.length>3)return null;
+  return Promise.all(bands.map(b=>verticalCrop(page,height,b.start,b.end,true)));
 }

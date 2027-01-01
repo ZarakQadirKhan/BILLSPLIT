@@ -104,15 +104,14 @@ export function createNavigation(win, owner, { display, save, restore }) {
       const saved=await save();
       if (!active || version!==generation) return;
       if (!saved) {
-        if (['navigation','activity'].includes(route.overlay?.type)) back();
+        if (route.overlay?.type==='activity') back();
         return;
       }
     }
     const {overlay,...underneath}=route;
     if (overlay && same(underneath,next) && current.index>0) {back(next);return;}
-    // Choosing a destination consumes the menu entry, so Back skips the menu.
     // An offset breakdown is content: a bill opened from it should lead
-    // back to that breakdown. Menus and creation forms are launchers.
+    // back to that breakdown. Activity and creation forms are launchers.
     const replaceEntry=replace || (!!overlay && (overlay.type!=='offsets' || !!next.overlay));
     const entry=replaceEntry ? current : {stack:current.stack,key:id(),index:current.index+1};
     write(next,entry,replaceEntry?'replaceState':'pushState');

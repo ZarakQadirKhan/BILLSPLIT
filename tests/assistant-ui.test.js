@@ -19,15 +19,14 @@ test('obsolete assistant history opens Home and neither Home nor the shared navi
   const original=globalThis.fetch,requests=[];
   globalThis.fetch=async url=>{requests.push(url);return Response.json({user,people:[user],outings:[],bills:[],events:[],debts:[],repayments:[]});};
   const vite=await createServer({server:{middlewareMode:true,hmr:false},appType:'custom'});
-  const {render,screen,fireEvent,cleanup,configure}=await import('@testing-library/react');
+  const {render,screen,cleanup,configure}=await import('@testing-library/react');
   configure({asyncUtilTimeout:8000});
   try{
     const {default:App}=await vite.ssrLoadModule('/src/App.jsx');
     render(React.createElement(App));
     await screen.findByRole('button',{name:'Hold to speak a bill'});
     assert.deepEqual(JSON.parse(win.sessionStorage.getItem('paisay-route:alice:chat')),{screen:'overview'});
-    fireEvent.click(screen.getByRole('button',{name:'Open menu'}));
-    await screen.findByRole('navigation',{name:'Destinations'});
+    await screen.findByRole('navigation',{name:'Main navigation'});
     assert.equal(screen.queryByRole('button',{name:/assistant/i}),null);
     assert.ok(requests.every(url=>url==='/api/state'));
   }finally{cleanup();await vite.close();globalThis.fetch=original;win.close();}

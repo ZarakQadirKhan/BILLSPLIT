@@ -12,13 +12,11 @@ import './mobile-navigation.css';
 import BillChanges,{TransferInbox} from './BillChanges.jsx';
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-  House, Equal, ShieldCheck, Settings,
+  House, Equal, ShieldCheck,
   Plus,
   Receipt,
   Users,
   Bell,
-  LayoutDashboard,
-  Menu,
   Check,
   X,
   ChevronRight,
@@ -556,6 +554,22 @@ export default function App({voiceServices}={}) {
     setSignupRecovery(null);
     setModal({type:'firstSteps'});
   }}/>;
+  const tabs = user&&<nav className={mobile?"mobile-tabs":"desktop-tabs"} aria-label="Main navigation">
+        {[
+          ['overview','Home',House],['bills','Bills',Receipt],
+          ['outings','Outings',MapPin],['friends','Friends',Users],
+          ...user.isAdmin?[['admin','Admin',ShieldCheck]]:[]
+        ].map(([target,label,Icon])=>{
+          const active=target==='outings'?billSection==='outings':
+            target==='bills'?!!editor||['bills','bill'].includes(route.screen):route.screen===target;
+          return <button key={target} type="button" aria-label={!mobile&&target==="overview"?"Go home":undefined} aria-current={active?'page':undefined}
+            disabled={target==='admin'&&connection.offline}
+            title={target==='admin'&&connection.offline?'Connect to open the admin dashboard':undefined}
+            onClick={()=>openTab(target)}>
+            <span><Icon size={21} aria-hidden="true"/></span>{label}
+          </button>;
+        })}
+      </nav>;
   return (
     <div className={`app-shell ${editor && editor.kind !== 'ride' ? 'paisay-option-one paisay-food'
       : route.screen==='overview' ? 'paisay-option-one paisay-home' : view==='payments' ? 'wallet' : ''}`}>
@@ -568,34 +582,18 @@ export default function App({voiceServices}={}) {
       </Modal>}
       {modal?.type==='offsets'&&<Modal title="Smart Offset breakdown" onClose={()=>setModal(null)}><OffsetHistory user={user} person={person} {...modal} onBill={openBill}/></Modal>}
       {modal?.type==='celebration'&&<PaymentCelebration onUndo={undoReport} key={modal.payment.id} payment={modal.payment} audio={celebrationAudio} onClose={nav.closeOverlay}/>}
-      {modal?.type==='navigation' && <Modal title="Menu" className="navigation-drawer" onClose={()=>setModal(null)}>
-        <nav className="app-menu" aria-label="Destinations">
-          {mobile?<button disabled={connection.offline} onClick={()=>setModal({type:'profile'})}><Settings size={19}/>Profile & settings</button>:[
-              ['overview','Home',LayoutDashboard],['bills','Your bills',Receipt],['friends','Friends',Users],
-              ['outings','Outings & trips',MapPin],
-              ...user?.isAdmin&&!connection.offline?[['admin','Admin dashboard',ShieldCheck]]:[]
-          ].map(([key,label,Icon])=>(
-            <button key={key} onClick={()=>navigate(key)}><Icon size={19}/>{label}</button>
-          ))}
-        </nav>
-      </Modal>}
       <div className="main-shell">
         {user&&<header className="topbar">
-          <button className="icon-button" disabled={!user} aria-label="Open menu" aria-haspopup="dialog" aria-expanded={modal?.type==='navigation'} onClick={()=>setModal({type:'navigation'})}><Menu/></button>
           {route.screen==='overview' && <span className="paisay-wordmark" aria-label="Paisay Dou"><span>Paisay Dou</span><b aria-hidden="true">$</b></span>}
           {route.screen!=='overview' && (view==='payments'
             ? <h1 className="payments-title">Your payments</h1>
             : <strong className="screen-title">{editor?'New bill':detailId&&!detail?'Your items':detail?'Bill details':outing?'Outing details':
               view==='admin'?'Admin dashboard':view==='friends'?'Friends':billSection==='outings'?'Outings & trips':'Your bills'}</strong>)}
           <div className="top-actions">
+            {!mobile && tabs}
             <span className="currency-label">
               PKR <span>Pakistani rupee</span>
             </span>
-            {!mobile&&<button className="icon-button home-shortcut" aria-label="Go home" title="Home"
-              aria-current={route.screen==='overview'?'page':undefined}
-              onClick={()=>route.screen==='overview'&&!route.correctDraftId?window.scrollTo(0,0):navigate('overview')}>
-              <House size={21} aria-hidden="true"/>
-            </button>}
             <button
               className="icon-button notification-button"
               aria-label="Open activity"
@@ -900,22 +898,7 @@ export default function App({voiceServices}={}) {
         </main>
         {editor && editor.kind!=='ride' && <div className="bill-dock-host" ref={setDockHost}/>}
       </div>
-      {user&&mobile&&<nav className="mobile-tabs" aria-label="Main navigation">
-        {[
-          ['overview','Home',House],['bills','Bills',Receipt],
-          ['outings','Outings',MapPin],['friends','Friends',Users],
-          ...user.isAdmin?[['admin','Admin',ShieldCheck]]:[]
-        ].map(([target,label,Icon])=>{
-          const active=target==='outings'?billSection==='outings':
-            target==='bills'?!!editor||['bills','bill'].includes(route.screen):route.screen===target;
-          return <button key={target} type="button" aria-current={active?'page':undefined}
-            disabled={target==='admin'&&connection.offline}
-            title={target==='admin'&&connection.offline?'Connect to open the admin dashboard':undefined}
-            onClick={()=>openTab(target)}>
-            <span><Icon size={21} aria-hidden="true"/></span>{label}
-          </button>;
-        })}
-      </nav>}
+      {mobile && tabs}
       {toast && (
         <div className="toast" role="status">
           <Check size={17} />

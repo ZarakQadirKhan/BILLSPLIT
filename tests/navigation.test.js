@@ -27,13 +27,13 @@ function fixture(t,url='https://paisay.test/',options={}) {
     reload(nextOwner=owner){nav.stop();owner=nextOwner;start();}};
 }
 
-test('menu selections consume their entry and Back and Forward retrace bills and outings',async t=>{
-  const f=fixture(t), menu={type:'navigation'};
+test('activity selections consume their entry and Back and Forward retrace bills and outings',async t=>{
+  const f=fixture(t), activity={type:'activity'};
   const bills={screen:'bills'},bill={screen:'bill',id:'dinner'},outings={screen:'outings'},outing={screen:'outing',id:'trip'};
   assert.equal(f.win.history.length,1);
-  await f.nav.open({...home,overlay:menu});
+  await f.nav.open({...home,overlay:activity});
   assert.deepEqual(await f.go(-1),home);
-  assert.deepEqual(await f.go(1),{...home,overlay:menu});
+  assert.deepEqual(await f.go(1),{...home,overlay:activity});
   await f.nav.open(bills);
   await f.nav.open(bills);
   assert.equal(f.win.history.length,2);
@@ -43,7 +43,7 @@ test('menu selections consume their entry and Back and Forward retrace bills and
   assert.deepEqual(await f.go(1),bills);
   assert.deepEqual(await f.go(1),bill);
   await f.go(-1);
-  await f.nav.open({...bills,overlay:menu});
+  await f.nav.open({...bills,overlay:activity});
   await f.nav.open(outings);
   await f.nav.open(outing);
   assert.deepEqual(await f.go(-1),outings);
@@ -109,7 +109,7 @@ test('failed Back rolls back the actual history position without losing the forw
   assert.equal(saves,3);
 });
 
-test('same-document deep links adopt one entry and closing the menu on the current destination retraces to it',async t=>{
+test('same-document deep links adopt one entry and closing activity on the current destination retraces to it',async t=>{
   const f=fixture(t);
   const bills={screen:'bills'};
   await f.nav.open(bills);
@@ -125,7 +125,7 @@ test('same-document deep links adopt one entry and closing the menu on the curre
   assert.deepEqual(await f.go(-1),breakdown);
   assert.deepEqual(await f.go(-1),bills);
 
-  await f.nav.open({...bills,overlay:{type:'navigation'}});
+  await f.nav.open({...bills,overlay:{type:'activity'}});
   const closed=new Promise(resolve=>f.win.addEventListener('popstate',resolve,{once:true}));
   await f.nav.open(bills);
   await closed;

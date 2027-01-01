@@ -64,3 +64,29 @@
     .mobile-tabs button span {width:44px}
   }
 }
+
+.desktop-tabs {
+  display:flex;
+  gap:4px;
+}
+.desktop-tabs button {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding:0 12px;
+  min-height:44px;
+  border:0;
+  border-radius:14px;
+  background:transparent;
+  color:inherit;
+  font-size:.875rem;
+  font-weight:600;
+}
+.desktop-tabs button span {display:flex}
+.desktop-tabs button:hover {background:color-mix(in srgb,currentColor 8%,transparent)}
+.desktop-tabs button[aria-current] {background:#ece6ff;color:#4324c6}
+html[data-theme=dark] .desktop-tabs button[aria-current] {background:#43366e;color:#eeeaff}
+@media (max-width:1050px) {
+  .desktop-tabs button {flex-direction:column;gap:2px;padding:4px 6px;font-size:.75rem}
+}
+@media (max-width:1200px) { .topbar .currency-label {display:none} }

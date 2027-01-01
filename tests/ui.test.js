@@ -536,8 +536,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
     };
     try {
       render(React.createElement(App));await act(async()=>{});
-      fireEvent.click(screen.getByRole('button',{name:'Open menu'}));
-      fireEvent.click(screen.getByRole('button',{name:'Outings & trips'}));
+      fireEvent.click(screen.getByRole('button',{name:'Outings'}));
       fireEvent.click(screen.getByRole('button',{name:'Plan an outing'}));
       fireEvent.change(screen.getByLabelText('Outing name'),{target:{value:'Saturday night'}});
       fireEvent.click(screen.getByRole('button',{name:'Sara',exact:true}));
@@ -613,8 +612,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
         fireEvent.click(screen.getByRole('button',{name}));
         assert.equal(screen.getByRole('button',{name}).getAttribute('aria-pressed'),'true');
       }
-      fireEvent.click(screen.getByRole('button',{name:'Open menu'}));
-      fireEvent.click(screen.getByRole('button',{name:'Home'}));
+      fireEvent.click(screen.getByRole('button',{name:'Go home'}));
       assert.equal(screen.queryByRole('dialog'),null);
       fireEvent.click(screen.getByRole('button',{name:/^You owe/}));
       assert.equal(screen.getByRole('button',{name:'You owe',exact:true}).getAttribute('aria-pressed'),'true');

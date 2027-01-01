@@ -62,11 +62,10 @@ test('native Back saves manual, scan, Quick Split and ride drafts; failed writes
     const {default:App}=await vite.ssrLoadModule('/src/App.jsx');
     render(React.createElement(App));
     await screen.findByRole('button',{name:homeButton});
-    click('Open menu');
-    const menu=within(screen.getByRole('dialog',{name:'Menu'}));
-    assert.ok(menu.getByRole('button',{name:'Your bills'}));
-    assert.equal(menu.queryByRole('button',{name:/activity|payments|you owe|owed to you/i}),null);
-    await go(-1);
+    const desktop=within(screen.getByRole('navigation',{name:'Main navigation'}));
+    assert.ok(desktop.getByRole('button',{name:'Bills'}));
+    assert.equal(desktop.queryByRole('button',{name:/activity|payments|you owe|owed to you/i}),null);
+    assert.equal(screen.queryByRole('button',{name:'Open menu'}),null);
     click('Open activity');
     const popup=within(screen.getByRole('dialog',{name:'Activity'}));
     assert.ok(popup.getByText('Previous bill settled'));
@@ -94,11 +93,8 @@ test('native Back saves manual, scan, Quick Split and ride drafts; failed writes
     resize(true);
     const tabs=within(screen.getByRole('navigation',{name:'Main navigation'}));
     assert.deepEqual(tabs.getAllByRole('button').map(b=>b.textContent),['Home','Bills','Outings','Friends']);
-    click('Open menu');
-    const drawer=within(screen.getByRole('dialog',{name:'Menu'}));
-    assert.ok(drawer.getByRole('button',{name:'Profile & settings'}));
-    assert.equal(drawer.queryByRole('button',{name:/Home|Friends|Your bills|Payments/}),null);
-    await go(-1);
+    assert.equal(screen.queryByRole('button',{name:'Open menu'}),null);
+    assert.ok(screen.getByRole('button',{name:'Edit your profile'}));
     const tab=name=>fireEvent.click(tabs.getByRole('button',{name}));
     tab('Outings');
     assert.ok(tabs.getByRole('button',{name:'Outings',current:'page'}));
@@ -114,7 +110,7 @@ test('native Back saves manual, scan, Quick Split and ride drafts; failed writes
     click('Discard');
     await waitFor(()=>assert.equal(screen.queryAllByText('Saved drafts').length,0));
     resize(false);
-    assert.equal(screen.queryByRole('navigation',{name:'Main navigation'}),null);
+    assert.ok(screen.getByRole('button',{name:'Go home'}));
     for(const mode of ['manual','scan','ride']){
       click(mode==='ride'?/^inDrive ride/:homeButton);
       if(mode==='ride'){

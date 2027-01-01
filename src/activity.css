@@ -9,7 +9,6 @@ html { scroll-padding-top:var(--header-height) }
   min-width:0;line-height:1.12;letter-spacing:-.035em;
 }
 .app-shell .topbar .top-actions {gap:6px;flex:none}
-.topbar .home-shortcut[aria-current] {background:#eae4ff;color:#4725c8}
 .topbar .bell-count {
   position:absolute;right:1px;top:1px;display:grid;place-items:center;
   min-width:17px;height:17px;padding:0 4px;border-radius:9px;

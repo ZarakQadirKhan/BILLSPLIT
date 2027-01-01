@@ -29,7 +29,7 @@ export function useAppNavigation(state,flushEditor,setError) {
     if (!value) {closeOverlay();return;}
     let overlay;
     switch(value.type) {
-      case 'activity': case 'navigation': case 'profile': case 'createOuting': case 'addFriend':
+      case 'activity': case 'profile': case 'createOuting': case 'addFriend':
         overlay={type:value.type};break;
       case 'offsets':
         overlay={type:'offsets'};

@@ -14,7 +14,7 @@ const estimate=amount=>amount<0?'Pending review':money(amount);
 const describe=items=>items.map(i=>units(i.quantity)+' × '+i.name).join(', ')||'No items';
 
 // One small version check at a time, only while this view is visible.
-function useLive(active,read,apply){
+function useLive(active,read,apply,delayNext){
   const latest=useRef();
   latest.current={read,apply};
   const [error,setError]=useState('');
@@ -41,7 +41,10 @@ function useLive(active,read,apply){
         if(!stopped)timer=setTimeout(tick,4000);
       }
     }
-    tick();
+    if(delayNext?.current){
+      delayNext.current=false;
+      timer=setTimeout(tick,4000);
+    }else tick();
     document.addEventListener('visibilitychange',tick);
     return ()=>{stopped=true;clearTimeout(timer);document.removeEventListener('visibilitychange',tick);};
   },[active,revision]);
@@ -60,7 +63,18 @@ export function Invitations({sessions,onOpen}){
 export function ClaimDashboard({initial,user,person,onEdit,onCopy,onDiscard,onBack}){
   const [live,setLive]=useState(null);
   const bill=live?.bill.version>=initial.version?live.bill:initial;
-  const [error,refresh]=useLive(true,()=>request('/bills/'+bill.id+'/assignments?version='+(live?.bill.version||0)),setLive);
+  const [releaseError,setReleaseError]=useState('');
+  const path='/bills/'+bill.id+'/assignments';
+  const [error,refresh]=useLive(true,()=>request(path+'?version='+(live?.bill.version||0)+'&stamp='+(live?.stamp||'')),
+    update=>setLive(old=>update.bill?update:{...old,...update}));
+  const holds=live?.holds||[];
+  async function release(hold){
+    try{
+      setReleaseError('');
+      await request(path+'/release',{method:'POST',body:{holdId:hold.id}});
+    }catch(e){setReleaseError(e.message);}
+    refresh();
+  }
   const result=calculate(bill);
   const ready=result.unassignedUnits<=1e-6;
   return <section className="claim-dashboard">
@@ -70,22 +84,27 @@ export function ClaimDashboard({initial,user,person,onEdit,onCopy,onDiscard,onBa
       <div className="claim-line"><strong>{ready?'All items assigned':units(result.unassignedUnits)+' left to assign'}</strong>
         <button className="text-button" onClick={refresh} aria-label="Refresh assignments"><RefreshCw size={18}/></button></div>
       <progress max={bill.items.length} value={bill.items.reduce((n,i)=>n+assignedQuantity(i)/i.quantity,0)}/>
-      {error&&<p role="alert">{error}</p>}
+      {(error||releaseError)&&<p role="alert">{error||releaseError}</p>}
       <button className="button primary full" onClick={()=>onEdit(bill)}>{ready?'Review & finalize':'Edit assignments'}</button>
       {user.whatsAppClaims&&<button className="button full" aria-label="Copy WhatsApp bill code" onClick={()=>onCopy('BILL '+bill.claimCode)}>
         <Copy size={16}/> <span>WhatsApp · {bill.claimCode}</span></button>}
     </div>
     <div className="card"><h2>People</h2>
-      {bill.participants.map(id=><div className="claim-line" key={id}>
-        <span>{person(id).name}<small>{id===user.id?'You':person(id).guest?'Guest':bill.claimedBy.includes(id)?(bill.items.some(i=>i.allocations.some(a=>a.personId===id&&a.quantity>0))?'Confirmed':'No items'):'Awaiting selection'}</small></span>
-        <strong>{estimate(result.shares[id].total)}</strong></div>)}
+      {bill.participants.map(id=>{
+        const hold=holds.find(h=>h.user===id);
+        return <div className="claim-line" key={id}>
+        <span>{person(id).name}<small>{hold?'Selecting items':id===user.id?'You':person(id).guest?'Guest':bill.claimedBy.includes(id)?(bill.items.some(i=>i.allocations.some(a=>a.personId===id&&a.quantity>0))?'Confirmed':'No items'):'Awaiting selection'}</small></span>
+        {hold?<button className="text-button" onClick={()=>release(hold)}>Release</button>:<strong>{estimate(result.shares[id].total)}</strong>}</div>;
+      })}
     </div>
     <div className="card"><h2>Assignments</h2>
       {bill.items.map(i=>{
-        const left=i.quantity-assignedQuantity(i);
+        const held=holds.flatMap(h=>h.items.filter(p=>p.id===i.id).map(p=>({...p,user:h.user})));
+        const left=i.quantity-assignedQuantity(i)-held.reduce((sum,p)=>sum+p.quantity,0);
         return <div className="claim-line" key={i.id}><span><strong>{i.name}</strong>
-          <small>{i.allocations.filter(a=>a.quantity).map(a=>person(a.personId).name+' × '+units(a.quantity)).join(' · ')}</small></span>
-          {left>1e-6?<b>{units(left)} left</b>:<Check aria-label="Assigned" size={18}/>}</div>;
+          <small>{i.allocations.filter(a=>a.quantity).map(a=>person(a.personId).name+' × '+units(a.quantity)).join(' · ')}</small>
+          {held.map(p=><small key={p.user}>Reserved · {person(p.user).name} × {units(p.quantity)}</small>)}</span>
+          {left>1e-6?<b>{units(left)} left</b>:held.length?<b>Reserved</b>:<Check aria-label="Assigned" size={18}/>}</div>;
       })}
     </div>
     {!!live?.history.length&&<details className="card"><summary>Recent changes</summary>
@@ -125,58 +144,64 @@ function Portions({item,count,change}){
 
 export default function ClaimItems({token,billId,onBack,onConfirmed}){
   const [bill,setBill]=useState(null);
-  const [choices,setChoices]=useState(new Map());
-  const [preview,setPreview]=useState(null);
   const [review,setReview]=useState(false);
   const [error,setError]=useState('');
   const [saving,setSaving]=useState(false);
   const [notice,setNotice]=useState('');
+  const [seconds,setSeconds]=useState(0);
   const locked=useRef(false);
+  const delayNext=useRef(false);
+  const hold=bill?.reservation;
+  const choices=new Map(hold?.items.map(i=>[i.id,i.quantity]));
+  const share=bill?.share;
+
+  function apply(result){
+    if(result.confirmed)onConfirmed?.();
+    const ms=result.reservation?.ms||0;
+    setSeconds(Math.ceil(ms/1000));
+    setBill({...result,deadline:Date.now()+ms});
+  }
   const [liveError,reload]=useLive(!saving&&!bill?.confirmed,
-    ()=>send(billId,token,'view',{version:bill?.version}),result=>{
+    ()=>send(billId,token,'view',{version:bill?.version,stamp:bill?.stamp}),result=>{
       if(locked.current)return;
-      if(result.confirmed)onConfirmed?.();
-      else if(bill){
-        const kept=new Map();
-        for(const [id,count] of choices){
-          const next=result.items.find(i=>i.id===id),old=bill.items.find(i=>i.id===id);
-          if(next&&old?.name===next.name&&old.price===next.price&&count<=next.available+1e-6)kept.set(id,count);
-        }
-        setChoices(kept);setPreview(null);setReview(false);setError('');
-        setNotice(kept.size<choices.size?'An item changed or ran out. Check your remaining choices.':'Availability updated.');
+      if(bill&&(hold?.id!==result.reservation?.id||bill.version!==result.version)){
+        setReview(false);
+        setNotice(hold&&!result.reservation?'Reservation ended. Choose from the available items.':'Availability updated. Check your selection.');
       }
-      setBill(result);
-    });
+      apply(result);
+    },delayNext);
   useEffect(()=>{
-    if(!choices.size||!bill||bill.confirmed)return;
-    const controller=new AbortController();
-    const selection={version:bill.version,items:Array.from(choices,([id,quantity])=>({id,quantity}))};
-    const timer=setTimeout(async()=>{
-      try{
-        const result=await send(billId,token,'preview',selection,controller.signal);
-        if(controller.signal.aborted)return;
-        if(result.confirmed){setBill(result);onConfirmed?.();}
-        else setPreview({selection,...result});
-      }catch(e){if(!controller.signal.aborted)setError(e.message);}
-    },220);
-    return ()=>{clearTimeout(timer);controller.abort();};
-  },[choices,bill,token,billId]);
+    if(!hold)return;
+    const timer=setInterval(()=>{
+      const left=Math.max(0,Math.ceil((bill.deadline-Date.now())/1000));
+      setSeconds(left);
+      if(!left){
+        clearInterval(timer);setReview(false);reload();
+      }
+    },500);
+    return ()=>clearInterval(timer);
+  },[bill]);
+
+  async function update(action,items=[]){
+    if(locked.current)return;
+    locked.current=true;setSaving(true);setError('');setNotice('');
+    try{
+      const selection={version:bill.version,holdId:hold?.id,items,
+        nothing:!bill.selected.length,acceptAssigned:!!bill.selected.length};
+      const result=await send(billId,token,action,selection);
+      delayNext.current=!liveError;
+      apply(result);
+      if(action==='cancel')setReview(false);
+    }catch(e){delayNext.current=false;setError(e.message);setReview(false);}
+    finally{locked.current=false;setSaving(false);}
+  }
   function change(item,quantity){
+    if(locked.current||!item.available)return;
     const next=new Map(choices);
     if(quantity>1e-6)next.set(item.id,Math.min(quantity,item.available));
     else next.delete(item.id);
-    setChoices(next);setError('');setPreview(null);setNotice('');
+    update(next.size?'reserve':'cancel',Array.from(next,([id,quantity])=>({id,quantity})));
   }
-  async function confirm(){
-    if(locked.current)return;
-    locked.current=true;setSaving(true);setError('');
-    try{
-      const selection=preview?.selection||{version:bill.version,items:[],nothing:!bill.selected.length,acceptAssigned:!!bill.selected.length};
-      setBill(await send(billId,token,'confirm',selection));onConfirmed?.();
-    }catch(e){setError(e.message);setReview(false);}
-    finally{locked.current=false;setSaving(false);}
-  }
-  const share=bill?.confirmed||!choices.size?bill?.share:preview?.share;
   return <section className="claim-items">
     <header>{onBack?<button onClick={onBack}>← Back</button>:<strong>Paisay Dou</strong>}
       {!bill?.confirmed&&<button disabled={saving} onClick={reload}><RefreshCw size={15}/> Refresh</button>}</header>
@@ -191,7 +216,7 @@ export default function ClaimItems({token,billId,onBack,onConfirmed}){
     </section>:bill&&<>
       {review?<section className="card">
         <h2>Review your selection</h2>
-        <p>{describe(preview?.selected||bill.selected)}</p>
+        <p>{describe(hold?.selected||bill.selected)}</p>
         {!choices.size&&!bill.selected.length&&!!share.fees&&<p>Your estimate includes shared fees. Ask the creator to remove you if needed.</p>}
         <p>Only the creator can make changes after you confirm.</p>
         <button disabled={saving} onClick={()=>setReview(false)}>Change selection</button>
@@ -199,19 +224,25 @@ export default function ClaimItems({token,billId,onBack,onConfirmed}){
       <h2>{bill.items.length?'Choose your items':'All items assigned'}</h2>
       {!!bill.selected.length&&<p>Already assigned to you · {describe(bill.selected)}</p>}
       {notice&&<p role="status">{notice}</p>}
+      <fieldset className="claim-options" disabled={saving}>
       {bill.items.map(item=>{
         const count=choices.get(item.id)||0;
         return <div className="claim-row" key={item.id} data-selected={count>0}>
-          <button className="claim-name" aria-pressed={count>0} onClick={()=>change(item,count?0:1)}>
-            <strong>{item.name}</strong><small>{item.price} · {units(item.available)} left</small>
+          <button className="claim-name" disabled={!item.available} aria-pressed={count>0} onClick={()=>change(item,count?0:1)}>
+            <strong>{item.name}</strong><small>{item.price} · {item.available?units(item.available)+' available':'Reserved'}{item.available>0&&item.reserved>1e-6?' · '+units(item.reserved)+' reserved':''}</small>
           </button>
           <button disabled={!count} aria-label={'Remove '+item.name} onClick={()=>change(item,count-1)}><Minus size={18}/></button>
           <b>{units(count)}</b>
           <button disabled={count>=item.available-1e-6} aria-label={'Add '+item.name} onClick={()=>change(item,count+1)}><Plus size={18}/></button>
-          <Portions item={item} count={count} change={change}/>
+          {item.available>0&&<Portions item={item} count={count} change={change}/>}
         </div>;
-      })}</>}
-      <section className="claim-total card">
+      })}</fieldset></>}
+      <section className="claim-total card" aria-busy={saving}>
+        {hold&&<div className="hold-time" data-urgent={seconds<=15}>
+          <span role="timer">Reserved · {Math.floor(seconds/60)}:{String(seconds%60).padStart(2,'0')}</span>
+          <button disabled={saving} onClick={()=>update('cancel')}>Cancel</button>
+        </div>}
+        {hold&&seconds<=15&&<small role="alert">Reservation ending. Confirm now or adjust your selection.</small>}
         {error&&<p role="alert">{error}</p>}
         <div aria-live="polite"><strong>Estimated share</strong><strong>{share?estimate(share.total):error?'—':'Calculating…'}</strong></div>
         {share&&!!(share.discount||share.tax||share.fees)&&<small>Items {money(share.items)}
@@ -220,8 +251,8 @@ export default function ClaimItems({token,billId,onBack,onConfirmed}){
           {!!share.fees&&<> · Fees {money(share.fees)}</>}
         </small>}
         <button className={'button full '+(review||choices.size?'primary':'')}
-          disabled={saving||!!liveError||!!choices.size&&!preview} onClick={review?confirm:()=>setReview(true)}>
-          {saving?'Confirming…':review?'Confirm selection':choices.size?'Review my items':bill.selected.length?'Review assigned items':'I didn’t order anything'}</button>
+          disabled={saving||!!liveError||!!hold&&!seconds} onClick={review?()=>update('confirm',hold?.items):()=>setReview(true)}>
+          {saving?'Saving…':review?'Confirm selection':choices.size?'Review my items':bill.selected.length?'Review assigned items':'I didn’t order anything'}</button>
       </section>
     </>}
   </section>;

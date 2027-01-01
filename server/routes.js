@@ -1,3 +1,4 @@
+import {reservations,override,store} from './reservations.js';
 import {createPush} from './push.js';
 import {groupWorker} from './group-suggestions.js';
 import {sendState} from './state-sync.js';
@@ -236,24 +237,39 @@ export async function createApi(dataDirectory, options = {}) {
   });
   api.post('/claim-items',async(req,res)=>{
     if(!claimEnabled)fail('WhatsApp claims are unavailable.',503);
-    const limit=await db.rateLimit(hash('claim-items:'+req.ip));
-    if(limit.count>180)fail('Please wait a minute before trying again.',429);
-    res.json(await billClaims.picker(req.body,config.recipients));
+    // A table on shared Wi-Fi must not exhaust one IP quota by polling.
+    res.json(await billClaims.picker(req.body,config.recipients,null,async user=>{
+      const limit=await db.rateLimit(hash('claim-items:'+(user?'user:'+user:'ip:'+req.ip)));
+      if(limit.count>180)fail('Please wait a minute before trying again.',429);
+    }));
   });
   api.use(requireUser);
   api.post('/bills/:id/items',async(req,res)=>{
     res.json(await billClaims.picker(req.body||{},[],{userId:req.user.id,billId:req.params.id}));
   });
+  api.post('/bills/:id/assignments/release',async(req,res)=>{
+    const id=req.params.id;
+    await db.transaction(async()=>{
+      const row=await db.one('bills',{id,creator_id:req.user.id,status:'draft',claim_code:{$exists:true}},{projection:{id:1}});
+      if(!row)fail('Collection unavailable.',404);
+      const {holds,now}=await reservations(db,id,options.clock);
+      const next=holds.filter(h=>h.id!==req.body?.holdId);
+      if(next.length===holds.length)fail('Reservation changed. Check the current selection.',409);
+      await store(db,id,next,now);
+    });
+    res.json({ok:true});
+  });
   api.get('/bills/:id/assignments',async(req,res)=>{
     const filter={id:req.params.id,creator_id:req.user.id,status:'draft',claim_code:{$exists:true}};
     res.set('Cache-Control','private, no-store');
+    const {stamp,holds}=await reservations(db,req.params.id,options.clock);
     if(req.query.version&&await db.one('bills',{...filter,version:Number(req.query.version)},{projection:{id:1}}))
-      return res.json({unchanged:true});
+      return res.json(stamp===(req.query.stamp||'')?{unchanged:true}:{stamp,holds});
     const row=await db.one('bills',filter);
     if(!row)fail('Collection closed. Return to Bills.',404);
     const history=await db.many('events',{bill_id:row.id,user_id:req.user.id,assignmentChanges:{$exists:true}},
       {projection:{_id:0,assignmentChanges:1,created_at:1},sort:{created_at:-1},limit:20});
-    res.json({bill:billResult(row),history});
+    res.json({bill:billResult(row),history,stamp,holds});
   });
   push.mount(api,limited);
   function visibleBillFilter(userId,outings) {
@@ -540,9 +556,10 @@ export async function createApi(dataDirectory, options = {}) {
       const billId = existing?.id || draftKey || randomUUID();
       if (existing) await db.update('bills', { id: billId }, { $set: { data: bill, participants: billAudience(bill) }, $inc: { version: 1 } });
       else await db.insert('bills', { id: billId, ...(draftKey?{draft_fingerprint:hash(canonical(bill))}:{}), creator_id: req.user.id, status: 'draft', data: bill, participants: billAudience(bill), version: 1, created_at: now() });
-      if(existing?.claim_code)
+      if(existing?.claim_code){
+        await override(db,existing,bill,options.clock);
         await assignmentEvents(db,existing,bill,req.user.id,options.clock,{publishing:req.publishing});
-      else if(req.body.collect===true)
+      }else if(req.body.collect===true)
         await billClaims.activate(req.user.id,billId,(existing?.version||0)+1);
       return billResult(await db.one('bills', { id: billId }));
     });
@@ -562,6 +579,7 @@ export async function createApi(dataDirectory, options = {}) {
       if(!row)fail('Draft unavailable.',404);
       if(row.status!=='draft')fail('This bill has been published. Only drafts can be discarded.',409);
       if(row.version!==version)fail('This draft changed. Refresh and review it before discarding.',409);
+      if(row.claim_code)await override(db,row,null,options.clock);
       const removed=await db.remove('bills',{id,creator_id,status:'draft',version});
       if(!removed.deletedCount)fail('This draft changed. Refresh and try again.',409);
       // Retain only the identifier and owner so an old save cannot recreate the bill.
@@ -594,6 +612,7 @@ export async function createApi(dataDirectory, options = {}) {
       const publishedAt = (options.clock?.() ?? new Date()).toISOString();
       const published=await db.update('bills', { id: row.id, status:'draft', version:row.version }, { $set: { status: 'published', published_at: publishedAt }, $inc: { version: 1 } });
       if(published.matchedCount!==1)fail('Bill changed. Refresh and try again.',409);
+      if(row.claim_code)await override(db,row,null,options.clock);
       const newDebts = result.transfers.map(transfer => ({ id: randomUUID(), bill_id: row.id, debtor_id: transfer.debtorId, ...(isGuestId(transfer.debtorId)?{guest_owner_id:userId}:{}), creditor_id: transfer.creditorId, amount: transfer.amount, status: 'assigned', reference: '', note: '', assigned_at: publishedAt, updated_at: publishedAt }));
       if (newDebts.length) await db.insertMany('debts', newDebts);
       const pairs=new Map(result.transfers.filter(t=>!isGuestId(t.debtorId)&&!isGuestId(t.creditorId)).map(t=>[JSON.stringify([t.debtorId,t.creditorId].sort()),[t.debtorId,t.creditorId]]));

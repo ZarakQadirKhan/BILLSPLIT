@@ -141,7 +141,7 @@ export function createPilot({db,assistant,clock=()=>new Date(),config=pilotConfi
       if(job.pageWitness!==link.more.after)return {pages:['Reply directly to the last review page with NEXT.'],keep:true};
       return link.more;
     }
-    if(billClaims&&job.input.kind==='text'&&!['yes','review','new bill','cancel','change','keep details'].includes(command)){
+    if(billClaims&&job.input.kind==='text'&&!['yes','review','new bill','change','keep details'].includes(command)){
       const claimReply=await billClaims.turn(job,link);
       if(claimReply)return {pages:paginateMessage(claimReply)};
     }

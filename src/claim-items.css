@@ -48,3 +48,8 @@ html[data-theme=dark] .claim-mode button[aria-pressed=true],html[data-theme=dark
 .claim-dashboard>.text-button {justify-self:start}
 .claim-dashboard .claim-line {flex-wrap:wrap}
 .main-shell .claim-items {padding-inline:0}
+.claim-options {border:0;padding:0;margin:0;min-width:0}
+.claim-items .hold-time {background:var(--claim-soft);padding:0 12px;border-radius:12px;margin-bottom:12px;font-weight:650;font-variant-numeric:tabular-nums}
+.claim-items .hold-time[data-urgent=true] {background:#ffdc86;color:#39290a}
+.claim-items .hold-time button {margin:0;text-decoration:underline}
+.claim-items .claim-total [role=alert] {margin-bottom:8px}

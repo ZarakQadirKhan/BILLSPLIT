@@ -1,3 +1,5 @@
+export const MAX_ROUNDING_CENTS = 500;
+
 export const taxNeedsEntry = bill => bill.kind !== 'ride' && bill.status !== 'published' && bill.tax?.confirmed !== true;
 
 export function receiptReviewErrors(bill) {
@@ -20,7 +22,7 @@ export function validateReceiptReview(review) {
       const n=o[key];
       if(n==null) continue;
       if(key==='discountRate' ? !Number.isFinite(n)||n<0||n>100 :
-         !Number.isSafeInteger(n)||(key==='roundingCents'?Math.abs(n)>100:n<0||n>1e10))
+         !Number.isSafeInteger(n)||(key==='roundingCents'?Math.abs(n)>MAX_ROUNDING_CENTS:n<0||n>1e10))
         throw Error('Invalid payment discount or rounding.');
       extras[key]=n;
     }

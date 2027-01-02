@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import sharp from "sharp";
 import {
   verifyReceipt,
-  receiptRounding,
   checkTaxBasis,
   receiptHints,
   mealGroups,
@@ -117,7 +116,7 @@ test("both Sumo receipts preserve alternative totals and exact printed discount"
     );
   }
 });
-test("pharmacy rounding is flagged without silent adjustment, baked, dahlia and inclusive delivery", () => {
+test("raw pharmacy scan retains the printed difference, baked, dahlia and inclusive delivery", () => {
   const pharmacy = scan(
     [7323, 28000, 36798, 29700, 1000],
     null,
@@ -198,7 +197,7 @@ test("independent photo reads and conditional investigation recover a missing re
   }
 });
 
-test("whole rupee rounding needs confirmation and never hides an unresolved price", () => {
+test("automatic rounding waits for missing prices", () => {
   const pharmacy = scan(
     [7323, 28000, 36798, 29700, 1000],
     null,
@@ -214,13 +213,11 @@ test("whole rupee rounding needs confirmation and never hides an unresolved pric
     items: pharmacy.items,
   };
   bill.tax.confirmed = true;
-  const patch = receiptRounding(bill, calculate(bill));
-  assert.equal(patch.adjustmentCents, -21);
-  assert.equal(calculate({ ...bill, ...patch }).receiptDifference, 0);
+  assert.equal(calculate(bill).automaticRounding, -21);
+  assert.equal(calculate(bill).receiptDifference, 0);
   assert.equal(bill.adjustmentCents, 0);
   bill.items[0].priceMissing = true;
-  assert.equal(receiptRounding(bill, calculate(bill)), null);
-  assert.ok(verifyReceipt(pharmacy).investigations.length);
+  assert.equal(calculate(bill).automaticRounding, 0);
 });
 test("free items stay in review, unexplained differences still need a second look", () => {
   const r = scan([0, 50000], null, 0, 50000);

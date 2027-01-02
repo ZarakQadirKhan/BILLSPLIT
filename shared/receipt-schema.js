@@ -1,3 +1,4 @@
+import { MAX_ROUNDING_CENTS } from "./receipt-review.js";
 import { id } from "./calculations.js";
 
 const object = (properties) => ({
@@ -9,7 +10,7 @@ const object = (properties) => ({
 const text = (maxLength) => ({ type: "string", maxLength });
 const amount = { type: ["integer", "null"], minimum: 0, maximum: 10000000000 };
 const rate = { type: ["number", "null"], minimum: 0, maximum: 100 };
-const rounding = {type:["integer","null"],minimum:-100,maximum:100};
+const rounding = {type:["integer","null"],minimum:-MAX_ROUNDING_CENTS,maximum:MAX_ROUNDING_CENTS};
 const paymentOption = object({
   discountCents:amount, discountRate:rate, roundingCents:rounding,
   label: {...text(80),minLength:1}, taxCents:amount,taxRate:rate,

@@ -127,8 +127,14 @@ export function Breakdown({ result, compact = false }) {
       </div>
       <div>
         <span>Fees & adjustments</span>
-        <span>{money(result.fees)}</span>
+        <span>{money(result.fees - (result.automaticRounding || 0))}</span>
       </div>
+      {!!result.automaticRounding && (
+        <div>
+          <span>Automatic rounding</span>
+          <span>{result.automaticRounding > 0 ? "+" : "−"}{money(Math.abs(result.automaticRounding))}</span>
+        </div>
+      )}
       <div className="total">
         <span>{result.taxMissing ? 'Total before tax' : compact ? "Your share" : "Final bill"}</span>
         <strong>{money(result.total)}</strong>

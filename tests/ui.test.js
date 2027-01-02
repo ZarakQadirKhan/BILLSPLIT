@@ -467,8 +467,7 @@ test('interactive editor recalculates capped discounts, allocations and receipt 
       items:[{...choices.items[0],quantity:1,unitPriceCents:102821,lineTotalCents:null,allocations:[]}],
       tax:{type:'fixed',confirmed:true,basis:'after',amountCents:0,rate:0}};
     render(React.createElement(BillEditor,{initial:rounding,people:[user,sara],user,onClose(){},notify(){}}));
-    assert.equal(screen.queryByText('Matches your receipt'),null);
-    fireEvent.click(screen.getByRole('button',{name:/Confirm rounding to/}));
+    assert.ok(screen.getByText('Automatic rounding'));
     assert.ok(screen.getByText('Matches your receipt'));
     assert.equal(screen.queryByRole('button',{name:/Confirm rounding to/}),null);
     cleanup();

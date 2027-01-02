@@ -1,6 +1,6 @@
 import {receiptPart,receiptFields} from './receipt-groups.js';
 // All stored money is integer paisa. No model or OCR output does arithmetic.
-import { receiptReviewErrors, validateReceiptReview, taxNeedsEntry } from './receipt-review.js';
+import { MAX_ROUNDING_CENTS, receiptReviewErrors, validateReceiptReview, taxNeedsEntry } from './receipt-review.js';
 export const UNASSIGNED = '__unassigned__';
 export const money = cents => new Intl.NumberFormat('en-PK', { style: 'currency', currency: 'PKR', currencyDisplay: 'narrowSymbol', minimumFractionDigits: 2, maximumFractionDigits: 2 }).format((Number(cents) || 0) / 100);
 export const toCents = value => Math.round((Number(value) || 0) * 100);
@@ -85,11 +85,11 @@ function combinedCalculation(b){
  const total=sum('total'),unassigned=sum('unassigned'),unassignedUnits=sum('unassignedUnits');
  const settled=settlement(b,total,shares);
  const receiptDifference=b.receiptTotalCents==null?0:b.receiptTotalCents-total;
- return {parts,subtotal:sum('subtotal'),eligibleBase:sum('eligibleBase'),eligibleSubtotal:sum('eligibleSubtotal'),taxable:sum('taxable'),tax:sum('tax'),discount:sum('discount'),fees:sum('fees'),taxMissing:parts.some(p=>p.taxMissing),total,shares,unassigned,unassignedUnits,assigned:total-unassigned,receiptDifference,...settled,errors,
+ return {parts,subtotal:sum('subtotal'),eligibleBase:sum('eligibleBase'),eligibleSubtotal:sum('eligibleSubtotal'),taxable:sum('taxable'),tax:sum('tax'),discount:sum('discount'),fees:sum('fees'),automaticRounding:sum('automaticRounding'),taxMissing:parts.some(p=>p.taxMissing),total,shares,unassigned,unassignedUnits,assigned:total-unassigned,receiptDifference,...settled,errors,
  complete:!errors.length&&!unassigned&&unassignedUnits<0.000001&&!receiptDifference&&!settled.paymentDifference&&total>0};
 }
 
-export function calculate(bill) {
+export function calculate(bill, {autoRound = true} = {}) {
   if(bill.receipts)return combinedCalculation(bill);
   bill = normalizeBill(bill);
   const errors = receiptReviewErrors(bill), shares = {}, eligibleShares = {};
@@ -131,7 +131,7 @@ export function calculate(bill) {
   const t = bill.tax || {}, taxable = t.basis === 'before' ? subtotal : subtotal - discount;
   const taxMissing = taxNeedsEntry(bill);
   const tax = taxMissing ? 0 : t.type === 'percent' ? Math.round(taxable * (t.rate || 0) / 100) : t.amountCents || 0;
-  const fees = (bill.deliveryCents || 0) + (bill.serviceCents || 0) + (bill.tipCents || 0) + (bill.adjustmentCents || 0);
+  let fees = (bill.deliveryCents || 0) + (bill.serviceCents || 0) + (bill.tipCents || 0) + (bill.adjustmentCents || 0);
   const discountedWeights = Object.fromEntries(Object.entries(shares).map(([p, s]) => [p, s.items - s.discount]));
   const beforeWeights = Object.fromEntries(Object.entries(shares).map(([p, s]) => [p, s.items]));
 
@@ -152,6 +152,22 @@ export function calculate(bill) {
     allocateFee(bill.serviceCents, equalWeights);
     allocateFee(bill.adjustmentCents, proportionalWeights);
   } else for (const [p, value] of Object.entries(distribute(fees, bill.chargeSplit === 'equal' ? equalWeights : proportionalWeights))) ensure(p).fees = value;
+  // Recompute from the original charges on every edit, including manual adjustments.
+  const difference = bill.receiptTotalCents - (subtotal - discount + tax + fees);
+  let automaticRounding = 0;
+  if (autoRound && bill.kind !== 'ride' && bill.receiptTotalCents > 0 && subtotal > 0 &&
+      !errors.length && Number.isSafeInteger(difference) && difference !== 0 &&
+      Math.abs(difference) <= MAX_ROUNDING_CENTS) {
+    const weights = Object.fromEntries(Object.entries(shares).map(([person, share]) =>
+      [person, share.items - share.discount + share.tax + share.fees]));
+    if (Object.values(weights).some(value => value > 0)) {
+      automaticRounding = difference;
+      fees += automaticRounding;
+      for (const [person, value] of Object.entries(distribute(automaticRounding, weights))) {
+        shares[person].fees += value;
+      }
+    }
+  }
   for (const [person, share] of Object.entries(shares)) {
     share.total = share.items - share.discount + share.tax + share.fees;
     if (share.total < 0) errors.push(`${person === UNASSIGNED ? 'Unassigned' : 'A participant’s'} share is negative. Reduce the adjustment.`);
@@ -160,7 +176,7 @@ export function calculate(bill) {
   const unassigned = shares[UNASSIGNED].total;
   const receiptDifference = bill.receiptTotalCents == null ? 0 : bill.receiptTotalCents - total;
   const settled = settlement(bill, total, shares);
-  return { subtotal, eligibleSubtotal, eligibleBase, discount, taxable, tax, taxMissing, fees, total, shares, unassigned, unassignedUnits, assigned: total - unassigned, receiptDifference, ...settled, errors, complete: !errors.length && unassigned === 0 && unassignedUnits < 0.000001 && receiptDifference === 0 && settled.paymentDifference === 0 && total > 0 && (bill.items || []).length > 0 };
+  return { subtotal, eligibleSubtotal, eligibleBase, discount, taxable, tax, taxMissing, fees, automaticRounding, total, shares, unassigned, unassignedUnits, assigned: total - unassigned, receiptDifference, ...settled, errors, complete: !errors.length && unassigned === 0 && unassignedUnits < 0.000001 && receiptDifference === 0 && settled.paymentDifference === 0 && total > 0 && (bill.items || []).length > 0 };
 }
 export function validateBill(bill) {
   if (!bill || typeof bill !== 'object') throw Error('Invalid bill.');

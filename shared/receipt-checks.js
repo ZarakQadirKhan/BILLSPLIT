@@ -1,27 +1,6 @@
+import { MAX_ROUNDING_CENTS } from "./receipt-review.js";
 import { calculate, newBill, money } from "./calculations.js";
 import { scannedPart, receiptChoices, paymentCharges } from "./receipt-groups.js";
-
-// Only offer the exact difference to the nearest whole rupee. Other
-// discrepancies and unresolved prices still need a manual review.
-export function receiptRounding(bill, result) {
-  const delta = result.receiptDifference;
-  if (
-    !delta ||
-    result.taxMissing ||
-    bill.adjustmentCents ||
-    !bill.receiptTotalCents ||
-    bill.items.some((i) => i.priceMissing) ||
-    Math.abs(delta) > 50 ||
-    bill.receiptTotalCents % 100 !== 0 ||
-    delta === -bill.serviceCents ||
-    delta === -result.tax
-  )
-    return null;
-  return {
-    adjustmentCents: delta,
-    adjustmentReason: "Confirmed receipt rounding",
-  };
-}
 
 // A printed amount remains authoritative. If no rate was printed, only use
 // a unique whole-percent match as a basis hint on a reconciled receipt.
@@ -134,10 +113,6 @@ export function receiptHints(bill, result, printedDiscount) {
     hints.push(
       "The difference equals the service fee. Check if it is already included in the amount paid.",
     );
-  if (receiptRounding(bill, result))
-    hints.push(
-      "Possible whole-rupee rounding. Verify the payable amount before adjusting.",
-    );
   if (diff && !result.taxMissing && !hints.length) {
     const item = bill.items.find((i) => i.unitPriceCents === Math.abs(diff));
     if (item)
@@ -192,20 +167,11 @@ export function verifyReceipt(receipt) {
         basis: c.taxBasis || "after",
       },
     };
-    const r = calculate(bill);
+    // Keep raw differences for OCR and tax-basis checks before splitting.
+    const r = calculate(bill, { autoRound: false });
     if (bill.receiptTotalCents == null) report("Final charged amount unclear", !receipt.cropped);
-    if (receiptRounding(bill, r))
-      report(
-        "Possible whole-rupee rounding. Confirm the printed payable amount.",
-        false,
-      );
-    else if (
-      r.receiptDifference &&
-      r.receiptDifference === -bill.serviceCents &&
-      bill.serviceCents <= 100
-    )
-      report("Check whether the small POS fee is already included.", false);
-    else if (r.receiptDifference)
+    if (r.receiptDifference && Math.abs(r.receiptDifference) <= MAX_ROUNDING_CENTS) return r;
+    if (r.receiptDifference)
       report(
         `${option?.label || "Receipt"} printed minus calculated: ${money(r.receiptDifference)}. Check rows, discounts, fees and tax.`,
       );

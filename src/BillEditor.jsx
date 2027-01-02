@@ -2,7 +2,7 @@ import {createPortal} from 'react-dom';
 import {ParticipantName} from './Avatar.jsx';
 import './editor-layout.css';
 import {nextAssignment} from './workflow.js';
-import {receiptHints,mealGroups,receiptRounding,checkTaxBasis} from '../shared/receipt-checks.js';
+import {receiptHints,mealGroups,checkTaxBasis} from '../shared/receipt-checks.js';
 import {scannedPart,receiptChoices,paymentCharges,footerChanges} from '../shared/receipt-groups.js';
 import BillCompletion from './BillCompletion.jsx';
 import React, { useEffect, useMemo, useRef, useState } from "react";
@@ -126,8 +126,6 @@ export default function BillEditor({
   const [footer,setFooter]=useState(null);
   const groups=useMemo(()=>mealGroups(bill.items),[bill.items]);
   const hints=bill.receipts?[]:receiptHints(bill,result,bill.discount.amountCents);
-  const rounding=receiptRounding(chargeBill,chargeResult);
-  const confirmRounding=rounding&&<button className="button full" type="button" onClick={()=>editCharge(rounding)}>Confirm rounding to {money(chargeBill.receiptTotalCents)}</button>;
   const choices=chargeBill.receiptReview?.options||[];
   const enterTax = () => { if(result.parts)selectPart(Math.max(0,result.parts.findIndex(r=>r.taxMissing))); setStep("review"); setFocusTax(n=>n+1); };
   function scrollToStart(){
@@ -792,7 +790,6 @@ export default function BillEditor({
                 <label>Receipt name<input maxLength={120} value={chargeBill.title} onChange={e=>editCharge({title:e.target.value})}/></label>
                 <label>Printed total (optional)<MoneyInput optional value={chargeBill.receiptTotalCents} onChange={receiptTotalCents=>editCharge({receiptTotalCents})}/></label>
                 <Breakdown result={chargeResult}/>
-                {confirmRounding}
                 {!!chargeResult.receiptDifference&&<p role="alert">Check the difference of {money(Math.abs(chargeResult.receiptDifference))}.</p>}
                 {chargeResult.taxMissing&&!!(chargeBill.tax.type==='fixed'?chargeBill.tax.amountCents:chargeBill.tax.rate)&&<button className="button" onClick={()=>editCharge({tax:{...chargeBill.tax,confirmed:true}})}>Use scanned tax of {chargeBill.tax.type==='fixed'?money(chargeBill.tax.amountCents):chargeBill.tax.rate+'%'}</button>}
                 {bill.receipts.length>1&&<button disabled={!!progress} className="text-button" onClick={()=>{
@@ -1210,7 +1207,7 @@ export default function BillEditor({
             </div>
             <Breakdown result={result} />
             <label className="charged-total">
-              Printed amount paid (comparison only)
+              Printed amount paid
               <MoneyInput
                 optional
                 aria-label="Final charged amount" ref={el=>{editorTargets.current.receiptTotal=el;}}
@@ -1223,7 +1220,6 @@ export default function BillEditor({
               {hints.map(h=><p key={h}>{h}</p>)}
               <button className="text-button" onClick={()=>jumpTo('itemsReview','review')}>Review items</button>
               {!!bill.serviceCents&&result.receiptDifference===-bill.serviceCents&&<button className="button full" onClick={()=>change({serviceCents:0})}>Fee already included · remove extra charge</button>}
-              {confirmRounding}
             </div>}
             {bill.items.some(i=>i.priceMissing) ? <p className="notice">Enter missing prices above to check the total.</p> : result.receiptDifference !== 0 ? (
               <div className="reconciliation mismatch">
